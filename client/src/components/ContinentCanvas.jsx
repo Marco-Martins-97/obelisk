@@ -68,6 +68,7 @@ function getInitialViewport(gridSize, focusCoords, continentFog, showFog) {
  * @param {boolean} [props.showFog=true]
  * @param {boolean} [props.coordsOnlyTooltip=false]
  * @param {{ x: number, y: number } | null} [props.villageCoords=null]
+ * @param {Array<{ x: number, y: number }>} [props.ownedTerritories=[]]
  * @param {Array<{ x: number, y: number }>} [props.abandonedCoords=[]]
  * @param {{ x: number, y: number }} props.selectedCoords
  * @param {(coords: { x: number, y: number }) => void} [props.onSelectTile]
@@ -85,6 +86,7 @@ export default function ContinentCanvas({
   showFog = true,
   coordsOnlyTooltip = false,
   villageCoords = null,
+  ownedTerritories = [],
   abandonedCoords = [],
   selectedCoords,
   onSelectTile,
@@ -142,7 +144,10 @@ export default function ContinentCanvas({
         const w = Math.max(1, nextDx - dx);
 
         const idx = y * continent.size + x;
-        const isShrouded = showFog && continentFog && continentFog[idx] !== 1;
+        const isOwnedTile = (ownedTerritories ?? []).some((t) => t.x === x && t.y === y);
+        const isAbandonedTile = (abandonedCoords ?? []).some((a) => a.x === x && a.y === y);
+        const isShrouded =
+          showFog && continentFog && continentFog[idx] !== 1 && !isOwnedTile && !isAbandonedTile;
 
         if (isShrouded) {
           ctx.fillStyle = '#090e1a';
@@ -183,9 +188,37 @@ export default function ContinentCanvas({
         }
 
         if (villageCoords && x === villageCoords.x && y === villageCoords.y) {
-          const pad = Math.max(2, Math.floor(Math.min(w, h) * 0.2));
+          const pad = Math.max(2, Math.floor(Math.min(w, h) * 0.16));
+          const mw = Math.max(4, w - pad * 2);
+          const mh = Math.max(4, h - pad * 2);
           ctx.fillStyle = '#fbbf24';
-          ctx.fillRect(dx + pad, dy + pad, Math.max(3, w - pad * 2), Math.max(3, h - pad * 2));
+          ctx.fillRect(dx + pad, dy + pad, mw, mh);
+          ctx.strokeStyle = '#020617';
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(dx + pad, dy + pad, mw, mh);
+          if (w >= 12) {
+            ctx.fillStyle = '#020617';
+            ctx.font = `bold ${Math.max(8, Math.floor(w * 0.45))}px monospace`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('V', dx + w / 2, dy + h / 2);
+          }
+        } else if (isOwnedTile) {
+          const pad = Math.max(2, Math.floor(Math.min(w, h) * 0.16));
+          const mw = Math.max(4, w - pad * 2);
+          const mh = Math.max(4, h - pad * 2);
+          ctx.fillStyle = '#10b981';
+          ctx.fillRect(dx + pad, dy + pad, mw, mh);
+          ctx.strokeStyle = '#020617';
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(dx + pad, dy + pad, mw, mh);
+          if (w >= 12) {
+            ctx.fillStyle = '#020617';
+            ctx.font = `bold ${Math.max(8, Math.floor(w * 0.45))}px monospace`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('C', dx + w / 2, dy + h / 2);
+          }
         }
       }
     }
@@ -201,12 +234,21 @@ export default function ContinentCanvas({
         const ay = Math.floor(offsetY + ruined.y * tileSize);
         const aw = Math.max(1, Math.floor(offsetX + (ruined.x + 1) * tileSize) - ax);
         const ah = Math.max(1, Math.floor(offsetY + (ruined.y + 1) * tileSize) - ay);
-        const pad = Math.max(2, Math.floor(Math.min(aw, ah) * 0.2));
+        const pad = Math.max(2, Math.floor(Math.min(aw, ah) * 0.16));
+        const mw = Math.max(4, aw - pad * 2);
+        const mh = Math.max(4, ah - pad * 2);
         ctx.fillStyle = '#475569';
-        ctx.fillRect(ax + pad, ay + pad, Math.max(3, aw - pad * 2), Math.max(3, ah - pad * 2));
+        ctx.fillRect(ax + pad, ay + pad, mw, mh);
         ctx.strokeStyle = '#dc2626';
         ctx.lineWidth = 2;
-        ctx.strokeRect(ax + pad, ay + pad, Math.max(3, aw - pad * 2), Math.max(3, ah - pad * 2));
+        ctx.strokeRect(ax + pad, ay + pad, mw, mh);
+        if (aw >= 12) {
+          ctx.fillStyle = '#fecaca';
+          ctx.font = `bold ${Math.max(8, Math.floor(aw * 0.45))}px monospace`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('A', ax + aw / 2, ay + ah / 2);
+        }
       }
     }
 
@@ -234,6 +276,7 @@ export default function ContinentCanvas({
     continentFog,
     showFog,
     villageCoords,
+    ownedTerritories,
     abandonedCoords,
     selectedCoords,
     viewport,
@@ -356,11 +399,19 @@ export default function ContinentCanvas({
     }
   };
 
+  const hoveredOwned =
+    hoveredTile &&
+    (ownedTerritories ?? []).some((t) => t.x === hoveredTile.x && t.y === hoveredTile.y);
+  const hoveredAbandoned =
+    hoveredTile &&
+    (abandonedCoords ?? []).some((a) => a.x === hoveredTile.x && a.y === hoveredTile.y);
   const hoveredShrouded =
     hoveredTile &&
     showFog &&
     continentFog &&
-    continentFog[hoveredTile.y * continent.size + hoveredTile.x] !== 1;
+    continentFog[hoveredTile.y * continent.size + hoveredTile.x] !== 1 &&
+    !hoveredOwned &&
+    !hoveredAbandoned;
 
   return (
     <section className="flex flex-col gap-2 rounded-xl border border-slate-800 bg-slate-900/70 p-4">
@@ -444,8 +495,12 @@ export default function ContinentCanvas({
                   {hoveredTile.isRuin && ' · Ruin'}
                 </>
               )}
-              {(abandonedCoords ?? []).some((a) => a.x === hoveredTile.x && a.y === hoveredTile.y) &&
-                ' · Abandoned'}
+              {villageCoords && hoveredTile.x === villageCoords.x && hoveredTile.y === villageCoords.y
+                ? ' · Active Village'
+                : hoveredOwned
+                  ? ' · Colony (Owned)'
+                  : ''}
+              {hoveredAbandoned && ' · Abandoned'}
               {coordsOnlyTooltip && hoveredShrouded ? ' · Fog' : ''}
             </div>
           )}

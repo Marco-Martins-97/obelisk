@@ -251,21 +251,33 @@ export default function TileActionMenu({
           const bDef = BUILDINGS[buildingOnTile.buildingId];
           const bTier = buildingOnTile.tier ?? bDef?.tier ?? 1;
           const bTierCfg = getBuildingTierConfig(buildingOnTile.buildingId, bTier);
+          const isTestMode = Boolean(villageState?.testMode);
           const cond = Math.round(buildingOnTile.condition ?? 100);
           const repairCost = calculateBuildingRepairCost(buildingOnTile);
-          const needsRepair = Object.keys(repairCost).length > 0;
+          const needsRepair =
+            buildingOnTile.status === 'active' &&
+            ((buildingOnTile.condition ?? 100) < 100 || Object.keys(repairCost).length > 0);
           const canAffordRepair =
             needsRepair &&
-            Object.entries(repairCost).every(([id, q]) => (inventory[id] ?? 0) >= q);
+            (isTestMode ||
+              (Object.keys(repairCost).length > 0 &&
+                Object.entries(repairCost).every(([id, q]) => (inventory[id] ?? 0) >= q)));
 
           const repairAllCost =
             buildingOnTile.buildingId === 'main' && villageState?.buildings
               ? calculateRepairAllCost(villageState.buildings)
               : {};
-          const hasDamagedAll = Object.keys(repairAllCost).length > 0;
+          const hasDamagedAll =
+            buildingOnTile.buildingId === 'main' &&
+            ((villageState?.buildings ?? []).some(
+              (b) => b.status === 'active' && (b.condition ?? 100) < 100,
+            ) ||
+              Object.keys(repairAllCost).length > 0);
           const canAffordRepairAll =
             hasDamagedAll &&
-            Object.entries(repairAllCost).every(([id, q]) => (inventory[id] ?? 0) >= q);
+            (isTestMode ||
+              (Object.keys(repairAllCost).length > 0 &&
+                Object.entries(repairAllCost).every(([id, q]) => (inventory[id] ?? 0) >= q)));
 
           const mainBld =
             villageState?.buildings?.find((b) => b.buildingId === 'main') ?? buildingOnTile;
@@ -293,8 +305,9 @@ export default function TileActionMenu({
             buildingOnTile.status === 'active' &&
             buildingOnTile.level < bTierCfg.maxLevel &&
             upgRule.allowed &&
-            (freeUnits.builder ?? 0) >= 1 &&
-            Object.entries(upgCost).every(([id, q]) => (inventory[id] ?? 0) >= q);
+            (isTestMode ||
+              ((freeUnits.builder ?? 0) >= 1 &&
+                Object.entries(upgCost).every(([id, q]) => (inventory[id] ?? 0) >= q)));
 
           const tierUpRule =
             buildingOnTile.buildingId !== 'main' && bTier < (bDef?.maxTier ?? 3)
@@ -302,10 +315,11 @@ export default function TileActionMenu({
               : null;
           const canQuickTierUpgrade =
             Boolean(tierUpRule?.allowed) &&
-            (freeUnits.builder ?? 0) >= (tierUpRule?.buildersRequired ?? 1) &&
-            Object.entries(tierUpRule?.cost ?? {}).every(([id, q]) => (inventory[id] ?? 0) >= q);
+            (isTestMode ||
+              ((freeUnits.builder ?? 0) >= (tierUpRule?.buildersRequired ?? 1) &&
+                Object.entries(tierUpRule?.cost ?? {}).every(([id, q]) => (inventory[id] ?? 0) >= q)));
 
-          const craftableGroup =
+          const recipeGroupsForQuick =
             buildingOnTile.status === 'active' && bDef?.craftsRecipes?.length > 0
               ? groupBuildingRecipesByOutput({
                   recipeIds: bDef.craftsRecipes,
@@ -313,8 +327,11 @@ export default function TileActionMenu({
                   unlockedTechs: villageState?.unlockedTechs ?? [],
                   inventory,
                   water: villageState?.water ?? 0,
-                }).find((g) => g.hasAnyCraftable)
-              : null;
+                })
+              : [];
+          const craftableGroup = isTestMode
+            ? (recipeGroupsForQuick[0] ?? null)
+            : (recipeGroupsForQuick.find((g) => g.hasAnyCraftable) ?? null);
 
           const detail = villageState?.tileDetails?.[`${buildingOnTile.x},${buildingOnTile.y}`];
           const cropReady =
@@ -344,7 +361,7 @@ export default function TileActionMenu({
               <div className="rounded border border-slate-800 bg-slate-950/70 px-2 py-1.5">
                 <div className="font-semibold text-amber-200">{bTierCfg.name}</div>
                 <div className="text-[11px] text-slate-400">
-                  T{buildingOnTile.tier} L{buildingOnTile.level}/{bTierCfg.maxLevel} · Condition {cond}%
+                  T{buildingOnTile.buildingId === 'main' ? buildingOnTile.tier : (bTierCfg.displayTier ?? buildingOnTile.tier)} L{buildingOnTile.level}/{bTierCfg.maxLevel} · Condition {cond}%
                 </div>
               </div>
 
@@ -379,7 +396,11 @@ export default function TileActionMenu({
                 >
                   <div className="font-semibold">Repair ({cond}% → 100%)</div>
                   <div className="text-[10px]">
-                    <CostInline cost={repairCost} inventory={inventory} />
+                    {isTestMode ? (
+                      <span className="text-fuchsia-300">Free (Test Mode)</span>
+                    ) : (
+                      <CostInline cost={repairCost} inventory={inventory} />
+                    )}
                   </div>
                 </button>
               )}
@@ -401,7 +422,11 @@ export default function TileActionMenu({
                 >
                   <div className="font-semibold">Repair All Buildings</div>
                   <div className="text-[10px]">
-                    <CostInline cost={repairAllCost} inventory={inventory} />
+                    {isTestMode ? (
+                      <span className="text-fuchsia-300">Free (Test Mode)</span>
+                    ) : (
+                      <CostInline cost={repairAllCost} inventory={inventory} />
+                    )}
                   </div>
                 </button>
               )}
@@ -480,7 +505,7 @@ export default function TileActionMenu({
                   }`}
                 >
                   <div>
-                    Advance to Tier {tierUpRule.targetTier} ({tierUpRule.targetName})
+                    Advance to Tier {tierUpRule.targetDisplayTier ?? tierUpRule.targetTier} ({tierUpRule.targetName})
                   </div>
                   <div className="text-[10px] font-normal text-slate-400">
                     <CostInline cost={tierUpRule.cost} inventory={inventory} /> ·{' '}

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   getCityZoneBounds,
   getExploredBounds,
+  getTileRemainingResources,
   getWatchtowerTileDefense,
   isTileInCityZone,
   normalizedTempToCelsius,
@@ -81,6 +82,7 @@ export default function TerritoryCanvas({
   coordsOnlyTooltip = false,
   buildings = [],
   wall = null,
+  tileDetails = {},
   activeTasks = [],
   selectedTileCoords = null,
   onHoverSubTile,
@@ -195,6 +197,7 @@ export default function TerritoryCanvas({
             ...subTile,
             biome: territory.biome,
             rockType: territory.rockType,
+            tileDetail: tileDetails?.[`${x},${y}`],
           };
           ctx.fillStyle = getDevTileColor(enriched, devLayer, {
             scale: devLayer === 'moisture' ? 1 : 10,
@@ -282,6 +285,7 @@ export default function TerritoryCanvas({
     coordsOnlyTooltip,
     buildings,
     wall,
+    tileDetails,
     cityBounds,
     buildingByCoord,
     activeTasks,
@@ -488,8 +492,24 @@ export default function TerritoryCanvas({
                   {getWatchtowerTileDefense(buildings, hoveredTile.x, hoveredTile.y) > 0 &&
                     ' · Watchtower (3×3)'}
                   {hoveredTile.isWater ? ` · Water (${hoveredTile.waterType})` : ''}
-                  {viewMode === 'dev' &&
-                    ` · E:${hoveredTile.elevation.toFixed(2)} T:${normalizedTempToCelsius(hoveredTile.temperature)}°C For:${hoveredTile.forestDensity.toFixed(2)}`}
+                  {viewMode === 'dev' && (() => {
+                    const rem = getTileRemainingResources(
+                      hoveredTile,
+                      tileDetails?.[`${hoveredTile.x},${hoveredTile.y}`],
+                    );
+                    const remParts = [
+                      rem.woodMax > 0 ? `W:${rem.woodLeft}` : null,
+                      rem.stoneMax > 0 ? `S:${rem.stoneLeft}` : null,
+                      rem.clayMax > 0 ? `C:${rem.clayLeft}` : null,
+                      `O:${rem.totalOreLeft}`,
+                    ].filter(Boolean);
+                    return (
+                      <>
+                        {` · E:${hoveredTile.elevation.toFixed(2)} T:${normalizedTempToCelsius(hoveredTile.temperature)}°C For:${hoveredTile.forestDensity.toFixed(2)}`}
+                        {remParts.length > 0 ? ` · Rem[${remParts.join(' ')}]` : ''}
+                      </>
+                    );
+                  })()}
                 </>
               )}
               {coordsOnlyTooltip && hoveredShrouded ? ' · Fog' : ''}

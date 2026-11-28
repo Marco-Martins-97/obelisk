@@ -5,7 +5,9 @@ import '@testing-library/jest-dom/vitest';
 import { MemoryRouter } from 'react-router';
 import { BUILDINGS, REAL_MS_PER_INGAME_HOUR } from '@obelisk/shared';
 import BuildingModal from './components/BuildingModal.jsx';
+import ContinentExpeditionModal from './components/ContinentExpeditionModal.jsx';
 import TileActionMenu from './components/TileActionMenu.jsx';
+import { TechnologiesModal, VillageHeaderBar, VillageSidebarPanels } from './components/VillageHud.jsx';
 import { AppRoutes } from './App.jsx';
 import { BUILDING_COLORS } from './utils/mapColors.js';
 import {
@@ -1079,5 +1081,568 @@ describe('Stage 3B: Continent Full Page Toggle, Top-Right Sidebar & Team Action 
     const downgradeBtn = screen.getByRole('button', { name: 'Downgrade (Free)' });
     fireEvent.click(downgradeBtn);
     expect(onChangeMainTier).toHaveBeenCalledWith(4);
+  });
+});
+
+describe('Stage 7 Steel Age UI: Smithy Mythic Infusion, Barracks Mythic Refits, Obelisk 3-Depth & Support Garrisons', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      imageSmoothingEnabled: false,
+      fillStyle: '',
+      strokeStyle: '',
+      lineWidth: 1,
+      font: '',
+      textAlign: '',
+      textBaseline: '',
+      fillRect: vi.fn(),
+      strokeRect: vi.fn(),
+      fillText: vi.fn(),
+      drawImage: vi.fn(),
+      beginPath: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      closePath: vi.fn(),
+      fill: vi.fn(),
+    });
+    vi.spyOn(HTMLCanvasElement.prototype, 'getBoundingClientRect').mockImplementation(function () {
+      const width = Number(this.getAttribute('width')) || 672;
+      const height = Number(this.getAttribute('height')) || 672;
+      return { left: 0, top: 0, right: width, bottom: height, width, height };
+    });
+    HTMLDialogElement.prototype.showModal = function showModal() {
+      this.setAttribute('open', '');
+    };
+    HTMLDialogElement.prototype.close = function close() {
+      this.removeAttribute('open');
+      this.dispatchEvent(new Event('close'));
+    };
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it('renders Smithy Mythic Tool Infusion selector and switches active mythic steel', () => {
+    const onSetActiveMythicSteel = vi.fn();
+    const smithyT5 = {
+      instanceId: 'smithy-1',
+      buildingId: 'smithy',
+      x: 11,
+      y: 12,
+      tier: 5,
+      level: 1,
+      status: 'active',
+    };
+
+    render(
+      <BuildingModal
+        building={smithyT5}
+        state={{
+          virtualTimeMs: 0,
+          speedFactor: 6,
+          efficiencyPenalty: 0,
+          inventory: {},
+          water: 100,
+          activeMythicSteel: null,
+          unlockedTechs: [
+            'wood_tools',
+            'stone_tools',
+            'copper_age',
+            'bronze_age',
+            'iron_age',
+            'steel_age',
+            'red_steel_alloy',
+          ],
+          unlockedBlueprints: ['blueprint_red_steel'],
+          craftedCounts: {},
+          buildings: [
+            { instanceId: 'main-0', buildingId: 'main', x: 12, y: 12, tier: 5, level: 1, status: 'active' },
+            smithyT5,
+          ],
+          units: { gatherer: 0, hunter: 0, builder: 1 },
+          tasks: [],
+        }}
+        village={{ effectiveSpeedFactor: 6 }}
+        territory={{ size: 25, tiles: [] }}
+        maxPop={800}
+        popUsed={1}
+        freeUnits={{ gatherer: 0, hunter: 0, builder: 1 }}
+        onClose={vi.fn()}
+        onTrainUnit={vi.fn()}
+        onSetActiveMythicSteel={onSetActiveMythicSteel}
+        onUpgradeBuilding={vi.fn()}
+        onUpgradeBuildingTier={vi.fn()}
+        onChangeMainTier={vi.fn()}
+        onStartCraft={vi.fn()}
+        onStartResearch={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('Mythic Tool Infusion')).toBeInTheDocument();
+    const redBtn = screen.getByRole('button', { name: /Red Steel/i });
+    expect(redBtn).not.toBeDisabled();
+    fireEvent.click(redBtn);
+    expect(onSetActiveMythicSteel).toHaveBeenCalledWith('red');
+    expect(screen.getByRole('button', { name: /Blue Steel/i })).toBeDisabled();
+  });
+
+  it('renders Barracks Tier 5 Steel badges and Mythic Steel division infusion buttons', () => {
+    const onRefitUnitMythicSteel = vi.fn();
+    const barracksT5 = {
+      instanceId: 'bar-1',
+      buildingId: 'barracks',
+      x: 11,
+      y: 11,
+      tier: 5,
+      level: 1,
+      status: 'active',
+    };
+
+    render(
+      <BuildingModal
+        building={barracksT5}
+        state={{
+          virtualTimeMs: 0,
+          speedFactor: 6,
+          efficiencyPenalty: 0,
+          inventory: { black_steel_ingot: 5 },
+          water: 100,
+          unlockedTechs: [
+            'wood_tools',
+            'stone_tools',
+            'copper_age',
+            'bronze_age',
+            'iron_age',
+            'steel_age',
+            'bronze_sword',
+            'bronze_shield',
+            'iron_sword',
+            'iron_shield',
+            'iron_armor',
+            'steel_sword',
+            'steel_shield',
+            'steel_armor',
+            'black_steel_alloy',
+          ],
+          unlockedBlueprints: ['blueprint_black_steel'],
+          craftedCounts: {},
+          buildings: [
+            { instanceId: 'main-0', buildingId: 'main', x: 12, y: 12, tier: 5, level: 1, status: 'active' },
+            barracksT5,
+          ],
+          units: { swordsman: 4 },
+          unitTiers: { swordsman: 5 },
+          unitMythicSteels: {},
+          tasks: [],
+        }}
+        village={{ effectiveSpeedFactor: 6 }}
+        territory={{ size: 25, tiles: [] }}
+        maxPop={800}
+        popUsed={10}
+        freeUnits={{ swordsman: 4 }}
+        onClose={vi.fn()}
+        onTrainUnit={vi.fn()}
+        onRefitUnitMythicSteel={onRefitUnitMythicSteel}
+        onUpgradeBuilding={vi.fn()}
+        onUpgradeBuildingTier={vi.fn()}
+        onChangeMainTier={vi.fn()}
+        onStartCraft={vi.fn()}
+        onStartResearch={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('Steel Tier')).toBeInTheDocument();
+    const infuseBtn = screen.getByRole('button', { name: 'Black Steel (4 Ingots)' });
+    fireEvent.click(infuseBtn);
+    expect(onRefitUnitMythicSteel).toHaveBeenCalledWith('swordsman', 'black');
+  });
+
+  it('opens The Obelisk expedition modal with 3 depths & wipeout warning and Support/Send Resources for colonies', () => {
+    const dispatchContinentExpedition = vi.fn();
+    const village = {
+      state: {
+        virtualTimeMs: 0,
+        efficiencyPenalty: 0,
+        water: 500,
+        inventory: { steel_ingot: 20, berries: 500 },
+        unitTiers: { swordsman: 4 },
+        unitMythicSteels: {},
+        unlockedBlueprints: ['blueprint_windmill'],
+        buildings: [{ instanceId: 'exp-1', buildingId: 'expedition_outpost', status: 'active' }],
+      },
+      freeUnits: { swordsman: 2, caravan: 1 },
+      storedFood: 500,
+      effectiveSpeedFactor: 6,
+      dispatchContinentExpedition,
+    };
+
+    const { rerender } = render(
+      <ContinentExpeditionModal
+        targetTile={{ x: 50, y: 50, isObelisk: true, buildable: true }}
+        spawnTile={{ x: 48, y: 50 }}
+        village={village}
+        ownedTerritories={[{ x: 48, y: 50 }, { x: 52, y: 50 }]}
+        onClose={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText(/The Obelisk · \(50, 50\)/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Inner Sanctum/i }));
+    const swordsmanRow = screen.getByText(/Swordsman \(Heavy Escort\)/).closest('div');
+    fireEvent.click(swordsmanRow.querySelectorAll('button')[2]);
+    expect(screen.getByText(/100% total wipeout guaranteed/i)).toBeInTheDocument();
+
+    // Global Add All / Remove All buttons select and clear all free expedition units.
+    fireEvent.click(screen.getByRole('button', { name: 'Add All' }));
+    expect(screen.getByText(/Expedition Squad \(3 selected\)/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove All' }));
+    expect(screen.getByText(/Expedition Squad \(0 selected\)/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Add all swordsman' }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Explore Obelisk (Inner Sanctum)' }));
+    expect(dispatchContinentExpedition).toHaveBeenCalledWith(
+      expect.objectContaining({
+        toX: 50,
+        toY: 50,
+        missionType: 'obelisk',
+        depthId: 'inner_sanctum',
+      }),
+    );
+
+    rerender(
+      <ContinentExpeditionModal
+        targetTile={{ x: 52, y: 50, isObelisk: false, buildable: true }}
+        spawnTile={{ x: 48, y: 50 }}
+        village={village}
+        ownedTerritories={[{ x: 48, y: 50 }, { x: 52, y: 50 }]}
+        onClose={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove All' }));
+    expect(screen.getByRole('button', { name: 'Send Support' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Send Resources' }));
+    const caravanRow = screen.getByText(/Caravan \(Donkey/).closest('div');
+    fireEvent.click(caravanRow.querySelectorAll('button')[2]);
+    fireEvent.change(screen.getByLabelText('Cargo amount for Steel Ingot'), {
+      target: { value: '10' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Send Resource Convoy' }));
+    expect(dispatchContinentExpedition).toHaveBeenCalledWith(
+      expect.objectContaining({
+        toX: 52,
+        toY: 50,
+        missionType: 'send_resources',
+        cargoResources: expect.objectContaining({ steel_ingot: 10 }),
+      }),
+    );
+  });
+
+  it('renders Support Garrisons Recall & Send Back buttons and separates Ruin vs Obelisk Blueprints', () => {
+    const recallDeployedSupport = vi.fn();
+    const sendBackStationedSupport = vi.fn();
+
+    render(
+      <>
+        <VillageSidebarPanels
+          village={{
+            state: {
+              virtualTimeMs: 0,
+              speedFactor: 6,
+              efficiencyPenalty: 0,
+              buildings: [],
+              tileDetails: {},
+              unlockedTechs: [],
+              animals: {},
+              units: { swordsman: 5 },
+              tasks: [],
+              deployedSupport: [{ id: 'sup-1', toX: 20, toY: 20, units: { swordsman: 3 } }],
+              stationedSupport: [{ id: 'sup-2', fromX: 30, fromY: 30, units: { archer: 2 } }],
+            },
+            freeUnits: { swordsman: 2 },
+            effectiveSpeedFactor: 6,
+            recallDeployedSupport,
+            sendBackStationedSupport,
+          }}
+        />
+        <TechnologiesModal
+          isOpen
+          unlockedTechs={['wood_tools']}
+          unlockedBlueprints={['blueprint_windmill', 'blueprint_black_steel']}
+          onClose={vi.fn()}
+        />
+      </>,
+    );
+
+    expect(screen.getByText('Support Garrisons')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Recall' }));
+    expect(recallDeployedSupport).toHaveBeenCalledWith('sup-1');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Send Back' }));
+    expect(sendBackStationedSupport).toHaveBeenCalledWith('sup-2');
+
+    expect(screen.getByText('Discovered Ruin Blueprints (1/3)')).toBeInTheDocument();
+    expect(screen.getByText('Discovered Obelisk Blueprints (1/3)')).toBeInTheDocument();
+  });
+
+  it('shows average degradation in header bar, sent units in Active Timers, and free repair in Test Mode', () => {
+    const repairMock = vi.fn();
+    const damagedMain = {
+      instanceId: 'main-0',
+      buildingId: 'main',
+      x: 12,
+      y: 12,
+      tier: 1,
+      level: 1,
+      status: 'active',
+      condition: 60,
+    };
+    const damagedHouse = {
+      instanceId: 'house-1',
+      buildingId: 'house',
+      x: 11,
+      y: 12,
+      tier: 1,
+      level: 1,
+      status: 'active',
+      condition: 80,
+    };
+    const bronzeWatchtower = {
+      instanceId: 'wt-1',
+      buildingId: 'watchtower',
+      x: 13,
+      y: 12,
+      tier: 3,
+      level: 1,
+      status: 'active',
+      condition: 70,
+    };
+
+    render(
+      <>
+        <VillageHeaderBar
+          village={{
+            state: {
+              inventory: {},
+              water: 20,
+              buildings: [damagedMain, damagedHouse, bronzeWatchtower],
+              unlockedTechs: [],
+              logs: [],
+            },
+            mainBuilding: damagedMain,
+            storageUsed: 0,
+            storageCapacity: 50,
+            storedFood: 20,
+            waterCapacity: 50,
+            maxPop: 10,
+            popUsed: 2,
+          }}
+          onOpenBuilding={vi.fn()}
+        />
+        <VillageSidebarPanels
+          village={{
+            state: {
+              virtualTimeMs: 0,
+              speedFactor: 6,
+              efficiencyPenalty: 0,
+              buildings: [],
+              tileDetails: {},
+              unlockedTechs: [],
+              animals: {},
+              units: { swordsman: 2, caravan: 1 },
+              tasks: [
+                {
+                  id: 'exp-1',
+                  kind: 'expedition',
+                  missionType: 'obelisk',
+                  obeliskDepth: 'outer_ring',
+                  toX: 50,
+                  toY: 50,
+                  units: { swordsman: 2, caravan: 1 },
+                  arrivesAtMs: 3600000,
+                  returnsAtMs: 7200000,
+                },
+              ],
+            },
+            freeUnits: { swordsman: 0, caravan: 0 },
+            effectiveSpeedFactor: 6,
+          }}
+        />
+        <BuildingModal
+          building={bronzeWatchtower}
+          state={{
+            testMode: true,
+            virtualTimeMs: 0,
+            speedFactor: 6,
+            efficiencyPenalty: 0,
+            inventory: {},
+            water: 20,
+            unlockedTechs: [],
+            unlockedBlueprints: [],
+            craftedCounts: {},
+            buildings: [
+              { ...damagedMain, tier: 4 },
+              damagedHouse,
+              bronzeWatchtower,
+            ],
+            units: { gatherer: 0, hunter: 0, builder: 0 },
+            tasks: [],
+          }}
+          village={{ effectiveSpeedFactor: 6 }}
+          territory={{ size: 25, tiles: [] }}
+          maxPop={10}
+          popUsed={0}
+          freeUnits={{ gatherer: 0, hunter: 0, builder: 0 }}
+          onClose={vi.fn()}
+          onRepairBuilding={repairMock}
+          onRepairAllBuildings={vi.fn()}
+        />
+      </>,
+    );
+
+    expect(screen.getByLabelText('Average village building condition')).toHaveTextContent(
+      'Cond 70% (Deg 30%)',
+    );
+    expect(screen.getByText('Units: 2 Swordsman, 1 Caravan')).toBeInTheDocument();
+    expect(
+      screen.getByText((_, el) => el?.tagName === 'P' && /Tier 1 \(bronze Age\)/i.test(el.textContent ?? '')),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Advance to Tier 2: Stone Watchtower/)).toBeInTheDocument();
+    expect(screen.getAllByText('Free (Test Mode)').length).toBeGreaterThanOrEqual(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Repair' }));
+    expect(repairMock).toHaveBeenCalledWith('wt-1');
+  });
+
+  it('displays Base + Gear unit combat breakdown and weapon/armor research stat badges in BuildingModal', () => {
+    const barracks = {
+      instanceId: 'bar-2',
+      buildingId: 'barracks',
+      x: 11,
+      y: 11,
+      tier: 3,
+      level: 1,
+      status: 'active',
+    };
+
+    const { rerender } = render(
+      <BuildingModal
+        building={barracks}
+        state={{
+          virtualTimeMs: 0,
+          speedFactor: 6,
+          efficiencyPenalty: 0,
+          inventory: {},
+          water: 100,
+          unlockedTechs: ['wood_tools', 'stone_tools', 'copper_age', 'bronze_age', 'copper_sword', 'wood_shield'],
+          unlockedBlueprints: [],
+          craftedCounts: {},
+          buildings: [
+            { instanceId: 'main-0', buildingId: 'main', x: 12, y: 12, tier: 3, level: 1, status: 'active' },
+            barracks,
+          ],
+          units: { swordsman: 2 },
+          unitTiers: { swordsman: 2 },
+          tasks: [],
+        }}
+        village={{ effectiveSpeedFactor: 6 }}
+        territory={{ size: 25, tiles: [] }}
+        maxPop={100}
+        popUsed={4}
+        freeUnits={{ swordsman: 2 }}
+        onClose={vi.fn()}
+        onTrainUnit={vi.fn()}
+        onUpgradeBuilding={vi.fn()}
+        onUpgradeBuildingTier={vi.fn()}
+        onChangeMainTier={vi.fn()}
+        onStartCraft={vi.fn()}
+        onStartResearch={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText(/Atk\/Def: 12\/10/)).toBeInTheDocument();
+    expect(screen.getByText(/\(Base 8\/5 \+ Gear \+4\/\+5\)/)).toBeInTheDocument();
+
+    const smithyT2 = {
+      instanceId: 'sm-2',
+      buildingId: 'smithy',
+      x: 11,
+      y: 13,
+      tier: 2,
+      level: 1,
+      status: 'active',
+    };
+    rerender(
+      <BuildingModal
+        building={smithyT2}
+        state={{
+          virtualTimeMs: 0,
+          speedFactor: 6,
+          efficiencyPenalty: 0,
+          inventory: {},
+          water: 100,
+          unlockedTechs: ['wood_tools', 'stone_tools', 'copper_age'],
+          unlockedBlueprints: [],
+          craftedCounts: {},
+          buildings: [
+            { instanceId: 'main-0', buildingId: 'main', x: 12, y: 12, tier: 2, level: 1, status: 'active' },
+            smithyT2,
+          ],
+          units: { gatherer: 0, hunter: 0, builder: 1 },
+          tasks: [],
+        }}
+        village={{ effectiveSpeedFactor: 6 }}
+        territory={{ size: 25, tiles: [] }}
+        maxPop={40}
+        popUsed={1}
+        freeUnits={{ gatherer: 0, hunter: 0, builder: 1 }}
+        onClose={vi.fn()}
+        onTrainUnit={vi.fn()}
+        onUpgradeBuilding={vi.fn()}
+        onUpgradeBuildingTier={vi.fn()}
+        onChangeMainTier={vi.fn()}
+        onStartCraft={vi.fn()}
+        onStartResearch={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('+2 Atk +4 Def')).toBeInTheDocument();
+  });
+
+  it('supports Sandbox Test Mode (free & instant crafts/units/buildings) and keeps tile deposits when demolishing', () => {
+    render(
+      <MemoryRouter initialEntries={['/sandbox']}>
+        <AppRoutes />
+      </MemoryRouter>,
+    );
+
+    const testModeBtn = screen.getByRole('button', { name: /Test Mode: OFF/i });
+    fireEvent.click(testModeBtn);
+    expect(screen.getByRole('button', { name: /Test Mode: ON \(Free & Instant\)/i })).toBeInTheDocument();
+
+    // Open Main (12, 12) via canvas click — with 0 Straw & 0 Builders, Test Mode makes Upgrade & Train free + instant!
+    const territoryCanvas = screen.getByLabelText('Territory Map Canvas');
+    fireEvent.mouseDown(territoryCanvas, { button: 0, clientX: 336, clientY: 336 });
+    fireEvent.mouseUp(territoryCanvas, { button: 0, clientX: 336, clientY: 336 });
+
+    const upgradeBtn = screen.getByRole('button', { name: 'Upgrade' });
+    expect(upgradeBtn).not.toBeDisabled();
+    fireEvent.click(upgradeBtn);
+    expect(screen.getByText(/Level 2\/3/)).toBeInTheDocument();
+
+    const trainBtns = screen.getAllByRole('button', { name: 'Train +1' });
+    expect(trainBtns[0]).not.toBeDisabled();
+    fireEvent.click(trainBtns[0]);
+    expect(screen.getAllByText('1/1').length).toBeGreaterThanOrEqual(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+
+    // Remaining resource layers appear in Dev Mode controls.
+    fireEvent.click(screen.getByRole('button', { name: 'Dev' }));
+    expect(screen.getByRole('button', { name: 'Rem. Wood' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Rem. Stone' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Rem. Clay' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Rem. Ores' })).toBeInTheDocument();
   });
 });

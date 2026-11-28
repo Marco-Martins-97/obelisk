@@ -63,6 +63,8 @@ Tools are **permanent, player-persistent technologies** rather than physical sto
 | **`iron_age`** | T4 Passive | Smelt **`1 iron_ingot`** at `KILN` T3 (`Bloomery`) | Automatic passive unlock | Unlocks Iron Age (`MAIN` Tier 4) |
 | **`iron_*`**, **`longbow`**, **`crossbow`** *(Blueprint)*, **`iron_sword`**, **`iron_shield`**, **`iron_armor`** | T4 Research | Upgrade `SMITHY` to T4 (`Iron Blacksmith`) | At `SMITHY` T4 (`iron_ingot`, `planks`, `leather`, `rope`) | Unlocks `Knight`, `Heavy Wagon`, `Merchant Ship`, Iron refits, `Windmill`/`Watermill` (`iron_saw` + Blueprint) |
 | **`steel_age`** | T5 Passive | Smelt **`1 steel_ingot`** at `KILN` T4 (`Blast Furnace`) | Automatic passive unlock | Unlocks Steel Age (`MAIN` Tier 5 Capital) |
+| **`steel_*`**, **`steel_sword`**, **`steel_shield`**, **`steel_armor`** | T5 Research | Upgrade `SMITHY` to T5 (`Steel Master Arsenal`) | At `SMITHY` T5 (`steel_ingot`, `planks`, `leather`, `rope`) | Upgrades all `9` tools to Steel and refits `Spearman`/`Swordsman`/`Cavalry`/`Knight` to Tier 5 Steel |
+| **`black_steel_alloy`**, **`red_steel_alloy`**, **`blue_steel_alloy`** | T5 Mythic | Discover Obelisk Blueprint (`Outer Ring`, `Inner Sanctum`, or `Obelisk Core`) | At `SMITHY` T5 (`nickel` + `gems`/`gold`/`silver` + `coal`) | Unlocks Mythic Steel smelting at `KILN` T5, `Smithy` active tool infusion, and `Barracks` T5 division infusions |
 
 ---
 

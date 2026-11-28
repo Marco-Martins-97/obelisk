@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  BLUEPRINT_IDS,
   BLUEPRINTS,
   BUILDING_LIST,
   BUILDINGS,
@@ -13,6 +12,9 @@ import {
   DAYS_PER_YEAR,
   HOURS_PER_INGAME_DAY,
   LIVESTOCK,
+  MYTHIC_STEEL_SPECS,
+  OBELISK_BLUEPRINT_IDS,
+  OBELISK_DEPTHS,
   ORES,
   PANNABLE_ORE_NUGGETS,
   REAL_MS_PER_INGAME_DAY,
@@ -20,6 +22,7 @@ import {
   RECIPES,
   RESOURCES,
   ROCK_TYPES,
+  RUIN_BLUEPRINT_IDS,
   SIZE_CLASSES,
   STARTER_INVENTORY,
   STARTER_UNLOCKED_TECHS,
@@ -50,10 +53,13 @@ import {
   calculateFarmSeedCapacity,
   calculateMarketTradePlan,
   calculateMaxPopulation,
+  calculateObeliskExpeditionPlan,
   calculatePopUsed,
   calculateRepairAllCost,
+  calculateSendResourcesPlan,
   calculateStorageCapacity,
   calculateStorageUsed,
+  calculateSupportPlan,
   calculateTeamActionTimestamps,
   calculateTierLevelValue,
   calculateTileDistanceKm,
@@ -93,7 +99,9 @@ import {
   getStarvationStageInfo,
   getTaskCancelInfo,
   getTaskPhase,
+  getTileRemainingResources,
   getUnitCombatStats,
+  getUnitMythicRefitRules,
   getUnitRefitRule,
   getUnitTrainingCost,
   getVillageDailyProductionSummary,
@@ -108,6 +116,7 @@ import {
   plantOrchardPlot,
   resolveContinentExpedition,
   resolveCropHarvest,
+  resolveObeliskExpedition,
   resolveOrchardHarvest,
   resolveTeamActionYield,
   revealBox3x3,
@@ -269,7 +278,12 @@ describe('Technology tree triggers, tool modifiers & Main Tier/Level Age control
       mainTier: 2,
       unlockedTechs: ['wood_tools', 'stone_tools'],
     });
-    expect(kilnReady).toEqual({ allowed: true, reason: null, spawnTier: 1 });
+    expect(kilnReady).toEqual({
+      allowed: true,
+      reason: null,
+      spawnTier: 2,
+      spawnDisplayTier: 2,
+    });
 
     // Existing Tier 2 house cannot upgrade while Main is downgraded to Tier 1.
     const downgradedHouseUpgrade = canBuildOrUpgradeBuilding({
@@ -330,6 +344,7 @@ describe('6x calendar, continuous day/night cycle & popUsed survival', () => {
       year: 1,
       season: 'spring',
       monthOfSeason: 1,
+      monthOfYear: 1,
       dayOfMonth: 1,
       dayNumber: 1,
       hourOfDay: 0,
@@ -343,13 +358,13 @@ describe('6x calendar, continuous day/night cycle & popUsed survival', () => {
     expect(noonDay1.daylightPhase).toBe('day');
 
     const month2 = getCalendarState(DAYS_PER_MONTH * REAL_MS_PER_INGAME_DAY);
-    expect(month2).toMatchObject({ year: 1, season: 'spring', monthOfSeason: 2, dayOfMonth: 1 });
+    expect(month2).toMatchObject({ year: 1, season: 'spring', monthOfSeason: 2, monthOfYear: 2, dayOfMonth: 1 });
 
     const summer = getCalendarState(DAYS_PER_SEASON * REAL_MS_PER_INGAME_DAY);
-    expect(summer).toMatchObject({ year: 1, season: 'summer', monthOfSeason: 1, dayOfMonth: 1 });
+    expect(summer).toMatchObject({ year: 1, season: 'summer', monthOfSeason: 1, monthOfYear: 4, dayOfMonth: 1 });
 
     const year2 = getCalendarState(DAYS_PER_YEAR * REAL_MS_PER_INGAME_DAY);
-    expect(year2).toMatchObject({ year: 2, season: 'spring', monthOfSeason: 1, dayOfMonth: 1 });
+    expect(year2).toMatchObject({ year: 2, season: 'spring', monthOfSeason: 1, monthOfYear: 1, dayOfMonth: 1 });
     expect(HOURS_PER_INGAME_DAY).toBe(24);
     expect(() => getCalendarState(-1)).toThrow(RangeError);
   });
@@ -1247,12 +1262,22 @@ describe('Stage 4 Copper Age: Smithy tools, fractional Tier scaling, auto-produc
   });
 
   it('implements multi-tier building evolution, Watchtower 3x3 aura, Option B Refits, Leather/Tools, Ships & Caravan Trade', () => {
-    // Evolving buildings spawn at their base unlock Tier so they advance tier-by-tier cleanly.
-    expect(BUILDINGS.firepit.maxTier).toBe(4);
-    expect(BUILDINGS.kiln.maxTier).toBe(4);
-    expect(BUILDINGS.smithy.maxTier).toBe(4);
+    // New buildings automatically spawn at Main's current Age tier (capped by maxTier),
+    // with relative displayTier = MainTier - UnlockAgeTier + 1 (at Main T3: House=T3, Kiln=T3, Watchtower=T1).
+    expect(BUILDINGS.firepit.maxTier).toBe(5);
+    expect(BUILDINGS.kiln.maxTier).toBe(5);
+    expect(BUILDINGS.smithy.maxTier).toBe(5);
     expect(BUILDINGS.watchtower.tier).toBe(3);
     expect(BUILDINGS.watchtower.maxTier).toBe(5);
+    expect(
+      canBuildOrUpgradeBuilding({
+        buildingId: 'house',
+        currentLevel: 0,
+        targetLevel: 1,
+        mainTier: 3,
+        unlockedTechs: ['wood_tools'],
+      }),
+    ).toMatchObject({ allowed: true, spawnTier: 3, spawnDisplayTier: 3 });
     expect(
       canBuildOrUpgradeBuilding({
         buildingId: 'kiln',
@@ -1260,17 +1285,35 @@ describe('Stage 4 Copper Age: Smithy tools, fractional Tier scaling, auto-produc
         targetLevel: 1,
         mainTier: 3,
         unlockedTechs: ['wood_tools', 'stone_tools'],
-      }).spawnTier,
-    ).toBe(1);
+      }),
+    ).toMatchObject({ allowed: true, spawnTier: 3, spawnDisplayTier: 3 });
+    expect(
+      canBuildOrUpgradeBuilding({
+        buildingId: 'smithy',
+        currentLevel: 0,
+        targetLevel: 1,
+        mainTier: 3,
+        unlockedTechs: ['wood_tools', 'stone_tools'],
+      }),
+    ).toMatchObject({ allowed: true, spawnTier: 3, spawnDisplayTier: 2 });
+    expect(
+      canBuildOrUpgradeBuilding({
+        buildingId: 'watchtower',
+        currentLevel: 0,
+        targetLevel: 1,
+        mainTier: 3,
+        unlockedTechs: ['stone_spear', 'bronze_age', 'bronze_spear'],
+      }),
+    ).toMatchObject({ allowed: true, spawnTier: 3, spawnDisplayTier: 1 });
     expect(
       canBuildOrUpgradeBuilding({
         buildingId: 'watchtower',
         currentLevel: 0,
         targetLevel: 1,
         mainTier: 4,
-        unlockedTechs: ['stone_spear', 'bronze_age'],
-      }).spawnTier,
-    ).toBe(3);
+        unlockedTechs: ['stone_spear', 'bronze_age', 'bronze_spear'],
+      }),
+    ).toMatchObject({ allowed: true, spawnTier: 4, spawnDisplayTier: 2 });
 
     // Buildings can advance Tier from any level (resetting to Lv 1) whenever Main >= targetTier.
     const earlyTierRule = getBuildingTierUpgradeRule({
@@ -1701,7 +1744,8 @@ describe('Stage 4 Copper Age: Smithy tools, fractional Tier scaling, auto-produc
       unlockedBlueprints: [],
       rng: createPrng(99),
     });
-    expect(BLUEPRINT_IDS).toContain(firstRuin.blueprintDropped);
+    expect(RUIN_BLUEPRINT_IDS).toContain(firstRuin.blueprintDropped);
+    expect(OBELISK_BLUEPRINT_IDS).not.toContain(firstRuin.blueprintDropped);
     expect(Object.keys(firstRuin.itemsBroughtBack).length).toBeGreaterThan(0);
 
     const allDoneRuin = resolveContinentExpedition({
@@ -1710,7 +1754,7 @@ describe('Stage 4 Copper Age: Smithy tools, fractional Tier scaling, auto-produc
       targetTile: ruinTile,
       targetRockOres: ['iron', 'coal'],
       units: { scout: 1, caravan: 1 },
-      unlockedBlueprints: [...BLUEPRINT_IDS],
+      unlockedBlueprints: [...RUIN_BLUEPRINT_IDS],
       rng: createPrng(99),
     });
     expect(allDoneRuin.blueprintDropped).toBeNull();
@@ -1774,5 +1818,256 @@ describe('Stage 4 Copper Age: Smithy tools, fractional Tier scaling, auto-produc
     });
     expect(conqReady.allowed).toBe(true);
     expect(BLUEPRINTS.blueprint_windmill.unlocksBuilding).toBe('windmill');
+  });
+});
+
+describe('Stage 7 Steel Age: Tier 5 evolution, Mythic Steels, 3-Depth Obelisk & Settlement Support/Convoys', () => {
+  it('supports Tier 5 buildings, Steel tools, and Black/Red/Blue Mythic Steel tool infusions', () => {
+    expect(BUILDINGS.firepit.maxTier).toBe(5);
+    expect(BUILDINGS.kiln.maxTier).toBe(5);
+    expect(BUILDINGS.smithy.maxTier).toBe(5);
+    expect(BUILDINGS.warehouse.maxTier).toBe(5);
+    expect(BUILDINGS.market.maxTier).toBe(5);
+    expect(BUILDINGS.windmill.maxTier).toBe(5);
+    expect(BUILDINGS.watermill.maxTier).toBe(5);
+    expect(BUILDINGS.wall.maxTier).toBe(5);
+
+    expect(RECIPES.smelt_black_steel_coal.inputs.nickel_ore).toBeGreaterThan(0);
+    expect(RECIPES.smelt_black_steel_coal.inputs.gems).toBeGreaterThan(0);
+    expect(RECIPES.smelt_red_steel_coal.inputs.gold_ore).toBeGreaterThan(0);
+    expect(RECIPES.smelt_blue_steel_coal.inputs.silver_ore).toBeGreaterThan(0);
+    expect(RECIPES.smelt_black_steel_coal.minBuildingTier).toBe(5);
+
+    const ironUnlocked = ['wood_tools', 'stone_tools', 'copper_age', 'bronze_age', 'iron_age', 'stone_axe', 'copper_axe', 'bronze_axe', 'iron_axe'];
+    const steelUnlocked = [...ironUnlocked, 'steel_age', 'steel_axe'];
+    const baseSteelAxe = getBestUnlockedTool(steelUnlocked, 'axe');
+    expect(baseSteelAxe.id).toBe('steel_axe');
+
+    const blackAxe = getBestUnlockedTool([...steelUnlocked, 'black_steel_alloy'], 'axe', 'black');
+    const redAxe = getBestUnlockedTool([...steelUnlocked, 'red_steel_alloy'], 'axe', 'red');
+    const blueAxe = getBestUnlockedTool([...steelUnlocked, 'blue_steel_alloy'], 'axe', 'blue');
+    expect(blackAxe.modifiers.yieldBonus).toBe(MYTHIC_STEEL_SPECS.black.toolModifiers.yieldBonus);
+    expect(blackAxe.modifiers.nothingWeightMultiplier).toBe(
+      MYTHIC_STEEL_SPECS.black.toolModifiers.nothingWeightMultiplier,
+    );
+    expect(redAxe.modifiers.workSpeedMultiplier).toBe(
+      MYTHIC_STEEL_SPECS.red.toolModifiers.workSpeedMultiplier,
+    );
+    expect(blueAxe.modifiers.workSpeedMultiplier).toBe(
+      MYTHIC_STEEL_SPECS.blue.toolModifiers.workSpeedMultiplier,
+    );
+
+    // Without researching steel tool or alloy tech, mythic coating does not trigger.
+    expect(getBestUnlockedTool(ironUnlocked, 'axe', 'black').id).toBe('iron_axe');
+    expect(getBestUnlockedTool(steelUnlocked, 'axe', 'black').mythicSteel).toBeUndefined();
+  });
+
+  it('refits combat divisions to Tier 5 Steel and infuses Black/Red/Blue Mythic Steel traits', () => {
+    const steelCombatTechs = [
+      'wood_tools',
+      'stone_tools',
+      'copper_age',
+      'bronze_age',
+      'iron_age',
+      'steel_age',
+      'bronze_sword',
+      'bronze_shield',
+      'iron_sword',
+      'iron_shield',
+      'iron_armor',
+      'steel_sword',
+      'steel_shield',
+      'steel_armor',
+      'black_steel_alloy',
+      'red_steel_alloy',
+    ];
+
+    const t5Refit = getUnitRefitRule({
+      unitId: 'swordsman',
+      currentCount: 2,
+      currentUnitTier: 4,
+      unlockedTechs: steelCombatTechs,
+      inventory: { steel_ingot: 10, leather: 10 },
+    });
+    expect(t5Refit.targetTier).toBe(5);
+    expect(t5Refit.targetLabel).toBe('Steel');
+    expect(t5Refit.allowed).toBe(true);
+
+    const stdStats = getUnitCombatStats('swordsman', 5, null);
+    const blackStats = getUnitCombatStats('swordsman', 5, 'black');
+    const redStats = getUnitCombatStats('swordsman', 5, 'red');
+    const blueStats = getUnitCombatStats('swordsman', 5, 'blue');
+    expect(blackStats.defense).toBeGreaterThan(stdStats.defense);
+    expect(redStats.attack).toBeGreaterThan(stdStats.attack);
+    expect(blueStats.attack).toBeGreaterThan(stdStats.attack);
+
+    const mythicRules = getUnitMythicRefitRules({
+      unitId: 'swordsman',
+      currentCount: 3,
+      currentUnitTier: 5,
+      currentMythicSteel: null,
+      unlockedTechs: steelCombatTechs,
+      inventory: { black_steel_ingot: 3, red_steel_ingot: 2 },
+    });
+    const blackRule = mythicRules.find((r) => r.mythicId === 'black');
+    const redRule = mythicRules.find((r) => r.mythicId === 'red');
+    const blueRule = mythicRules.find((r) => r.mythicId === 'blue');
+    expect(blackRule.allowed).toBe(true);
+    expect(blackRule.cost).toEqual({ black_steel_ingot: 3 });
+    expect(redRule.allowed).toBe(false); // only 2 ingots for 3 units
+    expect(blueRule.hasTech).toBe(false);
+  });
+
+  it('resolves 3-Depth Obelisk expeditions (wipeout when weak, casualties + 1-time Mythic Blueprints when strong)', () => {
+    const obeliskTile = { x: 50, y: 50, isObelisk: true, buildable: true, rockType: 'granite' };
+
+    // Underpowered force gets 100% wiped out with 0 loot.
+    const weakPlan = calculateObeliskExpeditionPlan({
+      from: { x: 48, y: 50 },
+      to: obeliskTile,
+      depthId: 'outer_ring',
+      units: { swordsman: 2 },
+      unitTiers: { swordsman: 4 },
+      storedFood: 500,
+      water: 500,
+    });
+    expect(weakPlan.allowed).toBe(true);
+    expect(weakPlan.willWipeOut).toBe(true);
+    expect(weakPlan.guardianPower).toBe(OBELISK_DEPTHS.outer_ring.guardianPower);
+
+    const wipedOutcome = resolveObeliskExpedition({
+      continentFog: new Uint8Array(100 * 100),
+      continentSize: 100,
+      targetTile: obeliskTile,
+      depthId: 'outer_ring',
+      units: { swordsman: 2, caravan: 1 },
+      unitTiers: { swordsman: 4 },
+      unlockedBlueprints: [],
+      rng: createPrng(7),
+    });
+    expect(wipedOutcome.victory).toBe(false);
+    expect(wipedOutcome.wipedOut).toBe(true);
+    expect(wipedOutcome.casualties).toEqual({ swordsman: 2, caravan: 1 });
+    expect(wipedOutcome.itemsBroughtBack).toEqual({});
+    expect(wipedOutcome.blueprintDropped).toBeNull();
+
+    // Strong Steel/Mythic army overcomes the Outer Ring and Core.
+    const strongPlan = calculateObeliskExpeditionPlan({
+      from: { x: 48, y: 50 },
+      to: obeliskTile,
+      depthId: 'core',
+      units: { knight: 10, swordsman: 10, wagon: 2 },
+      unitTiers: { knight: 5, swordsman: 5 },
+      unitMythicSteels: { knight: 'blue', swordsman: 'black' },
+      storedFood: 1000,
+      water: 1000,
+    });
+    expect(strongPlan.willWipeOut).toBe(false);
+
+    const coreVictory = resolveObeliskExpedition({
+      continentFog: new Uint8Array(100 * 100),
+      continentSize: 100,
+      targetTile: obeliskTile,
+      depthId: 'core',
+      units: { knight: 10, swordsman: 10, wagon: 2 },
+      unitTiers: { knight: 5, swordsman: 5 },
+      unitMythicSteels: { knight: 'blue', swordsman: 'black' },
+      unlockedBlueprints: [],
+      rng: createPrng(1), // low roll guarantees Core 65% blueprint roll triggers
+    });
+    expect(coreVictory.victory).toBe(true);
+    expect(coreVictory.wipedOut).toBe(false);
+    expect(Object.keys(coreVictory.itemsBroughtBack).length).toBeGreaterThan(0);
+
+    // Core blueprint never drops twice once unlocked.
+    const repeatCore = resolveObeliskExpedition({
+      continentFog: new Uint8Array(100 * 100),
+      continentSize: 100,
+      targetTile: obeliskTile,
+      depthId: 'core',
+      units: { knight: 10, swordsman: 10, wagon: 2 },
+      unitTiers: { knight: 5, swordsman: 5 },
+      unlockedBlueprints: [OBELISK_DEPTHS.core.blueprintId],
+      rng: createPrng(1),
+    });
+    expect(repeatCore.blueprintDropped).toBeNull();
+  });
+
+  it('plans 1-way Tribal-Wars Support Garrisons and 2-way Resource Convoys within carry capacity', () => {
+    const sup = calculateSupportPlan({
+      from: { x: 10, y: 10 },
+      to: { x: 14, y: 10 },
+      units: { swordsman: 5, cavalry: 3 },
+      storedFood: 500,
+      water: 500,
+      nowMs: 1000,
+    });
+    expect(sup.allowed).toBe(true);
+    expect(sup.plan.arrivesAtMs).toBe(sup.plan.returnsAtMs);
+    expect(sup.plan.arrivesAtMs).toBeGreaterThan(1000);
+
+    const badCargo = calculateSendResourcesPlan({
+      from: { x: 10, y: 10 },
+      to: { x: 14, y: 10 },
+      units: { caravan: 1 }, // 150 bulk
+      cargoResources: { iron_ingot: 100 }, // 200 bulk > 150
+      inventory: { iron_ingot: 200, berries: 500 },
+      storedFood: 500,
+      water: 500,
+    });
+    expect(badCargo.allowed).toBe(false);
+
+    const goodCargo = calculateSendResourcesPlan({
+      from: { x: 10, y: 10 },
+      to: { x: 14, y: 10 },
+      units: { caravan: 1 }, // 150 bulk
+      cargoResources: { iron_ingot: 50 }, // 100 bulk <= 150
+      inventory: { iron_ingot: 200, berries: 500 },
+      storedFood: 500,
+      water: 500,
+      nowMs: 1000,
+    });
+    expect(goodCargo.allowed).toBe(true);
+    expect(goodCargo.cargoBulk).toBe(100);
+    expect(goodCargo.plan.returnsAtMs).toBeGreaterThan(goodCargo.plan.arrivesAtMs);
+  });
+
+  it('computes unit combat Base + Gear bonuses and tracks persistent tile remaining deposits', () => {
+    const sw2 = getUnitCombatStats('swordsman', 2);
+    expect(sw2.baseAttack).toBe(8);
+    expect(sw2.baseDefense).toBe(5);
+    expect(sw2.gearAttack).toBe(4);
+    expect(sw2.gearDefense).toBe(5);
+    expect(sw2.attack).toBe(12);
+    expect(sw2.defense).toBe(10);
+
+    const sw5 = getUnitCombatStats('swordsman', 5);
+    expect(sw5.attack).toBe(50);
+    expect(sw5.defense).toBe(47);
+
+    const tile = {
+      isWater: false,
+      buildable: true,
+      forestDensity: 0.8,
+      ores: { iron: 0.5, coal: 0.02, copper: 0 },
+    };
+    const full = getTileRemainingResources(tile, {});
+    expect(full.woodLeft).toBe(full.woodMax);
+    expect(full.stoneLeft).toBe(50000);
+    expect(full.clayLeft).toBe(10000);
+    expect(full.oreLeft.iron).toBe(50000);
+    expect(full.oreLeft.coal).toBe(2000);
+    expect(full.oreLeft.copper).toBe(0);
+
+    const depleted = getTileRemainingResources(tile, {
+      forestLeft: 12000,
+      stoneLeft: 40000,
+      clayLeft: 8000,
+      oreLeft: { iron: 25000, coal: 500, copper: 0 },
+    });
+    expect(depleted.woodLeft).toBe(12000);
+    expect(depleted.stoneLeft).toBe(40000);
+    expect(depleted.clayLeft).toBe(8000);
+    expect(depleted.totalOreLeft).toBe(25500);
   });
 });

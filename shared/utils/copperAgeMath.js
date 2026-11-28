@@ -16,7 +16,14 @@ import {
   ORCHARD_TREES,
   classifyOreDensitySample,
 } from '../config/farming.js';
-import { BLUEPRINT_IDS, COLONY_STARTER_COST, RESOURCES } from '../config/resources.js';
+import {
+  COLONY_STARTER_COST,
+  MYTHIC_STEEL_SPECS,
+  OBELISK_BLUEPRINT_IDS,
+  OBELISK_DEPTHS,
+  RESOURCES,
+  RUIN_BLUEPRINT_IDS,
+} from '../config/resources.js';
 import { RECIPES } from '../config/recipes.js';
 import { TECHNOLOGIES } from '../config/technologies.js';
 import { UNITS } from '../config/units.js';
@@ -86,6 +93,9 @@ export function getBuildingTierUpgradeRule({ building, mainTier = 1 }) {
     return {
       allowed: false,
       targetTier,
+      currentDisplayTier: curTierCfg.displayTier,
+      targetDisplayTier: curTierCfg.displayTier,
+      maxDisplayTier: curTierCfg.maxDisplayTier,
       targetName: curTierCfg.name,
       cost: {},
       buildTimeHours: 0,
@@ -98,8 +108,8 @@ export function getBuildingTierUpgradeRule({ building, mainTier = 1 }) {
   const cost = explicitTierCost
     ? { ...explicitTierCost }
     : Object.fromEntries(
-        Object.entries(def.cost ?? {}).map(([id, q]) => [id, Math.max(1, Math.round(q * targetTier))]),
-      );
+      Object.entries(def.cost ?? {}).map(([id, q]) => [id, Math.max(1, Math.round(q * targetTier))]),
+    );
   const buildTimeHours = (nextTierCfg.buildTimeHours ?? def.buildTimeHours) * targetTier;
   const buildersRequired = Math.max(1, def.buildersRequired);
 
@@ -107,6 +117,9 @@ export function getBuildingTierUpgradeRule({ building, mainTier = 1 }) {
     return {
       allowed: false,
       targetTier,
+      currentDisplayTier: curTierCfg.displayTier,
+      targetDisplayTier: nextTierCfg.displayTier,
+      maxDisplayTier: curTierCfg.maxDisplayTier,
       targetName: nextTierCfg.name,
       cost,
       buildTimeHours,
@@ -118,6 +131,9 @@ export function getBuildingTierUpgradeRule({ building, mainTier = 1 }) {
     return {
       allowed: false,
       targetTier,
+      currentDisplayTier: curTierCfg.displayTier,
+      targetDisplayTier: nextTierCfg.displayTier,
+      maxDisplayTier: curTierCfg.maxDisplayTier,
       targetName: nextTierCfg.name,
       cost,
       buildTimeHours,
@@ -129,6 +145,9 @@ export function getBuildingTierUpgradeRule({ building, mainTier = 1 }) {
   return {
     allowed: true,
     targetTier,
+    currentDisplayTier: curTierCfg.displayTier,
+    targetDisplayTier: nextTierCfg.displayTier,
+    maxDisplayTier: curTierCfg.maxDisplayTier,
     targetName: nextTierCfg.name,
     cost,
     buildTimeHours,
@@ -510,7 +529,7 @@ export function initializeTileDeposit(buildingId, tile, existingDetail = {}) {
     const oreLeft = {};
     for (const [oreId, rawDensity] of Object.entries(tile?.ores ?? {})) {
       const density = Math.max(0, Math.min(1, Number(rawDensity) || 0));
-      if (density >= 0.05) {
+      if (density > 0) {
         oreLeft[oreId] = Math.round((def.baseDepositAmount ?? 100000) * density);
       }
     }
@@ -527,13 +546,76 @@ export function initializeTileDeposit(buildingId, tile, existingDetail = {}) {
 }
 
 /**
+ * Computes remaining vs initial extractable deposits (Wood, Stone, Clay, Ores) for any Territory
+ * sub-tile from persistent sparse `tileDetails`, falling back to full unharvested base capacities
+ * before an extraction building is constructed.
+ *
+ * @param {object} tile - Territory sub-tile object.
+ * @param {object} [tileDetail={}] - Sparse `tileDetails["x,y"]` entry.
+ * @returns {{
+ *   woodLeft: number,
+ *   woodMax: number,
+ *   stoneLeft: number,
+ *   stoneMax: number,
+ *   clayLeft: number,
+ *   clayMax: number,
+ *   oreLeft: Record<string, number>,
+ *   oreMax: Record<string, number>,
+ *   totalOreLeft: number,
+ *   totalOreMax: number,
+ * }} Remaining deposit breakdown.
+ */
+export function getTileRemainingResources(tile, tileDetail = {}) {
+  const forestDensity = Math.max(0, Math.min(1, Number(tile?.forestDensity) || 0));
+  const hasForest = !tile?.isWater && forestDensity >= TERRITORY_FOREST_THRESHOLD;
+  const woodMax = hasForest
+    ? Math.round((BUILDINGS.timber_camp.baseDepositAmount ?? 25000) * forestDensity)
+    : 0;
+  const woodLeft = hasForest ? Math.max(0, tileDetail?.forestLeft ?? woodMax) : 0;
+
+  const isBuildableLand = Boolean(tile?.buildable && !tile?.isWater);
+  const stoneMax = isBuildableLand ? (BUILDINGS.quarry.baseDepositAmount ?? 50000) : 0;
+  const stoneLeft = isBuildableLand ? Math.max(0, tileDetail?.stoneLeft ?? stoneMax) : 0;
+
+  const clayMax = isBuildableLand ? (BUILDINGS.clay_pit.baseDepositAmount ?? 10000) : 0;
+  const clayLeft = isBuildableLand ? Math.max(0, tileDetail?.clayLeft ?? clayMax) : 0;
+
+  const oreMax = {};
+  const oreLeft = {};
+  let totalOreMax = 0;
+  let totalOreLeft = 0;
+  for (const [oreId, rawDensity] of Object.entries(tile?.ores ?? {})) {
+    const density = Math.max(0, Math.min(1, Number(rawDensity) || 0));
+    const initAmt = density > 0 ? Math.round((BUILDINGS.mine.baseDepositAmount ?? 100000) * density) : 0;
+    const curAmt = Math.max(0, tileDetail?.oreLeft?.[oreId] ?? initAmt);
+    oreMax[oreId] = initAmt;
+    oreLeft[oreId] = curAmt;
+    totalOreMax += initAmt;
+    totalOreLeft += curAmt;
+  }
+
+  return {
+    woodLeft,
+    woodMax,
+    stoneLeft,
+    stoneMax,
+    clayLeft,
+    clayMax,
+    oreLeft,
+    oreMax,
+    totalOreLeft,
+    totalOreMax,
+  };
+}
+
+/**
  * Resolves tool specialization bonus (`axe`, `pickaxe`, `shovel`) for a production building.
  *
  * @param {string} buildingId
  * @param {string[] | Set<string>} unlockedTechs
  * @returns {number} Work speed multiplier (>= 1).
  */
-function getProductionToolMultiplier(buildingId, unlockedTechs) {
+function getProductionToolMultiplier(buildingId, unlockedTechs, activeMythicSteel = null) {
   const toolType =
     buildingId === 'timber_camp'
       ? 'axe'
@@ -543,7 +625,7 @@ function getProductionToolMultiplier(buildingId, unlockedTechs) {
           ? 'shovel'
           : null;
   if (!toolType) return 1.0;
-  return getBestUnlockedTool(unlockedTechs, toolType)?.modifiers?.workSpeedMultiplier ?? 1.0;
+  return getBestUnlockedTool(unlockedTechs, toolType, activeMythicSteel)?.modifiers?.workSpeedMultiplier ?? 1.0;
 }
 
 /**
@@ -555,6 +637,7 @@ function getProductionToolMultiplier(buildingId, unlockedTechs) {
  * @param {object} [params.tileDetail={}]
  * @param {object | null} [params.territory=null]
  * @param {string[]} [params.unlockedTechs=[]]
+ * @param {string | null} [params.activeMythicSteel=null]
  * @param {number} [params.efficiencyPenalty=0]
  * @returns {Array<{ resourceId: string, ratePerDay: number, remaining: number | null, oreId?: string }>}
  */
@@ -564,6 +647,7 @@ export function getBuildingDailyProduction({
   tileDetail = {},
   territory = null,
   unlockedTechs = [],
+  activeMythicSteel = null,
   efficiencyPenalty = 0,
 }) {
   const def = building ? BUILDINGS[building.buildingId] : null;
@@ -576,7 +660,7 @@ export function getBuildingDailyProduction({
   const maxLv = getBuildingTierConfig(def.id, tier).maxLevel;
   const level = Math.max(1, Math.min(building.level ?? 1, maxLv));
   const basePerDay = calculateTierLevelValue(def.productionTierBases, tier, level, maxLv);
-  const toolMult = getProductionToolMultiplier(def.id, unlockedTechs);
+  const toolMult = getProductionToolMultiplier(def.id, unlockedTechs, activeMythicSteel);
   const effMult = Math.max(0.2, 1 - efficiencyPenalty);
   const effectiveDaily = basePerDay * toolMult * effMult * conditionMult;
 
@@ -664,6 +748,7 @@ export function advanceContinuousProduction({
   waterCapacity = 10,
   productionCarry = {},
   unlockedTechs = [],
+  activeMythicSteel = null,
   efficiencyPenalty = 0,
   deltaVirtualMs = 0,
 }) {
@@ -697,6 +782,7 @@ export function advanceContinuousProduction({
       tileDetail: detail,
       territory,
       unlockedTechs,
+      activeMythicSteel,
       efficiencyPenalty,
     });
 
@@ -896,7 +982,7 @@ export function advanceCropFieldsAndOrchards({
  * @param {object} params
  * @returns {{ harvestedQty: number, itemId: string | null, plot: object }}
  */
-export function resolveCropHarvest({ plot, unlockedTechs = [] }) {
+export function resolveCropHarvest({ plot, unlockedTechs = [], activeMythicSteel = null }) {
   if (!plot || plot.status !== 'ready' || !plot.cropId || plot.survivingSlots <= 0) {
     return {
       harvestedQty: 0,
@@ -909,8 +995,8 @@ export function resolveCropHarvest({ plot, unlockedTechs = [] }) {
   }
   const crop = CROPS[plot.cropId];
   const normalizedNutrients = normalizeCropNutrients(plot.nutrients);
-  const hoeTool = getBestUnlockedTool(unlockedTechs, 'hoe');
-  const sickleTool = getBestUnlockedTool(unlockedTechs, 'sickle');
+  const hoeTool = getBestUnlockedTool(unlockedTechs, 'hoe', activeMythicSteel);
+  const sickleTool = getBestUnlockedTool(unlockedTechs, 'sickle', activeMythicSteel);
   const toolBonus = (hoeTool?.modifiers?.yieldBonus ?? 0) + (sickleTool?.modifiers?.yieldBonus ?? 0);
   const nutrientFactor = Math.max(0.35, Math.min(1, 0.35 + (normalizedNutrients[crop.nutrientType] ?? 0) / 150));
   const avgYield = (crop.yieldMin + crop.yieldMax) / 2 + toolBonus;
@@ -1025,7 +1111,13 @@ export function plantOrchardPlot({ plot, treeId = 'apple_tree', availableSapling
  * @param {object} params
  * @returns {{ harvestedQty: number, itemId: string | null, plot: object }}
  */
-export function resolveOrchardHarvest({ plot, season, year, unlockedTechs = [] }) {
+export function resolveOrchardHarvest({
+  plot,
+  season,
+  year,
+  unlockedTechs = [],
+  activeMythicSteel = null,
+}) {
   const current = plot ?? createEmptyOrchardPlot();
   const tree = ORCHARD_TREES[current.treeId] ?? ORCHARD_TREES.apple_tree;
   if (
@@ -1037,7 +1129,7 @@ export function resolveOrchardHarvest({ plot, season, year, unlockedTechs = [] }
     return { harvestedQty: 0, itemId: null, plot: current };
   }
 
-  const hoeBonus = getBestUnlockedTool(unlockedTechs, 'hoe')?.modifiers?.yieldBonus ?? 0;
+  const hoeBonus = getBestUnlockedTool(unlockedTechs, 'hoe', activeMythicSteel)?.modifiers?.yieldBonus ?? 0;
   const harvestedQty = current.survivingSlots * (tree.yieldPerTree + hoeBonus);
 
   return {
@@ -1059,15 +1151,17 @@ export function resolveOrchardHarvest({ plot, season, year, unlockedTechs = [] }
  */
 export function rollWildAnimalCapture({ unlockedTechs = [], rng }) {
   const unlocked = new Set(unlockedTechs);
-  const captureChance = unlocked.has('iron_spear')
-    ? 0.55
-    : unlocked.has('bronze_spear')
-      ? 0.45
-      : unlocked.has('copper_spear')
-        ? 0.35
-        : unlocked.has('stone_spear')
-          ? 0.25
-          : 0;
+  const captureChance = unlocked.has('steel_spear')
+    ? 0.65
+    : unlocked.has('iron_spear')
+      ? 0.55
+      : unlocked.has('bronze_spear')
+        ? 0.45
+        : unlocked.has('copper_spear')
+          ? 0.35
+          : unlocked.has('stone_spear')
+            ? 0.25
+            : 0;
   if (captureChance <= 0 || typeof rng !== 'function' || rng() >= captureChance) {
     return { captured: false, animalId: null };
   }
@@ -1155,6 +1249,7 @@ export function calculateContinentExpeditionPlan({
   from,
   to,
   units = {},
+  unitMythicSteels = {},
   nowMs = 0,
   efficiencyPenalty = 0,
 }) {
@@ -1169,9 +1264,11 @@ export function calculateContinentExpeditionPlan({
   const distanceKm = distanceTiles * CONTINENT_TILE_DISTANCE_KM;
   const effMult = Math.max(0.2, 1 - efficiencyPenalty);
 
-  const slowestSpeedKmPerHour = Math.min(
-    ...activeEntries.map(([id]) => UNITS[id].speedKmPerHour),
-  );
+  const unitEffectiveSpeed = (id) => {
+    const base = UNITS[id].speedKmPerHour;
+    return unitMythicSteels?.[id] === 'blue' ? base * MYTHIC_STEEL_SPECS.blue.speedMult : base;
+  };
+  const slowestSpeedKmPerHour = Math.min(...activeEntries.map(([id]) => unitEffectiveSpeed(id)));
   const maxWorkHours = Math.max(
     1,
     ...activeEntries.map(([id]) => UNITS[id].workDurationHours || 1),
@@ -1181,10 +1278,11 @@ export function calculateContinentExpeditionPlan({
     (sum, [id, q]) => sum + Math.floor(q) * UNITS[id].popCost,
     0,
   );
-  const carryCapacity = activeEntries.reduce(
-    (sum, [id, q]) => sum + Math.floor(q) * (UNITS[id].carryCapacity ?? 0),
-    0,
-  );
+  const carryCapacity = activeEntries.reduce((sum, [id, q]) => {
+    const baseCarry = UNITS[id].carryCapacity ?? 0;
+    const mythicMult = unitMythicSteels?.[id] === 'blue' ? MYTHIC_STEEL_SPECS.blue.carryMult : 1;
+    return sum + Math.floor(q) * Math.round(baseCarry * mythicMult);
+  }, 0);
 
   const oneWayHours = distanceKm / (slowestSpeedKmPerHour * effMult);
   const workHours = maxWorkHours / effMult;
@@ -1234,6 +1332,7 @@ export function resolveContinentExpedition({
   targetTile,
   targetRockOres = [],
   units = {},
+  unitMythicSteels = {},
   unlockedBlueprints = [],
   rng,
 }) {
@@ -1312,16 +1411,17 @@ export function resolveContinentExpedition({
     }
 
     const blueprintSet = new Set(unlockedBlueprints ?? []);
-    const remainingBlueprints = BLUEPRINT_IDS.filter((bpId) => !blueprintSet.has(bpId));
+    const remainingBlueprints = RUIN_BLUEPRINT_IDS.filter((bpId) => !blueprintSet.has(bpId));
     if (remainingBlueprints.length > 0 && scouts + prospectors + soldiers > 0) {
       blueprintDropped = remainingBlueprints[Math.floor(rng() * remainingBlueprints.length)];
     }
   }
 
-  const maxCarryBulk = Object.entries(units ?? {}).reduce(
-    (sum, [id, q]) => sum + Math.max(0, Math.floor(Number(q) || 0)) * (UNITS[id]?.carryCapacity ?? 0),
-    0,
-  );
+  const maxCarryBulk = Object.entries(units ?? {}).reduce((sum, [id, q]) => {
+    const baseCarry = UNITS[id]?.carryCapacity ?? 0;
+    const mythicMult = unitMythicSteels?.[id] === 'blue' ? MYTHIC_STEEL_SPECS.blue.carryMult : 1;
+    return sum + Math.max(0, Math.floor(Number(q) || 0)) * Math.round(baseCarry * mythicMult);
+  }, 0);
   const itemsBroughtBack = {};
   let usedCarry = 0;
 
@@ -1483,8 +1583,8 @@ function diffBuildingStatSnapshots(currentStats, targetStats) {
   const summary =
     metrics.length > 0
       ? metrics
-          .map((m) => `${m.delta > 0 ? `+${m.delta}` : m.delta}${m.unit} ${m.label}`)
-          .join(' · ')
+        .map((m) => `${m.delta > 0 ? `+${m.delta}` : m.delta}${m.unit} ${m.label}`)
+        .join(' · ')
       : 'Updates building structure for this Tier';
   return { metrics, summary };
 }
@@ -1555,6 +1655,7 @@ export function getVillageDailyProductionSummary({
   territory,
   tileDetails = {},
   unlockedTechs = [],
+  activeMythicSteel = null,
   efficiencyPenalty = 0,
   animals = {},
 }) {
@@ -1592,6 +1693,7 @@ export function getVillageDailyProductionSummary({
       tileDetail: detail,
       territory,
       unlockedTechs,
+      activeMythicSteel,
       efficiencyPenalty,
     });
     for (const s of streams) {
@@ -1767,7 +1869,13 @@ export function canDemolishBuilding({
  * @param {object} params
  * @returns {{ animals: Record<string, number>, slaughtered: number, yields: Record<string, number> }}
  */
-export function slaughterLivestock({ animals = {}, animalId, count = 1, unlockedTechs = [] }) {
+export function slaughterLivestock({
+  animals = {},
+  animalId,
+  count = 1,
+  unlockedTechs = [],
+  activeMythicSteel = null,
+}) {
   const spec = LIVESTOCK[animalId];
   const have = Math.max(0, Math.floor(animals?.[animalId] ?? 0));
   const slaughtered = spec ? Math.min(have, Math.max(0, Math.floor(Number(count) || 0))) : 0;
@@ -1775,7 +1883,7 @@ export function slaughterLivestock({ animals = {}, animalId, count = 1, unlocked
     return { animals: { ...animals }, slaughtered: 0, yields: {} };
   }
 
-  const knifeYield = getBestUnlockedTool(unlockedTechs, 'knife')?.modifiers?.yieldBonus ?? 0;
+  const knifeYield = getBestUnlockedTool(unlockedTechs, 'knife', activeMythicSteel)?.modifiers?.yieldBonus ?? 0;
   const nextAnimals = { ...animals, [animalId]: have - slaughtered };
   const yields = {};
   for (const [resId, qty] of Object.entries(spec.slaughterYield ?? {})) {
@@ -1810,19 +1918,100 @@ export function slaughterLivestock({ animals = {}, animalId, count = 1, unlocked
  * @param {number} [unitTier]
  * @returns {{ attack: number, defense: number }}
  */
-export function getUnitCombatStats(unitId, unitTier) {
+/**
+ * Resolves effective combat attack/defense values for a unit at a given equipment tier (`2..5`),
+ * combining intrinsic Base stats with Refit-bound Weapon/Shield/Armor `combatStats` bonuses and
+ * optional Tier-5 Mythic Steel multipliers (`black`, `red`, `blue`).
+ *
+ * @param {string} unitId
+ * @param {number} [unitTier]
+ * @param {'black' | 'red' | 'blue' | null} [mythicSteel=null]
+ * @returns {{
+ *   attack: number,
+ *   defense: number,
+ *   baseAttack: number,
+ *   baseDefense: number,
+ *   gearAttack: number,
+ *   gearDefense: number,
+ *   equipmentIds: string[],
+ * }} Resolved combat breakdown.
+ */
+export function getUnitCombatStats(unitId, unitTier, mythicSteel = null) {
   const def = UNITS[unitId];
-  if (!def) return { attack: 0, defense: 0 };
+  if (!def) {
+    return {
+      attack: 0,
+      defense: 0,
+      baseAttack: 0,
+      baseDefense: 0,
+      gearAttack: 0,
+      gearDefense: 0,
+      equipmentIds: [],
+    };
+  }
   const tier = Number(unitTier ?? def.tier) || def.tier;
-  if (tier >= 5) return { attack: def.tier5Attack ?? def.tier4Attack ?? def.attack, defense: def.tier5Defense ?? def.tier4Defense ?? def.defense };
-  if (tier >= 4) return { attack: def.tier4Attack ?? def.tier3Attack ?? def.attack, defense: def.tier4Defense ?? def.tier3Defense ?? def.defense };
-  if (tier >= 3) return { attack: def.tier3Attack ?? def.attack, defense: def.tier3Defense ?? def.defense };
-  return { attack: def.attack ?? 0, defense: def.defense ?? 0 };
+  const baseAttack = def.baseAttack ?? def.attack ?? 0;
+  const baseDefense = def.baseDefense ?? def.defense ?? 0;
+
+  let equipmentIds = [];
+  if (def.equipmentByTier) {
+    const availTiers = Object.keys(def.equipmentByTier)
+      .map(Number)
+      .filter((t) => Number.isFinite(t) && t <= tier)
+      .sort((a, b) => b - a);
+    const chosenTier = availTiers[0] ?? Object.keys(def.equipmentByTier).map(Number).sort((a, b) => a - b)[0];
+    equipmentIds = [...(def.equipmentByTier[chosenTier] ?? [])];
+  }
+
+  let gearAttack = 0;
+  let gearDefense = 0;
+  if (equipmentIds.length > 0) {
+    for (const techId of equipmentIds) {
+      const stats = TECHNOLOGIES[techId]?.combatStats;
+      if (stats) {
+        gearAttack += stats.attackBonus ?? 0;
+        gearDefense += stats.defenseBonus ?? 0;
+      }
+    }
+  } else {
+    let fallbackAttack = def.attack ?? baseAttack;
+    let fallbackDefense = def.defense ?? baseDefense;
+    if (tier >= 5) {
+      fallbackAttack = def.tier5Attack ?? def.tier4Attack ?? fallbackAttack;
+      fallbackDefense = def.tier5Defense ?? def.tier4Defense ?? fallbackDefense;
+    } else if (tier >= 4) {
+      fallbackAttack = def.tier4Attack ?? def.tier3Attack ?? fallbackAttack;
+      fallbackDefense = def.tier4Defense ?? def.tier3Defense ?? fallbackDefense;
+    } else if (tier >= 3) {
+      fallbackAttack = def.tier3Attack ?? fallbackAttack;
+      fallbackDefense = def.tier3Defense ?? fallbackDefense;
+    }
+    gearAttack = Math.max(0, fallbackAttack - baseAttack);
+    gearDefense = Math.max(0, fallbackDefense - baseDefense);
+  }
+
+  let attack = baseAttack + gearAttack;
+  let defense = baseDefense + gearDefense;
+
+  const spec = tier >= 5 && mythicSteel ? MYTHIC_STEEL_SPECS[mythicSteel] : null;
+  if (spec) {
+    attack = Math.round(attack * spec.attackMult);
+    defense = Math.round(defense * spec.defenseMult);
+  }
+  return {
+    attack,
+    defense,
+    baseAttack,
+    baseDefense,
+    gearAttack,
+    gearDefense,
+    equipmentIds,
+  };
 }
 
 /**
  * Evaluates Barracks batch equipment refit across sequential Tiers:
- * `Tier 2 (Copper) -> Tier 3 (Bronze) -> Tier 4 (Iron) -> Tier 5 (Crossbow)`.
+ * `Tier 2 (Copper) -> Tier 3 (Bronze) -> Tier 4 (Iron) -> Tier 5 (Steel / Crossbow)`.
  *
  * @param {object} params
  * @returns {{
@@ -1844,7 +2033,7 @@ export function getUnitRefitRule({
   inventory = {},
 }) {
   const def = UNITS[unitId];
-  if (!def || !def.upgradeTechs?.length) {
+  if (!def || (!def.upgradeTechs?.length && !def.tier5UpgradeTechs?.length)) {
     return {
       allowed: false,
       targetTier: currentUnitTier,
@@ -1876,14 +2065,14 @@ export function getUnitRefitRule({
     nextTier = 5;
     reqTechs = def.tier5UpgradeTechs;
     deltaCost = def.tier5RefitDeltaCost ?? {};
-    targetLabel = 'Crossbow';
+    targetLabel = def.id === 'archer' ? 'Crossbow' : 'Steel';
   }
 
   if (nextTier === null) {
     return {
       allowed: false,
       targetTier: currentUnitTier,
-      targetLabel: currentUnitTier >= 4 ? 'Max Tier' : 'Bronze',
+      targetLabel: currentUnitTier >= 5 ? 'Max Tier' : currentUnitTier >= 4 ? 'Iron' : 'Bronze',
       unitCount: Math.max(0, Math.floor(currentCount)),
       cost: {},
       missingTechs: [],
@@ -1898,8 +2087,8 @@ export function getUnitRefitRule({
   const cost =
     cleanCount > 0
       ? Object.fromEntries(
-          Object.entries(deltaCost).map(([id, q]) => [id, q * cleanCount]),
-        )
+        Object.entries(deltaCost).map(([id, q]) => [id, q * cleanCount]),
+      )
       : {};
   const canAfford = Object.entries(cost).every(([id, q]) => (inventory[id] ?? 0) >= q);
 
@@ -2134,10 +2323,10 @@ export function advanceMillAutoCrafting({
     const millState =
       prevEntry && typeof prevEntry === 'object'
         ? {
-            activeRecipeId: prevEntry.activeRecipeId ?? null,
-            slotIndex: Number.isInteger(prevEntry.slotIndex) ? prevEntry.slotIndex : -1,
-            progress: Number.isFinite(prevEntry.progress) ? prevEntry.progress : 0,
-          }
+          activeRecipeId: prevEntry.activeRecipeId ?? null,
+          slotIndex: Number.isInteger(prevEntry.slotIndex) ? prevEntry.slotIndex : -1,
+          progress: Number.isFinite(prevEntry.progress) ? prevEntry.progress : 0,
+        }
         : { activeRecipeId: null, slotIndex: -1, progress: 0 };
 
     let remainingHours = deltaHours * millEff * conditionMult * effMult;
@@ -2356,5 +2545,378 @@ export function calculateConquerAbandonedPlan({
     banditPower,
     combatAttack,
     plan,
+  };
+}
+
+/**
+ * Evaluates Mythic Steel batch refit options (`black`, `red`, `blue`) for a Tier 5 combat unit division.
+ *
+ * @param {object} params
+ * @returns {Array<{
+ *   mythicId: 'black' | 'red' | 'blue',
+ *   name: string,
+ *   trait: string,
+ *   ingotId: string,
+ *   cost: Record<string, number>,
+ *   requiredTech: string,
+ *   hasTech: boolean,
+ *   isCurrent: boolean,
+ *   canAfford: boolean,
+ *   allowed: boolean,
+ *   reason: string | null,
+ * }>}
+ */
+export function getUnitMythicRefitRules({
+  unitId,
+  currentCount = 0,
+  currentUnitTier = 2,
+  currentMythicSteel = null,
+  unlockedTechs = [],
+  inventory = {},
+}) {
+  const def = UNITS[unitId];
+  const unlockedSet = new Set(unlockedTechs ?? []);
+  const cleanCount = Math.max(0, Math.floor(currentCount));
+  if (!def || def.attack <= 0) return [];
+
+  return Object.values(MYTHIC_STEEL_SPECS).map((spec) => {
+    const hasTech = unlockedSet.has(spec.techId);
+    const isCurrent = currentMythicSteel === spec.id;
+    const cost = cleanCount > 0 ? { [spec.ingotId]: cleanCount } : { [spec.ingotId]: 1 };
+    const canAfford = (inventory[spec.ingotId] ?? 0) >= cost[spec.ingotId];
+    let reason = null;
+    if (currentUnitTier < 5) reason = 'Refit division to Steel / Crossbow (Tier 5) first.';
+    else if (!hasTech) reason = `Research ${spec.name} Infusion in Smithy first.`;
+    else if (isCurrent) reason = `Already equipped with ${spec.name}.`;
+    else if (cleanCount <= 0) reason = 'No standing troops in division.';
+    else if (!canAfford) reason = `Requires ${cost[spec.ingotId]} ${spec.name} Ingots.`;
+
+    return {
+      mythicId: spec.id,
+      name: spec.name,
+      trait: spec.trait,
+      ingotId: spec.ingotId,
+      cost,
+      requiredTech: spec.techId,
+      hasTech,
+      isCurrent,
+      canAfford,
+      allowed: reason === null,
+      reason,
+    };
+  });
+}
+
+const COMBAT_UNIT_IDS = ['spearman', 'swordsman', 'archer', 'cavalry', 'knight'];
+
+/**
+ * Validates and plans an expedition into one of the 3 Obelisk Exploration Depths
+ * (`outer_ring`: 150 Power, `inner_sanctum`: 300 Power, `core`: 500 Power).
+ * Small or under-powered squads risk total wipeout (`combatAttack < guardianPower`).
+ *
+ * @param {object} params
+ * @returns {object} Plan, combat strength, guardian power, and wipeout warning.
+ */
+export function calculateObeliskExpeditionPlan({
+  from,
+  to,
+  depthId = 'outer_ring',
+  units = {},
+  unitTiers = {},
+  unitMythicSteels = {},
+  storedFood = 0,
+  water = 0,
+  nowMs = 0,
+  efficiencyPenalty = 0,
+}) {
+  const depth = OBELISK_DEPTHS[depthId] ?? OBELISK_DEPTHS.outer_ring;
+  const plan = calculateContinentExpeditionPlan({
+    from,
+    to,
+    units,
+    unitMythicSteels,
+    nowMs,
+    efficiencyPenalty,
+  });
+
+  let combatAttack = 0;
+  let combatDefense = 0;
+  for (const id of COMBAT_UNIT_IDS) {
+    const qty = Math.max(0, Math.floor(units[id] ?? 0));
+    if (qty <= 0) continue;
+    const stats = getUnitCombatStats(id, unitTiers?.[id] ?? UNITS[id]?.tier, unitMythicSteels?.[id] ?? null);
+    combatAttack += qty * stats.attack;
+    combatDefense += qty * stats.defense;
+  }
+
+  let reason = null;
+  if (combatAttack <= 0) {
+    reason = 'Assign combat troops (Spearmen, Swordsmen, Archers, Cavalry, or Knights) to enter the Obelisk.';
+  } else if (storedFood < plan.foodNeeded || water < plan.waterNeeded) {
+    reason = `Needs ${plan.foodNeeded} Food and ${plan.waterNeeded} Water.`;
+  }
+
+  return {
+    allowed: reason === null,
+    reason,
+    depth,
+    guardianPower: depth.guardianPower,
+    combatAttack,
+    combatDefense,
+    willWipeOut: combatAttack > 0 && combatAttack < depth.guardianPower,
+    plan,
+  };
+}
+
+/**
+ * Resolves an Obelisk Expedition deterministically:
+ * - If `combatAttack < depth.guardianPower`, the entire expedition is wiped out with 0 loot.
+ * - If victorious, suffers defense-mitigated casualties, hauls rare ore/ingot treasure within
+ *   surviving carry capacity, and rolls 1-time Obelisk Blueprint discovery (`depth.blueprintId`).
+ *
+ * @param {object} params
+ * @returns {{
+ *   victory: boolean,
+ *   wipedOut: boolean,
+ *   depthId: string,
+ *   casualties: Record<string, number>,
+ *   survivors: Record<string, number>,
+ *   itemsBroughtBack: Record<string, number>,
+ *   blueprintDropped: string | null,
+ *   continentFog: Uint8Array,
+ *   newlyRevealedCount: number,
+ * }}
+ */
+export function resolveObeliskExpedition({
+  continentFog,
+  continentSize,
+  targetTile,
+  depthId = 'outer_ring',
+  units = {},
+  unitTiers = {},
+  unitMythicSteels = {},
+  unlockedBlueprints = [],
+  rng,
+}) {
+  const depth = OBELISK_DEPTHS[depthId] ?? OBELISK_DEPTHS.outer_ring;
+  const rev = revealBox3x3(continentFog, continentSize, targetTile.x, targetTile.y, {
+    requireCenterExplored: false,
+    radius: 1,
+  });
+
+  let combatAttack = 0;
+  let combatDefense = 0;
+  for (const id of COMBAT_UNIT_IDS) {
+    const qty = Math.max(0, Math.floor(units[id] ?? 0));
+    if (qty <= 0) continue;
+    const stats = getUnitCombatStats(id, unitTiers?.[id] ?? UNITS[id]?.tier, unitMythicSteels?.[id] ?? null);
+    combatAttack += qty * stats.attack;
+    combatDefense += qty * stats.defense;
+  }
+
+  if (combatAttack < depth.guardianPower) {
+    return {
+      victory: false,
+      wipedOut: true,
+      depthId: depth.id,
+      casualties: { ...units },
+      survivors: {},
+      itemsBroughtBack: {},
+      blueprintDropped: null,
+      continentFog: rev.fog,
+      newlyRevealedCount: rev.newlyRevealedCount,
+    };
+  }
+
+  const defenseRatio = Math.min(0.9, combatDefense / Math.max(1, depth.guardianPower * 1.5));
+  const lossRate = Math.max(0.05, 0.35 * (1 - defenseRatio));
+  const casualties = {};
+  const survivors = {};
+  let totalSurvivors = 0;
+
+  for (const [id, rawQty] of Object.entries(units ?? {})) {
+    const qty = Math.max(0, Math.floor(Number(rawQty) || 0));
+    if (qty <= 0) continue;
+    if (!COMBAT_UNIT_IDS.includes(id)) {
+      survivors[id] = qty;
+      totalSurvivors += qty;
+      continue;
+    }
+    const rawLoss = qty * lossRate;
+    let lost = Math.floor(rawLoss) + (typeof rng === 'function' && rng() < (rawLoss % 1) ? 1 : 0);
+    if (lost >= qty && totalSurvivors === 0) {
+      lost = Math.max(0, qty - 1);
+    }
+    if (lost > 0) casualties[id] = lost;
+    const kept = qty - lost;
+    if (kept > 0) {
+      survivors[id] = kept;
+      totalSurvivors += kept;
+    }
+  }
+
+  const maxCarryBulk = Object.entries(survivors).reduce((sum, [id, q]) => {
+    const baseCarry = UNITS[id]?.carryCapacity ?? 0;
+    const mythicMult = unitMythicSteels?.[id] === 'blue' ? MYTHIC_STEEL_SPECS.blue.carryMult : 1;
+    return sum + q * Math.round(baseCarry * mythicMult);
+  }, 0);
+
+  const rawLoot = {};
+  const rollCount = 3 + depth.lootScale * 2;
+  for (let i = 0; i < rollCount; i += 1) {
+    const pickIdx = typeof rng === 'function' ? Math.floor(rng() * depth.lootPool.length) : i % depth.lootPool.length;
+    const itemId = depth.lootPool[pickIdx];
+    const baseAmt = itemId.endsWith('_ingot') || itemId === 'gems' ? 1 : 2 + depth.lootScale;
+    rawLoot[itemId] = (rawLoot[itemId] ?? 0) + baseAmt;
+  }
+
+  const itemsBroughtBack = {};
+  let usedCarry = 0;
+  for (const [id, qty] of Object.entries(rawLoot)) {
+    const bulk = RESOURCES[id]?.sizeClass ?? 2;
+    for (let i = 0; i < qty; i += 1) {
+      if (usedCarry + bulk <= maxCarryBulk) {
+        itemsBroughtBack[id] = (itemsBroughtBack[id] ?? 0) + 1;
+        usedCarry += bulk;
+      }
+    }
+  }
+
+  let blueprintDropped = null;
+  const unlockedSet = new Set(unlockedBlueprints ?? []);
+  if (
+    depth.blueprintId &&
+    OBELISK_BLUEPRINT_IDS.includes(depth.blueprintId) &&
+    !unlockedSet.has(depth.blueprintId)
+  ) {
+    if (typeof rng !== 'function' || rng() < depth.blueprintDropChance) {
+      blueprintDropped = depth.blueprintId;
+    }
+  }
+
+  return {
+    victory: true,
+    wipedOut: false,
+    depthId: depth.id,
+    casualties,
+    survivors,
+    itemsBroughtBack,
+    blueprintDropped,
+    continentFog: rev.fog,
+    newlyRevealedCount: rev.newlyRevealedCount,
+  };
+}
+
+/**
+ * Validates and plans a Tribal-Wars-style Support deployment to another owned settlement.
+ * Consumes 1-way travel rations upfront; stationed units remain under Home Village `popUsed`.
+ *
+ * @param {object} params
+ * @returns {{ allowed: boolean, reason: string | null, plan: object }}
+ */
+export function calculateSupportPlan({
+  from,
+  to,
+  units = {},
+  unitMythicSteels = {},
+  storedFood = 0,
+  water = 0,
+  nowMs = 0,
+  efficiencyPenalty = 0,
+}) {
+  const basePlan = calculateContinentExpeditionPlan({
+    from,
+    to,
+    units,
+    unitMythicSteels,
+    nowMs,
+    efficiencyPenalty,
+  });
+  const oneWayHours = basePlan.distanceKm / (basePlan.slowestSpeedKmPerHour * Math.max(0.2, 1 - efficiencyPenalty));
+  const oneWayDays = Math.max(1, Math.ceil(oneWayHours / HOURS_PER_INGAME_DAY));
+  const foodNeeded = basePlan.totalPop * oneWayDays;
+  const waterNeeded = basePlan.totalPop * oneWayDays;
+  const arrivesAtMs = nowMs + basePlan.oneWayTravelMs;
+
+  let reason = null;
+  if (from.x === to.x && from.y === to.y) {
+    reason = 'Target settlement must be different from origin.';
+  } else if (storedFood < foodNeeded || water < waterNeeded) {
+    reason = `Needs ${foodNeeded} Food and ${waterNeeded} Water for 1-way march.`;
+  }
+
+  return {
+    allowed: reason === null,
+    reason,
+    plan: {
+      ...basePlan,
+      foodNeeded,
+      waterNeeded,
+      arrivesAtMs,
+      completedAtMs: arrivesAtMs,
+      returnsAtMs: arrivesAtMs,
+    },
+  };
+}
+
+/**
+ * Validates and plans a Resource Transport convoy to another owned settlement.
+ * Resources are deposited upon arrival while transport units return home cleanly.
+ *
+ * @param {object} params
+ * @returns {{ allowed: boolean, reason: string | null, cargoBulk: number, carryCapacity: number, plan: object }}
+ */
+export function calculateSendResourcesPlan({
+  from,
+  to,
+  units = {},
+  unitMythicSteels = {},
+  cargoResources = {},
+  inventory = {},
+  storedFood = 0,
+  water = 0,
+  nowMs = 0,
+  efficiencyPenalty = 0,
+}) {
+  const plan = calculateContinentExpeditionPlan({
+    from,
+    to,
+    units,
+    unitMythicSteels,
+    nowMs,
+    efficiencyPenalty,
+  });
+  const cleanCargo = Object.fromEntries(
+    Object.entries(cargoResources ?? {})
+      .map(([id, q]) => [id, Math.max(0, Math.floor(Number(q) || 0))])
+      .filter(([, q]) => q > 0),
+  );
+  const cargoBulk = calculateStorageUsed(cleanCargo);
+  const hasCargo = Object.entries(cleanCargo).every(([id, q]) => (inventory[id] ?? 0) >= q);
+
+  let reason = null;
+  if (from.x === to.x && from.y === to.y) {
+    reason = 'Target settlement must be different from origin.';
+  } else if (cargoBulk <= 0) {
+    reason = 'Select at least 1 resource to send.';
+  } else if (plan.carryCapacity < cargoBulk) {
+    reason = `Cargo bulk (${cargoBulk}) exceeds squad carry capacity (${plan.carryCapacity}).`;
+  } else if (!hasCargo) {
+    reason = 'Insufficient cargo resources in Stockpile.';
+  } else if (storedFood < plan.foodNeeded || water < plan.waterNeeded) {
+    reason = `Needs ${plan.foodNeeded} Food and ${plan.waterNeeded} Water.`;
+  }
+
+  return {
+    allowed: reason === null,
+    reason,
+    cargoResources: cleanCargo,
+    cargoBulk,
+    carryCapacity: plan.carryCapacity,
+    plan: {
+      ...plan,
+      completedAtMs: plan.arrivesAtMs,
+      returnsAtMs: plan.arrivesAtMs + plan.oneWayTravelMs,
+    },
   };
 }

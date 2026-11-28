@@ -22,6 +22,8 @@ import {
   UNITS,
   BUILDING_DEGRADATION_GRACE_DAYS,
   FERTILIZER_TO_NUTRIENT,
+  MYTHIC_STEEL_SPECS,
+  OBELISK_DEPTHS,
   advanceContinuousProduction,
   advanceCropFieldsAndOrchards,
   advanceDailyBuildingDegradation,
@@ -39,10 +41,13 @@ import {
   calculateFarmSeedCapacity,
   calculateMarketTradePlan,
   calculateMaxPopulation,
+  calculateObeliskExpeditionPlan,
   calculatePopUsed,
   calculateRepairAllCost,
+  calculateSendResourcesPlan,
   calculateStorageCapacity,
   calculateStorageUsed,
+  calculateSupportPlan,
   calculateTeamActionTimestamps,
   calculateTotalStoredFood,
   calculateUnitActionTimestamps,
@@ -62,6 +67,7 @@ import {
   getMainTierChangeRule,
   getStarvationStageInfo,
   getTaskCancelInfo,
+  getUnitMythicRefitRules,
   getUnitRefitRule,
   getUnitTrainingCost,
   getWallBonuses,
@@ -72,6 +78,7 @@ import {
   plantOrchardPlot,
   resolveContinentExpedition,
   resolveCropHarvest,
+  resolveObeliskExpedition,
   resolveOrchardHarvest,
   resolveTeamActionYield,
   revealBox3x3,
@@ -231,6 +238,7 @@ const DEFAULT_UNIT_TIERS = Object.freeze({
   swordsman: 2,
   archer: 2,
   cavalry: 2,
+  knight: 3,
 });
 
 function loadMarketOffers(marketStorageKey) {
@@ -291,7 +299,7 @@ function creditInactiveTerritoryInStorage({
  * @param {Record<string, object>} [marketEscrows={}] - Open/in-transit Market offer Caravan holds.
  * @returns {Record<string, number>} Busy counts keyed by unitId.
  */
-function calculateBusyUnits(tasks, marketEscrows = {}) {
+function calculateBusyUnits(tasks, marketEscrows = {}, deployedSupport = []) {
   const busy = { ...DEFAULT_UNIT_COUNTS };
   for (const task of tasks ?? []) {
     if (
@@ -304,7 +312,11 @@ function calculateBusyUnits(tasks, marketEscrows = {}) {
       busy.builder += task.buildersUsed ?? 1;
     } else if (task.kind === 'prospect') {
       busy.prospector += 1;
-    } else if (task.kind === 'unit_action' || task.kind === 'expedition') {
+    } else if (
+      task.kind === 'unit_action' ||
+      task.kind === 'expedition' ||
+      task.kind === 'support_return'
+    ) {
       if (task.units) {
         for (const [id, q] of Object.entries(task.units)) {
           if (busy[id] !== undefined) busy[id] += q ?? 0;
@@ -312,6 +324,11 @@ function calculateBusyUnits(tasks, marketEscrows = {}) {
       } else if (busy[task.unitId] !== undefined) {
         busy[task.unitId] += 1;
       }
+    }
+  }
+  for (const sup of deployedSupport ?? []) {
+    for (const [id, q] of Object.entries(sup?.units ?? {})) {
+      if (busy[id] !== undefined) busy[id] += q ?? 0;
     }
   }
   for (const escrow of Object.values(marketEscrows ?? {})) {
@@ -360,6 +377,7 @@ export function createInitialVillageState({
     continentSize,
     territorySize,
     speedFactor: 6,
+    testMode: false,
     virtualTimeMs: 0,
     lastSurvivalDay: 0,
     nextSeq: 1,
@@ -373,6 +391,10 @@ export function createInitialVillageState({
     isAbandoned: false,
     units: { ...DEFAULT_UNIT_COUNTS },
     unitTiers: { ...DEFAULT_UNIT_TIERS },
+    activeMythicSteel: null,
+    unitMythicSteels: {},
+    deployedSupport: [],
+    stationedSupport: [],
     marketEscrows: {},
     animals: { horse: 0, donkey: 0, goat: 0, sheep: 0, chicken: 0 },
     seedReserve: { grain: 0, roots: 0 },
@@ -451,6 +473,10 @@ function advanceVillageSimulation(
   const unlockedTechs = [...prev.unlockedTechs];
   const unlockedBlueprints = [...(prev.unlockedBlueprints ?? [])];
   let buildings = prev.buildings.map((b) => ({ ...b }));
+  let deployedSupport = [...(prev.deployedSupport ?? [])];
+  const stationedSupport = [...(prev.stationedSupport ?? [])];
+  const activeMythicSteel = prev.activeMythicSteel ?? null;
+  const unitMythicSteels = { ...(prev.unitMythicSteels ?? {}) };
   let territoryFog = new Uint8Array(prev.territoryFog);
   let continentFog = new Uint8Array(prev.continentFog);
   let nextSeq = prev.nextSeq;
@@ -686,7 +712,7 @@ function advanceVillageSimulation(
     if (
       task.kind === 'expedition' &&
       !task.resolvedArrive &&
-      nextVirtualTimeMs >= (task.completedAtMs ?? task.returnsAtMs)
+      nextVirtualTimeMs >= (task.arrivesAtMs ?? task.completedAtMs ?? task.returnsAtMs)
     ) {
       task.resolvedArrive = true;
       if (task.missionType === 'colonize') {
@@ -705,7 +731,56 @@ function advanceVillageSimulation(
         newLogs.push(
           `Knight defeated Bandits and reclaimed the Abandoned Village at (${task.toX}, ${task.toY})!`,
         );
+      } else if (task.missionType === 'support') {
+        task.resolvedReturn = true;
+        const supId = task.supportId ?? task.id;
+        deployedSupport = [
+          ...deployedSupport,
+          {
+            id: supId,
+            toX: task.toX,
+            toY: task.toY,
+            units: { ...(task.units ?? {}) },
+            unitTiers: { ...(prev.unitTiers ?? DEFAULT_UNIT_TIERS) },
+            unitMythicSteels: { ...unitMythicSteels },
+          },
+        ];
+        callbacks?.onSupportArrive?.({
+          id: supId,
+          fromX: spawnTile.x,
+          fromY: spawnTile.y,
+          toX: task.toX,
+          toY: task.toY,
+          units: task.units ?? {},
+          unitTiers: prev.unitTiers ?? DEFAULT_UNIT_TIERS,
+          unitMythicSteels,
+        });
+        newLogs.push(`Support garrison arrived and stationed at (${task.toX}, ${task.toY}).`);
+      } else if (task.missionType === 'send_resources') {
+        callbacks?.onResourcesArrive?.({
+          fromX: spawnTile.x,
+          fromY: spawnTile.y,
+          toX: task.toX,
+          toY: task.toY,
+          cargoResources: task.cargoResources ?? {},
+        });
+        const deliveredSummary = Object.entries(task.cargoResources ?? {})
+          .map(([id, q]) => `${q} ${RESOURCES[id]?.name ?? id}`)
+          .join(', ');
+        newLogs.push(
+          `Supply convoy delivered ${deliveredSummary || 'cargo'} to (${task.toX}, ${task.toY}) and is returning home.`,
+        );
       }
+    }
+
+    if (
+      task.kind === 'support_return' &&
+      !task.resolvedReturn &&
+      nextVirtualTimeMs >= (task.returnsAtMs ?? task.completedAtMs)
+    ) {
+      task.resolvedReturn = true;
+      deployedSupport = deployedSupport.filter((s) => s.id !== task.supportId);
+      newLogs.push(`Recalled support from (${task.toX}, ${task.toY}) returned home.`);
     }
 
     if (
@@ -715,49 +790,107 @@ function advanceVillageSimulation(
       continent
     ) {
       task.resolvedReturn = true;
-      const targetTile = continent.tiles[task.toY * continent.size + task.toX];
-      const rockInfo = ROCK_TYPES.find((r) => r.id === targetTile?.rockType);
-      const rng = createPrng(hashCoords(prev.seed, task.toX, task.toY, nextSeq++));
-      const outcome = resolveContinentExpedition({
-        continentFog,
-        continentSize: continent.size,
-        targetTile,
-        targetRockOres: rockInfo?.ores ?? [],
-        units: task.units,
-        unlockedBlueprints,
-        rng,
-      });
-      continentFog = outcome.continentFog;
-      discoveredContinentTiles[`${task.toX},${task.toY}`] = outcome.tileIntel;
-
-      if (outcome.newlyRevealedCount > 0) {
-        newLogs.push(`Scouts charted +${outcome.newlyRevealedCount} Continent tiles around (${task.toX}, ${task.toY}).`);
-      }
-      if (outcome.blueprintDropped && !unlockedBlueprints.includes(outcome.blueprintDropped)) {
-        unlockedBlueprints.push(outcome.blueprintDropped);
-        newLogs.push(
-          `Discovered ${BLUEPRINTS[outcome.blueprintDropped]?.name ?? outcome.blueprintDropped} inside Ruins at (${task.toX}, ${task.toY})!`,
-        );
-      }
-      if (!outcome.intelOnly && Object.keys(outcome.itemsBroughtBack).length > 0) {
-        const maxStorage = calculateStorageCapacity(buildings, inventory).totalCapacity;
-        const added = addItemsWithinCapacity(inventory, outcome.itemsBroughtBack, maxStorage);
-        inventory = added.inventory;
-        const lootText = Object.entries(outcome.itemsBroughtBack)
-          .map(([id, q]) => `+${q} ${RESOURCES[id]?.name ?? id}`)
-          .join(', ');
-        newLogs.push(`Expedition (${task.toX}, ${task.toY}) hauled: ${lootText}.`);
+      if (task.missionType === 'send_resources') {
+        newLogs.push(`Supply transport returned home from (${task.toX}, ${task.toY}).`);
+      } else if (task.missionType === 'obelisk') {
+        const targetTile = continent.tiles[task.toY * continent.size + task.toX];
+        const rng = createPrng(hashCoords(prev.seed, task.toX, task.toY, nextSeq++));
+        const outcome = resolveObeliskExpedition({
+          continentFog,
+          continentSize: continent.size,
+          targetTile,
+          depthId: task.obeliskDepth ?? 'outer_ring',
+          units: task.units,
+          unitTiers: prev.unitTiers ?? DEFAULT_UNIT_TIERS,
+          unitMythicSteels,
+          unlockedBlueprints,
+          rng,
+        });
+        continentFog = outcome.continentFog;
+        const depthLabel = OBELISK_DEPTHS[outcome.depthId]?.name ?? outcome.depthId;
+        if (outcome.wipedOut) {
+          for (const [uId, q] of Object.entries(task.units ?? {})) {
+            if (q > 0) units[uId] = Math.max(0, (units[uId] ?? 0) - q);
+          }
+          newLogs.push(
+            `Obelisk ${depthLabel} WIPEOUT at (${task.toX}, ${task.toY}): Entire expedition lost to Ancient Guardians!`,
+          );
+        } else {
+          for (const [uId, lost] of Object.entries(outcome.casualties ?? {})) {
+            if (lost > 0) units[uId] = Math.max(0, (units[uId] ?? 0) - lost);
+          }
+          const lostSummary = Object.entries(outcome.casualties ?? {})
+            .filter(([, q]) => q > 0)
+            .map(([id, q]) => `${q} ${UNITS[id]?.name ?? id}`)
+            .join(', ');
+          if (outcome.blueprintDropped && !unlockedBlueprints.includes(outcome.blueprintDropped)) {
+            unlockedBlueprints.push(outcome.blueprintDropped);
+            newLogs.push(
+              `Discovered ${BLUEPRINTS[outcome.blueprintDropped]?.name ?? outcome.blueprintDropped} inside The Obelisk (${depthLabel})!`,
+            );
+          }
+          if (Object.keys(outcome.itemsBroughtBack).length > 0) {
+            const maxStorage = calculateStorageCapacity(buildings, inventory).totalCapacity;
+            const added = addItemsWithinCapacity(inventory, outcome.itemsBroughtBack, maxStorage);
+            inventory = added.inventory;
+            const lootText = Object.entries(outcome.itemsBroughtBack)
+              .map(([id, q]) => `+${q} ${RESOURCES[id]?.name ?? id}`)
+              .join(', ');
+            newLogs.push(
+              `Obelisk ${depthLabel} victory${lostSummary ? ` (lost ${lostSummary})` : ''}: ${lootText}.`,
+            );
+          } else {
+            newLogs.push(
+              `Obelisk ${depthLabel} expedition returned${lostSummary ? ` (lost ${lostSummary})` : ''}.`,
+            );
+          }
+        }
       } else {
-        newLogs.push(
-          `Expedition surveyed Continent (${task.toX}, ${task.toY}): ${outcome.tileIntel.rockType} (${outcome.tileIntel.availableOres.join(', ')}).`,
-        );
-      }
-      if (outcome.capturedAnimal) {
-        const penCap = calculateAnimalPenCapacity(buildings);
-        const totalAnimals = Object.values(animals).reduce((s, q) => s + q, 0);
-        if (totalAnimals < penCap) {
-          animals = { ...animals, [outcome.capturedAnimal]: (animals[outcome.capturedAnimal] ?? 0) + 1 };
-          newLogs.push(`Expedition captured 1 wild ${LIVESTOCK[outcome.capturedAnimal]?.name ?? outcome.capturedAnimal}!`);
+        const targetTile = continent.tiles[task.toY * continent.size + task.toX];
+        const rockInfo = ROCK_TYPES.find((r) => r.id === targetTile?.rockType);
+        const rng = createPrng(hashCoords(prev.seed, task.toX, task.toY, nextSeq++));
+        const outcome = resolveContinentExpedition({
+          continentFog,
+          continentSize: continent.size,
+          targetTile,
+          targetRockOres: rockInfo?.ores ?? [],
+          units: task.units,
+          unitMythicSteels,
+          unlockedBlueprints,
+          rng,
+        });
+        continentFog = outcome.continentFog;
+        discoveredContinentTiles[`${task.toX},${task.toY}`] = outcome.tileIntel;
+
+        if (outcome.newlyRevealedCount > 0) {
+          newLogs.push(`Scouts charted +${outcome.newlyRevealedCount} Continent tiles around (${task.toX}, ${task.toY}).`);
+        }
+        if (outcome.blueprintDropped && !unlockedBlueprints.includes(outcome.blueprintDropped)) {
+          unlockedBlueprints.push(outcome.blueprintDropped);
+          newLogs.push(
+            `Discovered ${BLUEPRINTS[outcome.blueprintDropped]?.name ?? outcome.blueprintDropped} inside Ruins at (${task.toX}, ${task.toY})!`,
+          );
+        }
+        if (!outcome.intelOnly && Object.keys(outcome.itemsBroughtBack).length > 0) {
+          const maxStorage = calculateStorageCapacity(buildings, inventory).totalCapacity;
+          const added = addItemsWithinCapacity(inventory, outcome.itemsBroughtBack, maxStorage);
+          inventory = added.inventory;
+          const lootText = Object.entries(outcome.itemsBroughtBack)
+            .map(([id, q]) => `+${q} ${RESOURCES[id]?.name ?? id}`)
+            .join(', ');
+          newLogs.push(`Expedition (${task.toX}, ${task.toY}) hauled: ${lootText}.`);
+        } else {
+          newLogs.push(
+            `Expedition surveyed Continent (${task.toX}, ${task.toY}): ${outcome.tileIntel.rockType} (${outcome.tileIntel.availableOres.join(', ')}).`,
+          );
+        }
+        if (outcome.capturedAnimal) {
+          const penCap = calculateAnimalPenCapacity(buildings);
+          const totalAnimals = Object.values(animals).reduce((s, q) => s + q, 0);
+          if (totalAnimals < penCap) {
+            animals = { ...animals, [outcome.capturedAnimal]: (animals[outcome.capturedAnimal] ?? 0) + 1 };
+            newLogs.push(`Expedition captured 1 wild ${LIVESTOCK[outcome.capturedAnimal]?.name ?? outcome.capturedAnimal}!`);
+          }
         }
       }
     }
@@ -777,6 +910,7 @@ function advanceVillageSimulation(
         tile,
         availableOres: territory.availableOres,
         unlockedTechs,
+        activeMythicSteel,
         efficiencyPenalty,
         rng,
       });
@@ -881,6 +1015,7 @@ function advanceVillageSimulation(
       waterCapacity: calculateWaterCapacity(buildings, inventory),
       productionCarry,
       unlockedTechs,
+      activeMythicSteel,
       efficiencyPenalty,
       deltaVirtualMs,
     });
@@ -895,6 +1030,7 @@ function advanceVillageSimulation(
       inventory,
       water,
       unlockedTechs,
+      activeMythicSteel,
       craftedCounts,
       autoCraftCarry,
       deltaVirtualMs,
@@ -1067,6 +1203,10 @@ function advanceVillageSimulation(
     unlockedTechs,
     unlockedBlueprints,
     craftedCounts,
+    activeMythicSteel,
+    unitMythicSteels,
+    deployedSupport,
+    stationedSupport,
     buildings,
     tasks: isAbandoned ? [] : nextTasks,
     territoryFog: Array.from(territoryFog),
@@ -1101,6 +1241,7 @@ function loadSavedOrFreshState(storageKey, worldParams) {
           ...parsed,
           foodCarry: parsed.foodCarry ?? 0,
           spoilageCarry: parsed.spoilageCarry ?? {},
+          testMode: Boolean(parsed.testMode),
           starvationDays: parsed.starvationDays ?? 0,
           efficiencyPenalty: parsed.efficiencyPenalty ?? 0,
           starvationPopLoss: parsed.starvationPopLoss ?? 0,
@@ -1113,6 +1254,10 @@ function loadSavedOrFreshState(storageKey, worldParams) {
             ...DEFAULT_UNIT_TIERS,
             ...(parsed.unitTiers ?? {}),
           },
+          activeMythicSteel: parsed.activeMythicSteel ?? null,
+          unitMythicSteels: parsed.unitMythicSteels ?? {},
+          deployedSupport: Array.isArray(parsed.deployedSupport) ? parsed.deployedSupport : [],
+          stationedSupport: Array.isArray(parsed.stationedSupport) ? parsed.stationedSupport : [],
           marketEscrows: parsed.marketEscrows ?? {},
           unlockedTechs: [
             ...new Set([
@@ -1197,6 +1342,10 @@ export function useStoneAgeVillage({
   hasExistingCapital = false,
   onColonizeComplete = null,
   onConquerComplete = null,
+  onSupportArrive = null,
+  onResourcesArrive = null,
+  onRecallSupportFromTarget = null,
+  onSendBackSupportToOrigin = null,
 }) {
   const globalTechStorageKey = useMemo(
     () => (marketStorageKey ? `${marketStorageKey}:techs` : null),
@@ -1250,6 +1399,15 @@ export function useStoneAgeVillage({
   const [rawState, setRawState] = useState(() => loadSavedOrFreshState(storageKey, worldParams));
   const [marketOffers, setMarketOffers] = useState(() => loadMarketOffers(marketStorageKey));
   const lastWallClockRef = useRef(0);
+  const callbacksRef = useRef({});
+  useEffect(() => {
+    callbacksRef.current = {
+      onColonizeComplete,
+      onConquerComplete,
+      onSupportArrive,
+      onResourcesArrive,
+    };
+  }, [onColonizeComplete, onConquerComplete, onSupportArrive, onResourcesArrive]);
 
   // Derive active session state without unmounting sibling controls on seed/tile changes.
   const state = useMemo(
@@ -1415,7 +1573,7 @@ export function useStoneAgeVillage({
           territory,
           spawnTile,
           continent,
-          { onColonizeComplete, onConquerComplete },
+          callbacksRef.current,
         );
       });
       if (marketStorageKey && settledClockMs > 0) {
@@ -1435,8 +1593,6 @@ export function useStoneAgeVillage({
     syncMarketDeliveries,
     readGlobalTechs,
     readGlobalBlueprints,
-    onColonizeComplete,
-    onConquerComplete,
   ]);
 
   const calendar = useMemo(() => getCalendarState(state.virtualTimeMs), [state.virtualTimeMs]);
@@ -1464,8 +1620,8 @@ export function useStoneAgeVillage({
   });
 
   const busyUnits = useMemo(
-    () => calculateBusyUnits(state.tasks, state.marketEscrows),
-    [state.tasks, state.marketEscrows],
+    () => calculateBusyUnits(state.tasks, state.marketEscrows, state.deployedSupport),
+    [state.tasks, state.marketEscrows, state.deployedSupport],
   );
 
   const freeUnits = useMemo(() => {
@@ -1492,6 +1648,22 @@ export function useStoneAgeVillage({
     [updateSessionState, fixedSpeedFactor],
   );
 
+  const setTestMode = useCallback(
+    (enabled) => {
+      if (fixedSpeedFactor !== null) return;
+      const nextFlag = Boolean(enabled);
+      updateSessionState((prev) => ({
+        ...prev,
+        testMode: nextFlag,
+        logs: [
+          `Sandbox Test Mode ${nextFlag ? 'ENABLED (Free & Instant)' : 'DISABLED'}.`,
+          ...prev.logs,
+        ].slice(0, 24),
+      }));
+    },
+    [updateSessionState, fixedSpeedFactor],
+  );
+
   const resetVillage = useCallback(() => {
     setRawState(createInitialVillageState(worldParams));
   }, [worldParams]);
@@ -1502,13 +1674,14 @@ export function useStoneAgeVillage({
         if (prev.isAbandoned) return prev;
         const unitDef = UNITS[unitId];
         if (!unitDef) return prev;
+        const isTestMode = Boolean(prev.testMode);
         if (unitId === 'prospector' && !prev.unlockedTechs.includes('bone_pickaxe')) return prev;
         if (!unitDef.requiredTechs.every((t) => prev.unlockedTechs.includes(t))) return prev;
         const main = prev.buildings.find((b) => b.buildingId === 'main');
         if ((main?.tier ?? 1) < unitDef.tier) return prev;
         const batchQty = Math.max(1, Math.floor(Number(quantity) || 1));
         const scaledAnimalsReq = scaleCostMap(unitDef.requiredAnimal ?? {}, batchQty);
-        if (!Object.entries(scaledAnimalsReq).every(([a, q]) => (prev.animals?.[a] ?? 0) >= q)) {
+        if (!isTestMode && !Object.entries(scaledAnimalsReq).every(([a, q]) => (prev.animals?.[a] ?? 0) >= q)) {
           return prev;
         }
 
@@ -1521,7 +1694,7 @@ export function useStoneAgeVillage({
           buildings: prev.buildings,
           tasks: prev.tasks,
         });
-        if (curPopUsed + unitDef.popCost * batchQty > curMaxPop) return prev;
+        if (!isTestMode && curPopUsed + unitDef.popCost * batchQty > curMaxPop) return prev;
 
         const nextTiers = { ...(prev.unitTiers ?? DEFAULT_UNIT_TIERS) };
         if (unitDef.upgradeTechs?.length > 0 && (prev.units[unitId] ?? 0) === 0) {
@@ -1540,6 +1713,19 @@ export function useStoneAgeVillage({
           } else if (unitDef.upgradeTechs.every((t) => prev.unlockedTechs.includes(t))) {
             nextTiers[unitId] = 3;
           }
+        }
+
+        if (isTestMode) {
+          const nextUnits = {
+            ...(prev.units ?? {}),
+            [unitId]: (prev.units?.[unitId] ?? 0) + batchQty,
+          };
+          return {
+            ...prev,
+            units: nextUnits,
+            unitTiers: nextTiers,
+            logs: [`Test Mode: Instantly trained +${batchQty} ${unitDef.name}.`, ...prev.logs].slice(0, 24),
+          };
         }
 
         const unitCost = getUnitTrainingCost(unitId, prev.unlockedTechs, nextTiers);
@@ -1638,8 +1824,9 @@ export function useStoneAgeVillage({
         if (prev.isAbandoned) return prev;
         const unitDef = UNITS[unitId];
         if (!unitDef) return prev;
+        const isTestMode = Boolean(prev.testMode);
         const currentCount = prev.units?.[unitId] ?? 0;
-        const currentUnitTier = prev.unitTiers?.[unitId] ?? 2;
+        const currentUnitTier = prev.unitTiers?.[unitId] ?? unitDef.tier ?? 2;
         const rule = getUnitRefitRule({
           unitId,
           currentCount,
@@ -1647,11 +1834,16 @@ export function useStoneAgeVillage({
           unlockedTechs: prev.unlockedTechs,
           inventory: prev.inventory,
         });
-        if (!rule.allowed) return prev;
+        const ready =
+          rule.missingTechs.length === 0 &&
+          currentCount > 0 &&
+          rule.targetTier > currentUnitTier &&
+          (isTestMode || rule.allowed);
+        if (!ready) return prev;
 
         return {
           ...prev,
-          inventory: spendResources(prev.inventory, rule.cost),
+          inventory: isTestMode ? prev.inventory : spendResources(prev.inventory, rule.cost),
           unitTiers: {
             ...(prev.unitTiers ?? DEFAULT_UNIT_TIERS),
             [unitId]: rule.targetTier,
@@ -1666,6 +1858,173 @@ export function useStoneAgeVillage({
     [updateSessionState],
   );
 
+  const setActiveMythicSteel = useCallback(
+    (mythicId) => {
+      updateSessionState((prev) => {
+        if (prev.isAbandoned) return prev;
+        if (mythicId !== null) {
+          const spec = MYTHIC_STEEL_SPECS[mythicId];
+          if (!spec || !prev.unlockedTechs.includes(spec.techId)) return prev;
+        }
+        const label = mythicId ? MYTHIC_STEEL_SPECS[mythicId].name : 'Standard Steel';
+        return {
+          ...prev,
+          activeMythicSteel: mythicId,
+          logs: [`Switched active tool infusion to ${label}.`, ...prev.logs].slice(0, 24),
+        };
+      });
+    },
+    [updateSessionState],
+  );
+
+  const refitUnitMythicSteel = useCallback(
+    (unitId, mythicId) => {
+      updateSessionState((prev) => {
+        if (prev.isAbandoned) return prev;
+        const unitDef = UNITS[unitId];
+        if (!unitDef) return prev;
+        const isTestMode = Boolean(prev.testMode);
+        const currentCount = prev.units?.[unitId] ?? 0;
+        const currentUnitTier = prev.unitTiers?.[unitId] ?? unitDef.tier ?? 2;
+        const currentMythicSteel = prev.unitMythicSteels?.[unitId] ?? null;
+        const rules = getUnitMythicRefitRules({
+          unitId,
+          currentCount,
+          currentUnitTier,
+          currentMythicSteel,
+          unlockedTechs: prev.unlockedTechs,
+          inventory: prev.inventory,
+        });
+        const chosen = rules.find((r) => r.mythicId === mythicId);
+        const ready =
+          chosen &&
+          chosen.hasTech &&
+          !chosen.isCurrent &&
+          currentUnitTier >= 5 &&
+          currentCount > 0 &&
+          (isTestMode || chosen.allowed);
+        if (!ready) return prev;
+
+        return {
+          ...prev,
+          inventory: isTestMode ? prev.inventory : spendResources(prev.inventory, chosen.cost),
+          unitMythicSteels: {
+            ...(prev.unitMythicSteels ?? {}),
+            [unitId]: mythicId,
+          },
+          logs: [
+            `Infused ${currentCount} ${unitDef.name} division(s) with ${chosen.name} Steel.`,
+            ...prev.logs,
+          ].slice(0, 24),
+        };
+      });
+    },
+    [updateSessionState],
+  );
+
+  const recallDeployedSupport = useCallback(
+    (supportId) => {
+      let recalled = null;
+      updateSessionState((prev) => {
+        if (prev.isAbandoned) return prev;
+        const entry = (prev.deployedSupport ?? []).find((s) => s.id === supportId);
+        if (!entry) return prev;
+        const alreadyReturning = prev.tasks.some(
+          (t) => t.kind === 'support_return' && t.supportId === supportId && !t.resolvedReturn,
+        );
+        if (alreadyReturning) return prev;
+        const plan = calculateSupportPlan({
+          from: { x: entry.toX, y: entry.toY },
+          to: spawnTile,
+          units: entry.units,
+          unitMythicSteels: entry.unitMythicSteels ?? prev.unitMythicSteels ?? {},
+          storedFood: Infinity,
+          water: Infinity,
+          nowMs: prev.virtualTimeMs,
+          efficiencyPenalty: prev.efficiencyPenalty ?? 0,
+        });
+        const returnsAtMs = plan.plan?.arrivesAtMs ?? prev.virtualTimeMs;
+        recalled = { supportId: entry.id, toX: entry.toX, toY: entry.toY };
+        return {
+          ...prev,
+          nextSeq: prev.nextSeq + 1,
+          deployedSupport: (prev.deployedSupport ?? []).filter((s) => s.id !== supportId),
+          tasks: [
+            ...prev.tasks,
+            {
+              id: `supret-${prev.nextSeq}`,
+              kind: 'support_return',
+              supportId: entry.id,
+              units: { ...(entry.units ?? {}) },
+              toX: entry.toX,
+              toY: entry.toY,
+              startedAtMs: prev.virtualTimeMs,
+              arrivesAtMs: returnsAtMs,
+              completedAtMs: returnsAtMs,
+              returnsAtMs,
+              resolvedReturn: false,
+            },
+          ],
+          logs: [
+            `Recalled support from (${entry.toX}, ${entry.toY}) — marching home.`,
+            ...prev.logs,
+          ].slice(0, 24),
+        };
+      });
+      if (recalled) {
+        onRecallSupportFromTarget?.({
+          ...recalled,
+          fromX: spawnTile.x,
+          fromY: spawnTile.y,
+        });
+      }
+    },
+    [onRecallSupportFromTarget, spawnTile, updateSessionState],
+  );
+
+  const sendBackStationedSupport = useCallback(
+    (supportId) => {
+      let sentBack = null;
+      updateSessionState((prev) => {
+        if (prev.isAbandoned) return prev;
+        const entry = (prev.stationedSupport ?? []).find((s) => s.id === supportId);
+        if (!entry) return prev;
+        const plan = calculateSupportPlan({
+          from: spawnTile,
+          to: { x: entry.fromX, y: entry.fromY },
+          units: entry.units,
+          unitMythicSteels: entry.unitMythicSteels ?? {},
+          storedFood: Infinity,
+          water: Infinity,
+          nowMs: 0,
+          efficiencyPenalty: prev.efficiencyPenalty ?? 0,
+        });
+        const oneWayMs = plan.plan?.arrivesAtMs ?? 0;
+        sentBack = {
+          supportId: entry.id,
+          fromX: entry.fromX,
+          fromY: entry.fromY,
+          toX: spawnTile.x,
+          toY: spawnTile.y,
+          units: entry.units,
+          oneWayMs,
+        };
+        return {
+          ...prev,
+          stationedSupport: (prev.stationedSupport ?? []).filter((s) => s.id !== supportId),
+          logs: [
+            `Sent back allied support to (${entry.fromX}, ${entry.fromY}).`,
+            ...prev.logs,
+          ].slice(0, 24),
+        };
+      });
+      if (sentBack) {
+        onSendBackSupportToOrigin?.(sentBack);
+      }
+    },
+    [onSendBackSupportToOrigin, spawnTile, updateSessionState],
+  );
+
   const dismissUnit = useCallback(
     (unitId) => {
       updateSessionState((prev) => {
@@ -1673,7 +2032,7 @@ export function useStoneAgeVillage({
         const unitDef = UNITS[unitId];
         if (!unitDef) return prev;
 
-        const busy = calculateBusyUnits(prev.tasks, prev.marketEscrows);
+        const busy = calculateBusyUnits(prev.tasks, prev.marketEscrows, prev.deployedSupport);
         const currentCount = prev.units?.[unitId] ?? 0;
         const freeCount = Math.max(0, currentCount - (busy[unitId] ?? 0));
         if (freeCount < 1) return prev;
@@ -1810,6 +2169,7 @@ export function useStoneAgeVillage({
           to: { x, y },
           units: committedUnits,
           unlockedTechs: prev.unlockedTechs,
+          activeMythicSteel: prev.activeMythicSteel ?? null,
           nowMs: prev.virtualTimeMs,
           efficiencyPenalty: prev.efficiencyPenalty ?? 0,
         });
@@ -1860,9 +2220,17 @@ export function useStoneAgeVillage({
       return Object.values(BUILDINGS)
         .filter((def) => def.buildable)
         .map((def) => {
-          const previewTier = def.tier;
+          const previewTier = Math.min(def.maxTier ?? 5, Math.max(def.tier, curMainTier));
           const tierCfg = getBuildingTierConfig(def.id, previewTier);
-          const displayDef = { ...def, name: tierCfg.name, cost: tierCfg.cost, maxLevel: tierCfg.maxLevel };
+          const displayDef = {
+            ...def,
+            name: tierCfg.name,
+            cost: tierCfg.cost,
+            maxLevel: tierCfg.maxLevel,
+            buildTimeHours: tierCfg.buildTimeHours,
+            displayTier: tierCfg.displayTier,
+            maxDisplayTier: tierCfg.maxDisplayTier,
+          };
           if (state.isAbandoned) {
             return { building: displayDef, status: 'red', reason: 'Village is abandoned.' };
           }
@@ -1902,21 +2270,21 @@ export function useStoneAgeVillage({
           ) {
             return { building: displayDef, status: 'red', reason: `Limit ${def.maxCount} reached.` };
           }
-          if (freeUnits.builder < def.buildersRequired) {
+          if (freeUnits.builder < def.buildersRequired && !state.testMode) {
             return {
               building: displayDef,
               status: 'red',
               reason: `Needs ${def.buildersRequired} free Builder (train at Main).`,
             };
           }
-          if (popUsed + def.workersRequired > maxPop) {
+          if (popUsed + def.workersRequired > maxPop && !state.testMode) {
             return {
               building: displayDef,
               status: 'red',
               reason: `Needs ${def.workersRequired} free population slot.`,
             };
           }
-          if (!hasEnoughResources(state.inventory, tierCfg.cost)) {
+          if (!state.testMode && !hasEnoughResources(state.inventory, tierCfg.cost)) {
             return {
               building: displayDef,
               status: 'grey',
@@ -1934,6 +2302,7 @@ export function useStoneAgeVillage({
       state.unlockedBlueprints,
       state.inventory,
       state.isAbandoned,
+      state.testMode,
       mainBuilding,
       freeUnits.builder,
       popUsed,
@@ -1947,6 +2316,7 @@ export function useStoneAgeVillage({
         if (prev.isAbandoned) return prev;
         const def = BUILDINGS[buildingId];
         if (!def || !def.buildable) return prev;
+        const isTestMode = Boolean(prev.testMode);
         const idx = y * territory.size + x;
         const tile = territory.tiles[idx];
         if (!tile?.buildable || prev.territoryFog[idx] !== 1) return prev;
@@ -1977,6 +2347,51 @@ export function useStoneAgeVillage({
           prev.buildings.filter((b) => b.buildingId === buildingId).length >= def.maxCount
         ) {
           return prev;
+        }
+
+        if (isTestMode) {
+          const instanceId = `${buildingId}-${prev.nextSeq}`;
+          const newBuilding = {
+            instanceId,
+            buildingId,
+            x,
+            y,
+            tier: perm.spawnTier,
+            level: 1,
+            status: 'active',
+            condition: 100,
+            graceDaysRemaining: BUILDING_DEGRADATION_GRACE_DAYS,
+            ...(def.autoCraftSlotsPerLevel > 0 ? { autoRecipes: [] } : {}),
+            arrivesAtMs: null,
+            completedAtMs: null,
+          };
+          const coordKey = `${x},${y}`;
+          let nextDetail = initializeTileDeposit(buildingId, tile, prev.tileDetails?.[coordKey] ?? {});
+          if (buildingId === 'crop_field' && !nextDetail.cropPlot) {
+            nextDetail = { ...nextDetail, cropPlot: createEmptyCropPlot() };
+          } else if (buildingId === 'orchard' && !nextDetail.orchardPlot) {
+            nextDetail = { ...nextDetail, orchardPlot: createEmptyOrchardPlot() };
+          }
+          const newLogs = [];
+          const revealed = revealTerritoryBorderOnReturn({
+            territoryFog: new Uint8Array(prev.territoryFog),
+            continentFog: new Uint8Array(prev.continentFog),
+            territorySize: prev.territorySize,
+            continentSize: prev.continentSize,
+            x,
+            y,
+            spawnTile,
+            newLogs,
+          });
+          return {
+            ...prev,
+            nextSeq: prev.nextSeq + 1,
+            buildings: [...prev.buildings, newBuilding],
+            tileDetails: { ...(prev.tileDetails ?? {}), [coordKey]: nextDetail },
+            territoryFog: Array.from(revealed.territoryFog),
+            continentFog: Array.from(revealed.continentFog),
+            logs: [`Test Mode: Instantly built ${tierCfg.name} at (${x}, ${y}).`, ...newLogs, ...prev.logs].slice(0, 24),
+          };
         }
 
         const busyBuilders = prev.tasks
@@ -2055,7 +2470,7 @@ export function useStoneAgeVillage({
         };
       });
     },
-    [updateSessionState, territory],
+    [updateSessionState, territory, spawnTile],
   );
 
   const startUpgradeBuilding = useCallback(
@@ -2082,7 +2497,18 @@ export function useStoneAgeVillage({
           unlockedBlueprints: prev.unlockedBlueprints ?? [],
         });
         if (!perm.allowed) return prev;
+        const isTestMode = Boolean(prev.testMode);
         const tierCfg = getBuildingTierConfig(target.buildingId, target.tier ?? def.tier);
+
+        if (isTestMode) {
+          return {
+            ...prev,
+            buildings: prev.buildings.map((b) =>
+              b.instanceId === instanceId ? { ...b, level: nextLevel, status: 'active' } : b,
+            ),
+            logs: [`Test Mode: Instantly upgraded ${def.name} to Lv ${nextLevel}.`, ...prev.logs].slice(0, 24),
+          };
+        }
 
         const upgradeCost = Object.fromEntries(
           Object.entries(tierCfg.cost).map(([id, q]) => [id, q * (target.tier ?? def.tier) * nextLevel]),
@@ -2151,6 +2577,7 @@ export function useStoneAgeVillage({
             t.instanceId === main?.instanceId,
         );
         if (!main || main.status !== 'active' || hasPendingUpgrade) return prev;
+        const isTestMode = Boolean(prev.testMode);
         const rule = getMainTierChangeRule({
           currentMainTier: main.tier,
           targetMainTier: targetTier,
@@ -2159,13 +2586,18 @@ export function useStoneAgeVillage({
         });
         if (!rule.allowed) return prev;
 
-        if (rule.isFree) {
+        if (rule.isFree || isTestMode) {
           return {
             ...prev,
             buildings: prev.buildings.map((b) =>
               b.buildingId === 'main' ? { ...b, tier: targetTier } : b,
             ),
-            logs: [`Main downgraded for free to Tier ${targetTier} (${rule.targetAge}).`, ...prev.logs].slice(0, 24),
+            logs: [
+              isTestMode && !rule.isFree
+                ? `Test Mode: Instantly upgraded Main to Tier ${targetTier} (${rule.targetAge}).`
+                : `Main downgraded for free to Tier ${targetTier} (${rule.targetAge}).`,
+              ...prev.logs,
+            ].slice(0, 24),
           };
         }
 
@@ -2224,13 +2656,48 @@ export function useStoneAgeVillage({
         if (!BUILDINGS[building.buildingId]?.craftsRecipes?.includes(recipeId)) return prev;
         if ((recipe.minBuildingTier ?? 1) > (building.tier ?? 1)) return prev;
         if (recipe.requiredTech && !prev.unlockedTechs.includes(recipe.requiredTech)) return prev;
+        const isTestMode = Boolean(prev.testMode);
         const batchQty = Math.max(1, Math.floor(Number(quantity) || 1));
         const unitWater = recipe.waterCostBowls ?? 0;
         const waterCost = unitWater * batchQty;
-        if ((prev.water ?? 0) < waterCost) return prev;
+        if (!isTestMode && (prev.water ?? 0) < waterCost) return prev;
         const scaledInputs = scaleCostMap(recipe.inputs, batchQty);
-        if (!hasEnoughResources(prev.inventory, scaledInputs)) return prev;
+        if (!isTestMode && !hasEnoughResources(prev.inventory, scaledInputs)) return prev;
         const scaledOutputs = scaleCostMap(recipe.outputs, batchQty);
+
+        if (isTestMode) {
+          const maxStorage = calculateStorageCapacity(prev.buildings, prev.inventory).totalCapacity;
+          const added = addItemsWithinCapacity(prev.inventory, scaledOutputs, maxStorage);
+          const nextCraftedCounts = { ...prev.craftedCounts };
+          for (const [itemId, q] of Object.entries(scaledOutputs)) {
+            nextCraftedCounts[itemId] = (nextCraftedCounts[itemId] ?? 0) + q;
+          }
+          const nextTechs = [...prev.unlockedTechs];
+          const extraLogs = [];
+          if (recipe.unlocksTech && !nextTechs.includes(recipe.unlocksTech)) {
+            if (
+              isTechTriggerSatisfied(recipe.unlocksTech, {
+                builtBuildings: prev.buildings,
+                craftedCounts: nextCraftedCounts,
+                unlockedBlueprints: prev.unlockedBlueprints ?? [],
+              })
+            ) {
+              nextTechs.push(recipe.unlocksTech);
+              extraLogs.push(`Discovered ${TECHNOLOGIES[recipe.unlocksTech].name} trigger!`);
+            }
+          }
+          return {
+            ...prev,
+            inventory: added.inventory,
+            craftedCounts: nextCraftedCounts,
+            unlockedTechs: nextTechs,
+            logs: [
+              `Test Mode: Instantly crafted ${batchQty > 1 ? `${batchQty}x ` : ''}${recipe.name}.`,
+              ...extraLogs,
+              ...prev.logs,
+            ].slice(0, 24),
+          };
+        }
 
         const efficiencyMult = Math.max(0.2, 1 - (prev.efficiencyPenalty ?? 0));
         const singleDurationMs = Math.max(
@@ -2324,7 +2791,18 @@ export function useStoneAgeVillage({
         ) {
           return prev;
         }
-        if (!hasEnoughResources(prev.inventory, tech.cost)) return prev;
+        const isTestMode = Boolean(prev.testMode);
+        if (!isTestMode && !hasEnoughResources(prev.inventory, tech.cost)) return prev;
+
+        if (isTestMode) {
+          return {
+            ...prev,
+            unlockedTechs: prev.unlockedTechs.includes(techId)
+              ? prev.unlockedTechs
+              : [...prev.unlockedTechs, techId],
+            logs: [`Test Mode: Instantly researched ${tech.name}!`, ...prev.logs].slice(0, 24),
+          };
+        }
 
         const efficiencyMult = Math.max(0.2, 1 - (prev.efficiencyPenalty ?? 0));
         const researchMs = Math.max(
@@ -2376,7 +2854,23 @@ export function useStoneAgeVillage({
         if (hasPendingUpgrade) return prev;
         const main = prev.buildings.find((b) => b.buildingId === 'main');
         const rule = getBuildingTierUpgradeRule({ building: target, mainTier: main?.tier ?? 1 });
-        if (!rule.allowed || !hasEnoughResources(prev.inventory, rule.cost)) return prev;
+        if (!rule.allowed) return prev;
+        const isTestMode = Boolean(prev.testMode);
+        if (isTestMode) {
+          return {
+            ...prev,
+            buildings: prev.buildings.map((b) =>
+              b.instanceId === instanceId
+                ? { ...b, tier: rule.targetTier, level: 1, status: 'active' }
+                : b,
+            ),
+            logs: [
+              `Test Mode: Instantly evolved ${rule.targetName} to Tier ${rule.targetDisplayTier ?? rule.targetTier}.`,
+              ...prev.logs,
+            ].slice(0, 24),
+          };
+        }
+        if (!hasEnoughResources(prev.inventory, rule.cost)) return prev;
 
         const busyBuilders = prev.tasks
           .filter(
@@ -2425,7 +2919,7 @@ export function useStoneAgeVillage({
             },
           ],
           logs: [
-            `Upgrading ${getBuildingTierConfig(target.buildingId, target.tier ?? BUILDINGS[target.buildingId].tier).name} to Tier ${rule.targetTier}: ${rule.targetName} (resets Lv 1).`,
+            `Upgrading ${getBuildingTierConfig(target.buildingId, target.tier ?? BUILDINGS[target.buildingId].tier).name} to Tier ${rule.targetDisplayTier ?? rule.targetTier}: ${rule.targetName} (resets Lv 1).`,
             ...prev.logs,
           ].slice(0, 24),
         };
@@ -2446,6 +2940,18 @@ export function useStoneAgeVillage({
       const targetTier = isTierReset ? curWall.tier + 1 : curWall.tier;
       const targetLevel = isTierReset ? 1 : curWall.level + 1;
       if (targetTier > (main?.tier ?? 1) || targetTier > wallDef.maxTier) return prev;
+
+      const isTestMode = Boolean(prev.testMode);
+      if (isTestMode) {
+        return {
+          ...prev,
+          wall: { tier: targetTier, level: targetLevel, status: 'active' },
+          logs: [
+            `Test Mode: Instantly upgraded City Wall to Tier ${targetTier} Lv ${targetLevel}.`,
+            ...prev.logs,
+          ].slice(0, 24),
+        };
+      }
 
       const cost = Object.fromEntries(
         Object.entries(wallDef.cost).map(([id, q]) => [id, q * targetTier * targetLevel]),
@@ -2510,6 +3016,7 @@ export function useStoneAgeVillage({
           to: { x, y },
           unitId: 'prospector',
           unlockedTechs: prev.unlockedTechs,
+          activeMythicSteel: prev.activeMythicSteel ?? null,
           nowMs: prev.virtualTimeMs,
           efficiencyPenalty: prev.efficiencyPenalty ?? 0,
         });
@@ -2563,15 +3070,27 @@ export function useStoneAgeVillage({
   );
 
   const dispatchContinentExpedition = useCallback(
-    ({ toX, toY, units: reqUnits, missionType = 'explore', abandonedMainTier = 2 }) => {
+    ({
+      toX,
+      toY,
+      units: reqUnits,
+      missionType = 'explore',
+      abandonedMainTier = 2,
+      depthId = 'outer_ring',
+      cargoResources = {},
+    }) => {
       updateSessionState((prev) => {
         if (prev.isAbandoned || !continent) return prev;
         if (!prev.buildings.some((b) => b.buildingId === 'expedition_outpost' && b.status === 'active')) {
           return prev;
         }
         const targetTile = continent.tiles?.[toY * continent.size + toX];
+        const unitMythicSteels = prev.unitMythicSteels ?? {};
+        const storedFood = calculateTotalStoredFood(prev.inventory, prev.foodCarry ?? 0);
         let plan;
         let extraCost = {};
+        let cleanCargo = {};
+
         if (missionType === 'colonize') {
           const check = calculateColonizationPlan({
             from: spawnTile,
@@ -2579,7 +3098,7 @@ export function useStoneAgeVillage({
             targetTile,
             units: reqUnits,
             inventory: prev.inventory,
-            storedFood: calculateTotalStoredFood(prev.inventory, prev.foodCarry ?? 0),
+            storedFood,
             water: prev.water ?? 0,
             nowMs: prev.virtualTimeMs,
             efficiencyPenalty: prev.efficiencyPenalty ?? 0,
@@ -2594,18 +3113,67 @@ export function useStoneAgeVillage({
             units: reqUnits,
             abandonedMainTier,
             unitTiers: prev.unitTiers ?? DEFAULT_UNIT_TIERS,
-            storedFood: calculateTotalStoredFood(prev.inventory, prev.foodCarry ?? 0),
+            storedFood,
             water: prev.water ?? 0,
             nowMs: prev.virtualTimeMs,
             efficiencyPenalty: prev.efficiencyPenalty ?? 0,
           });
           if (!check.allowed || !check.plan) return prev;
           plan = check.plan;
+        } else if (missionType === 'obelisk') {
+          if (!targetTile?.isObelisk) return prev;
+          const check = calculateObeliskExpeditionPlan({
+            from: spawnTile,
+            to: { x: toX, y: toY },
+            depthId,
+            units: reqUnits,
+            unitTiers: prev.unitTiers ?? DEFAULT_UNIT_TIERS,
+            unitMythicSteels,
+            storedFood,
+            water: prev.water ?? 0,
+            nowMs: prev.virtualTimeMs,
+            efficiencyPenalty: prev.efficiencyPenalty ?? 0,
+          });
+          if (!check.allowed || !check.plan) return prev;
+          plan = check.plan;
+        } else if (missionType === 'support') {
+          if (toX === spawnTile.x && toY === spawnTile.y) return prev;
+          const check = calculateSupportPlan({
+            from: spawnTile,
+            to: { x: toX, y: toY },
+            units: reqUnits,
+            unitMythicSteels,
+            storedFood,
+            water: prev.water ?? 0,
+            nowMs: prev.virtualTimeMs,
+            efficiencyPenalty: prev.efficiencyPenalty ?? 0,
+          });
+          if (!check.allowed || !check.plan) return prev;
+          plan = check.plan;
+        } else if (missionType === 'send_resources') {
+          if (toX === spawnTile.x && toY === spawnTile.y) return prev;
+          const check = calculateSendResourcesPlan({
+            from: spawnTile,
+            to: { x: toX, y: toY },
+            units: reqUnits,
+            unitMythicSteels,
+            cargoResources,
+            inventory: prev.inventory,
+            storedFood,
+            water: prev.water ?? 0,
+            nowMs: prev.virtualTimeMs,
+            efficiencyPenalty: prev.efficiencyPenalty ?? 0,
+          });
+          if (!check.allowed || !check.plan) return prev;
+          plan = check.plan;
+          extraCost = check.cargoResources;
+          cleanCargo = check.cargoResources;
         } else {
           plan = calculateContinentExpeditionPlan({
             from: spawnTile,
             to: { x: toX, y: toY },
             units: reqUnits,
+            unitMythicSteels,
             nowMs: prev.virtualTimeMs,
             efficiencyPenalty: prev.efficiencyPenalty ?? 0,
           });
@@ -2622,22 +3190,25 @@ export function useStoneAgeVillage({
         });
         if (feed.isStarving) return prev;
 
+        const busy = calculateBusyUnits(prev.tasks, prev.marketEscrows, prev.deployedSupport);
         for (const [uId, qty] of Object.entries(reqUnits ?? {})) {
           if (qty <= 0) continue;
-          let busy = 0;
-          for (const t of prev.tasks) {
-            if (t.kind === 'unit_action' || t.kind === 'expedition') busy += t.units?.[uId] ?? 0;
-            if (t.kind === 'prospect' && uId === 'prospector') busy += 1;
-          }
-          if ((prev.units[uId] ?? 0) - busy < qty) return prev;
+          if ((prev.units[uId] ?? 0) - (busy[uId] ?? 0) < qty) return prev;
         }
 
+        const supportId = missionType === 'support' ? `sup-${prev.nextSeq}` : null;
         const missionLabel =
           missionType === 'colonize'
             ? 'Colonization expedition'
             : missionType === 'conquer_abandoned'
               ? 'Abandoned Village assault'
-              : 'Continent expedition';
+              : missionType === 'obelisk'
+                ? `Obelisk (${OBELISK_DEPTHS[depthId]?.name ?? depthId}) expedition`
+                : missionType === 'support'
+                  ? 'Support garrison'
+                  : missionType === 'send_resources'
+                    ? 'Resource convoy'
+                    : 'Continent expedition';
 
         return {
           ...prev,
@@ -2651,6 +3222,9 @@ export function useStoneAgeVillage({
               id: `exp-${prev.nextSeq}`,
               kind: 'expedition',
               missionType,
+              obeliskDepth: missionType === 'obelisk' ? depthId : null,
+              supportId,
+              cargoResources: missionType === 'send_resources' ? cleanCargo : null,
               units: { ...reqUnits },
               toX,
               toY,
@@ -2748,7 +3322,11 @@ export function useStoneAgeVillage({
         if (prev.isAbandoned) return prev;
         const key = `${x},${y}`;
         const detail = prev.tileDetails?.[key] ?? {};
-        const res = resolveCropHarvest({ plot: detail.cropPlot, unlockedTechs: prev.unlockedTechs });
+        const res = resolveCropHarvest({
+          plot: detail.cropPlot,
+          unlockedTechs: prev.unlockedTechs,
+          activeMythicSteel: prev.activeMythicSteel ?? null,
+        });
         const harvestItems =
           res.items && Object.keys(res.items).length > 0
             ? res.items
@@ -2991,6 +3569,7 @@ export function useStoneAgeVillage({
           season: cal.season,
           year: cal.year,
           unlockedTechs: prev.unlockedTechs,
+          activeMythicSteel: prev.activeMythicSteel ?? null,
         });
         if (!res.itemId || res.harvestedQty <= 0) return prev;
 
@@ -3041,20 +3620,23 @@ export function useStoneAgeVillage({
         if (prev.isAbandoned) return prev;
         const target = prev.buildings.find((b) => b.instanceId === instanceId);
         if (!target || target.status !== 'active') return prev;
+        const isTestMode = Boolean(prev.testMode);
+        const condition = target.condition ?? 100;
         const cost = calculateBuildingRepairCost(target);
-        if (Object.keys(cost).length === 0 || !hasEnoughResources(prev.inventory, cost)) {
+        if (condition >= 100) return prev;
+        if (!isTestMode && (Object.keys(cost).length === 0 || !hasEnoughResources(prev.inventory, cost))) {
           return prev;
         }
         return {
           ...prev,
-          inventory: spendResources(prev.inventory, cost),
+          inventory: isTestMode ? prev.inventory : spendResources(prev.inventory, cost),
           buildings: prev.buildings.map((b) =>
             b.instanceId === instanceId
               ? { ...b, condition: 100, graceDaysRemaining: BUILDING_DEGRADATION_GRACE_DAYS }
               : b,
           ),
           logs: [
-            `Repaired ${BUILDINGS[target.buildingId].name} to 100% condition.`,
+            `Repaired ${BUILDINGS[target.buildingId].name} to 100% condition${isTestMode ? ' (Test Mode)' : ''}.`,
             ...prev.logs,
           ].slice(0, 24),
         };
@@ -3066,19 +3648,25 @@ export function useStoneAgeVillage({
   const repairAllBuildings = useCallback(() => {
     updateSessionState((prev) => {
       if (prev.isAbandoned) return prev;
+      const isTestMode = Boolean(prev.testMode);
+      const hasDamaged = prev.buildings.some((b) => b.status === 'active' && (b.condition ?? 100) < 100);
+      if (!hasDamaged) return prev;
       const cost = calculateRepairAllCost(prev.buildings);
-      if (Object.keys(cost).length === 0 || !hasEnoughResources(prev.inventory, cost)) {
+      if (!isTestMode && (Object.keys(cost).length === 0 || !hasEnoughResources(prev.inventory, cost))) {
         return prev;
       }
       return {
         ...prev,
-        inventory: spendResources(prev.inventory, cost),
+        inventory: isTestMode ? prev.inventory : spendResources(prev.inventory, cost),
         buildings: prev.buildings.map((b) =>
           b.status === 'active'
             ? { ...b, condition: 100, graceDaysRemaining: BUILDING_DEGRADATION_GRACE_DAYS }
             : b,
         ),
-        logs: ['Repaired all damaged village buildings to 100%.', ...prev.logs].slice(0, 24),
+        logs: [
+          `Repaired all damaged village buildings to 100%${isTestMode ? ' (Test Mode)' : ''}.`,
+          ...prev.logs,
+        ].slice(0, 24),
       };
     });
   }, [updateSessionState]);
@@ -3101,7 +3689,15 @@ export function useStoneAgeVillage({
           (t) => t.instanceId !== instanceId && t.buildingInstanceId !== instanceId,
         );
         const nextTileDetails = { ...(prev.tileDetails ?? {}) };
-        delete nextTileDetails[`${target.x},${target.y}`];
+        const coordKey = `${target.x},${target.y}`;
+        if (nextTileDetails[coordKey]) {
+          // Preserve extracted tile deposits (`oreLeft`, `forestLeft`, `clayLeft`, `stoneLeft`)
+          // permanently on the Territory grid so demolishing & rebuilding does not reset finite reserves.
+          const cleanedDetail = { ...nextTileDetails[coordKey] };
+          if (target.buildingId === 'crop_field') delete cleanedDetail.cropPlot;
+          if (target.buildingId === 'orchard') delete cleanedDetail.orchardPlot;
+          nextTileDetails[coordKey] = cleanedDetail;
+        }
         const nextWaterCap = calculateWaterCapacity(nextBuildings, prev.inventory);
 
         return {
@@ -3125,11 +3721,12 @@ export function useStoneAgeVillage({
       updateSessionState((prev) => {
         if (prev.isAbandoned) return prev;
         const res = slaughterLivestock({
-        animals: prev.animals,
-        animalId,
-        count,
-        unlockedTechs: prev.unlockedTechs,
-      });
+          animals: prev.animals,
+          animalId,
+          count,
+          unlockedTechs: prev.unlockedTechs,
+          activeMythicSteel: prev.activeMythicSteel ?? null,
+        });
         if (res.slaughtered <= 0) return prev;
         const maxStorage = calculateStorageCapacity(prev.buildings, prev.inventory).totalCapacity;
         const added = addItemsWithinCapacity(prev.inventory, res.yields, maxStorage);
@@ -3359,7 +3956,7 @@ export function useStoneAgeVillage({
           territory,
           spawnTile,
           continent,
-          { onColonizeComplete, onConquerComplete },
+          { onColonizeComplete, onConquerComplete, onSupportArrive, onResourcesArrive },
         );
         return {
           ...next,
@@ -3383,6 +3980,8 @@ export function useStoneAgeVillage({
       syncMarketDeliveries,
       onColonizeComplete,
       onConquerComplete,
+      onSupportArrive,
+      onResourcesArrive,
     ],
   );
 
@@ -3447,9 +4046,14 @@ export function useStoneAgeVillage({
     freeUnits,
     marketOffers,
     setSpeedFactor,
+    setTestMode,
     resetVillage,
     trainUnit,
     refitUnitTier,
+    refitUnitMythicSteel,
+    setActiveMythicSteel,
+    recallDeployedSupport,
+    sendBackStationedSupport,
     dismissUnit,
     cancelTask,
     removeResource,

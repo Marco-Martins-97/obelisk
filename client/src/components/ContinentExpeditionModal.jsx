@@ -1,9 +1,17 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import {
   COLONY_STARTER_COST,
+  OBELISK_BLUEPRINT_IDS,
+  OBELISK_DEPTH_LIST,
+  OBELISK_DEPTHS,
+  RESOURCES,
+  RUIN_BLUEPRINT_IDS,
   calculateColonizationPlan,
   calculateConquerAbandonedPlan,
   calculateContinentExpeditionPlan,
+  calculateObeliskExpeditionPlan,
+  calculateSendResourcesPlan,
+  calculateSupportPlan,
 } from '@obelisk/shared';
 import CostInline from './CostInline.jsx';
 import { formatRealDurationHMS } from '../utils/timeFormat.js';
@@ -63,6 +71,8 @@ export default function ContinentExpeditionModal({
   const titleId = useId();
   const [unitSelection, setUnitSelection] = useState(INITIAL_SELECTION);
   const [missionType, setMissionType] = useState('explore');
+  const [depthId, setDepthId] = useState('outer_ring');
+  const [cargoSelection, setCargoSelection] = useState({});
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -91,22 +101,82 @@ export default function ContinentExpeditionModal({
   const distTiles = Math.hypot(targetTile.x - spawnTile.x, targetTile.y - spawnTile.y);
   const selectedTotal = Object.values(unitSelection).reduce((s, q) => s + q, 0);
   const coordKey = `${targetTile.x},${targetTile.y}`;
+  const isSelfTile = targetTile.x === spawnTile.x && targetTile.y === spawnTile.y;
   const isAbandonedTarget = (abandonedCoords ?? []).some((a) => `${a.x},${a.y}` === coordKey);
   const isOwnedTarget = (ownedTerritories ?? []).some((t) => `${t.x},${t.y}` === coordKey);
-  const canColonizeTile = Boolean(targetTile.buildable) && !targetTile.isObelisk && !isOwnedTarget && !isAbandonedTarget;
+  const isOtherOwnedTarget = isOwnedTarget && !isSelfTile;
+  const canColonizeTile =
+    Boolean(targetTile.buildable) && !targetTile.isObelisk && !isOwnedTarget && !isAbandonedTarget;
   const abandonedMainTier = abandonedTiers?.[coordKey] ?? 2;
 
-  const activeMission =
-    missionType === 'conquer_abandoned' && !isAbandonedTarget
-      ? 'explore'
-      : missionType === 'colonize' && !canColonizeTile
-        ? 'explore'
-        : missionType;
+  let activeMission = missionType;
+  if (targetTile.isObelisk) {
+    activeMission = 'obelisk';
+  } else if (isOtherOwnedTarget) {
+    if (activeMission !== 'support' && activeMission !== 'send_resources') {
+      activeMission = 'support';
+    }
+  } else {
+    if (activeMission === 'obelisk' || activeMission === 'support' || activeMission === 'send_resources') {
+      activeMission = 'explore';
+    }
+    if (activeMission === 'conquer_abandoned' && !isAbandonedTarget) {
+      activeMission = 'explore';
+    }
+    if (activeMission === 'colonize' && !canColonizeTile) {
+      activeMission = 'explore';
+    }
+  }
+
+  const unitMythicSteels = state.unitMythicSteels ?? {};
+  const availableCargoEntries = Object.entries(state.inventory ?? {})
+    .filter(([resId, qty]) => qty > 0 && RESOURCES[resId] && RESOURCES[resId].category !== 'livestock')
+    .sort(([a], [b]) => a.localeCompare(b));
 
   let plan = null;
   let missionCheck = null;
   if (selectedTotal > 0) {
-    if (activeMission === 'colonize') {
+    if (activeMission === 'obelisk') {
+      missionCheck = calculateObeliskExpeditionPlan({
+        from: spawnTile,
+        to: targetTile,
+        depthId,
+        units: unitSelection,
+        unitTiers: state.unitTiers ?? {},
+        unitMythicSteels,
+        storedFood,
+        water: state.water ?? 0,
+        nowMs: state.virtualTimeMs,
+        efficiencyPenalty: state.efficiencyPenalty ?? 0,
+      });
+      plan = missionCheck.plan;
+    } else if (activeMission === 'support') {
+      missionCheck = calculateSupportPlan({
+        from: spawnTile,
+        to: targetTile,
+        units: unitSelection,
+        unitMythicSteels,
+        storedFood,
+        water: state.water ?? 0,
+        nowMs: state.virtualTimeMs,
+        efficiencyPenalty: state.efficiencyPenalty ?? 0,
+      });
+      plan = missionCheck.plan;
+    } else if (activeMission === 'send_resources') {
+      missionCheck = calculateSendResourcesPlan({
+        from: spawnTile,
+        to: targetTile,
+        units: unitSelection,
+        unitMythicSteels,
+        cargoResources: cargoSelection,
+        inventory: state.inventory,
+        storedFood,
+        water: state.water ?? 0,
+        nowMs: state.virtualTimeMs,
+        efficiencyPenalty: state.efficiencyPenalty ?? 0,
+      });
+      plan = missionCheck.plan;
+    } else if (activeMission === 'colonize') {
       missionCheck = calculateColonizationPlan({
         from: spawnTile,
         to: targetTile,
@@ -139,6 +209,7 @@ export default function ContinentExpeditionModal({
         from: spawnTile,
         to: targetTile,
         units: unitSelection,
+        unitMythicSteels,
         nowMs: state.virtualTimeMs,
         efficiencyPenalty: state.efficiencyPenalty ?? 0,
       });
@@ -153,6 +224,13 @@ export default function ContinentExpeditionModal({
     (state.water ?? 0) >= plan.waterNeeded &&
     (activeMission === 'explore' || Boolean(missionCheck?.allowed));
 
+  const ruinBpsFound = (state.unlockedBlueprints ?? []).filter((id) =>
+    RUIN_BLUEPRINT_IDS.includes(id),
+  ).length;
+  const obeliskBpsFound = (state.unlockedBlueprints ?? []).filter((id) =>
+    OBELISK_BLUEPRINT_IDS.includes(id),
+  ).length;
+
   return (
     <dialog
       ref={dialogRef}
@@ -164,7 +242,11 @@ export default function ContinentExpeditionModal({
       <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
         <div>
           <h2 id={titleId} className="text-base font-bold text-cyan-300">
-            Continent Expedition · ({targetTile.x}, {targetTile.y})
+            {targetTile.isObelisk
+              ? `The Obelisk · (${targetTile.x}, ${targetTile.y})`
+              : isOtherOwnedTarget
+                ? `Allied Settlement · (${targetTile.x}, ${targetTile.y})`
+                : `Continent Expedition · (${targetTile.x}, ${targetTile.y})`}
           </h2>
           <p className="font-mono text-[11px] text-slate-400">
             Distance: {distTiles.toFixed(1)} Continent tiles ({Math.round(distTiles * 25)} Territory sub-tiles ·{' '}
@@ -183,7 +265,41 @@ export default function ContinentExpeditionModal({
       <div className="mt-3 space-y-3">
         {targetTile.isRuin && (
           <div className="rounded border border-purple-700/70 bg-purple-950/40 p-2 text-[11px] text-purple-200">
-            <strong>Ancient Ruins:</strong> Repeatable treasure raids + chance to recover undiscovered Blueprints ({(state.unlockedBlueprints ?? []).length}/3 found).
+            <strong>Ancient Ruins:</strong> Repeatable treasure raids + chance to recover undiscovered Blueprints ({ruinBpsFound}/{RUIN_BLUEPRINT_IDS.length} found).
+          </div>
+        )}
+
+        {targetTile.isObelisk && (
+          <div className="space-y-2 rounded border border-amber-600/70 bg-amber-950/30 p-2.5 text-[11px] text-amber-100">
+            <div>
+              <strong>The Obelisk:</strong> Lost ancient citadel guarded by lethal automatons ({obeliskBpsFound}/{OBELISK_BLUEPRINT_IDS.length} Mythic Blueprints found).
+            </div>
+            <div className="grid grid-cols-3 gap-1.5">
+              {OBELISK_DEPTH_LIST.map((depth) => {
+                const selected = depthId === depth.id;
+                const bpUnlocked = (state.unlockedBlueprints ?? []).includes(depth.blueprintId);
+                return (
+                  <button
+                    key={depth.id}
+                    type="button"
+                    onClick={() => setDepthId(depth.id)}
+                    className={`rounded border px-2 py-1.5 text-left transition ${
+                      selected
+                        ? 'border-amber-400 bg-amber-500/20 text-amber-100'
+                        : 'border-slate-700 bg-slate-950 text-slate-300 hover:border-amber-600/60'
+                    }`}
+                  >
+                    <div className="font-semibold">{depth.name}</div>
+                    <div className="text-[10px] text-slate-300">
+                      Power: {depth.guardianPower} · {Math.round(depth.blueprintDropChance * 100)}% BP
+                    </div>
+                    {bpUnlocked && (
+                      <div className="text-[10px] font-semibold text-emerald-300">BP Found</div>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         )}
 
@@ -194,17 +310,45 @@ export default function ContinentExpeditionModal({
         )}
 
         <div className="flex flex-wrap gap-1.5 text-[11px]">
-          <button
-            type="button"
-            onClick={() => setMissionType('explore')}
-            className={`rounded border px-2.5 py-1 font-semibold ${
-              activeMission === 'explore'
-                ? 'border-cyan-500 bg-cyan-500/20 text-cyan-200'
-                : 'border-slate-700 bg-slate-950 text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            {targetTile.isRuin ? 'Explore / Loot Ruins' : 'Explore / Raid'}
-          </button>
+          {!targetTile.isObelisk && !isOtherOwnedTarget && (
+            <button
+              type="button"
+              onClick={() => setMissionType('explore')}
+              className={`rounded border px-2.5 py-1 font-semibold ${
+                activeMission === 'explore'
+                  ? 'border-cyan-500 bg-cyan-500/20 text-cyan-200'
+                  : 'border-slate-700 bg-slate-950 text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              {targetTile.isRuin ? 'Explore / Loot Ruins' : 'Explore / Raid'}
+            </button>
+          )}
+          {isOtherOwnedTarget && (
+            <>
+              <button
+                type="button"
+                onClick={() => setMissionType('support')}
+                className={`rounded border px-2.5 py-1 font-semibold ${
+                  activeMission === 'support'
+                    ? 'border-amber-500 bg-amber-500/20 text-amber-200'
+                    : 'border-slate-700 bg-slate-950 text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Send Support
+              </button>
+              <button
+                type="button"
+                onClick={() => setMissionType('send_resources')}
+                className={`rounded border px-2.5 py-1 font-semibold ${
+                  activeMission === 'send_resources'
+                    ? 'border-emerald-500 bg-emerald-500/20 text-emerald-200'
+                    : 'border-slate-700 bg-slate-950 text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Send Resources
+              </button>
+            </>
+          )}
           {canColonizeTile && (
             <button
               type="button"
@@ -246,7 +390,37 @@ export default function ContinentExpeditionModal({
           </div>
         )}
 
-        <div className="max-h-56 space-y-1.5 overflow-y-auto pr-1">
+        <div className="flex items-center justify-between gap-2">
+          <span className="font-semibold text-slate-300">
+            Expedition Squad ({selectedTotal} selected)
+          </span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={!EXPEDITION_ROLES.some((r) => (freeUnits[r.id] ?? 0) > 0)}
+              onClick={() => {
+                const next = { ...INITIAL_SELECTION };
+                for (const role of EXPEDITION_ROLES) {
+                  next[role.id] = freeUnits[role.id] ?? 0;
+                }
+                setUnitSelection(next);
+              }}
+              className="rounded border border-emerald-700/70 bg-emerald-950/50 px-2 py-0.5 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-900/60 disabled:opacity-40"
+            >
+              Add All
+            </button>
+            <button
+              type="button"
+              disabled={selectedTotal <= 0}
+              onClick={() => setUnitSelection({ ...INITIAL_SELECTION })}
+              className="rounded border border-rose-700/70 bg-rose-950/50 px-2 py-0.5 text-[11px] font-semibold text-rose-200 hover:bg-rose-900/60 disabled:opacity-40"
+            >
+              Remove All
+            </button>
+          </div>
+        </div>
+
+        <div className="max-h-48 space-y-1.5 overflow-y-auto pr-1">
           {EXPEDITION_ROLES.map((role) => {
             const avail = freeUnits[role.id] ?? 0;
             const val = unitSelection[role.id] ?? 0;
@@ -259,6 +433,15 @@ export default function ContinentExpeditionModal({
                   {role.label} <span className="text-slate-400">({avail} free)</span>
                 </span>
                 <div className="flex items-center gap-1 font-mono">
+                  <button
+                    type="button"
+                    disabled={val <= 0}
+                    aria-label={`Remove all ${role.id}`}
+                    onClick={() => setUnitSelection((p) => ({ ...p, [role.id]: 0 }))}
+                    className="rounded border border-slate-700 px-1.5 py-0.5 text-[10px] hover:bg-slate-800 disabled:opacity-40"
+                  >
+                    0
+                  </button>
                   <button
                     type="button"
                     disabled={val <= 0}
@@ -276,11 +459,116 @@ export default function ContinentExpeditionModal({
                   >
                     +
                   </button>
+                  <button
+                    type="button"
+                    disabled={val >= avail}
+                    aria-label={`Add all ${role.id}`}
+                    onClick={() => setUnitSelection((p) => ({ ...p, [role.id]: avail }))}
+                    className="rounded border border-emerald-700/60 bg-emerald-950/50 px-1.5 py-0.5 text-[10px] text-emerald-200 hover:bg-emerald-900/60 disabled:opacity-40"
+                  >
+                    All
+                  </button>
                 </div>
               </div>
             );
           })}
         </div>
+
+        {activeMission === 'send_resources' && (
+          <div className="space-y-1.5 rounded border border-emerald-800/60 bg-emerald-950/20 p-2 text-[11px]">
+            <div className="flex flex-wrap items-center justify-between gap-2 font-semibold text-emerald-200">
+              <span>Cargo Load</span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={(plan?.carryCapacity ?? 0) <= 0 || availableCargoEntries.length === 0}
+                  onClick={() => {
+                    let remainingBulk = plan?.carryCapacity ?? 0;
+                    const nextCargo = {};
+                    for (const [resId, maxQty] of availableCargoEntries) {
+                      if (remainingBulk <= 0) break;
+                      const unitBulk = RESOURCES[resId]?.sizeClass ?? 1;
+                      const fitQty = Math.min(maxQty, Math.floor(remainingBulk / unitBulk));
+                      if (fitQty > 0) {
+                        nextCargo[resId] = fitQty;
+                        remainingBulk -= fitQty * unitBulk;
+                      }
+                    }
+                    setCargoSelection(nextCargo);
+                  }}
+                  className="rounded border border-emerald-700/70 bg-emerald-950/50 px-1.5 py-0.5 text-[10px] text-emerald-200 hover:bg-emerald-900/60 disabled:opacity-40"
+                >
+                  Add All
+                </button>
+                <button
+                  type="button"
+                  disabled={Object.values(cargoSelection).every((v) => !v)}
+                  onClick={() => setCargoSelection({})}
+                  className="rounded border border-rose-700/70 bg-rose-950/50 px-1.5 py-0.5 text-[10px] text-rose-200 hover:bg-rose-900/60 disabled:opacity-40"
+                >
+                  Remove All
+                </button>
+                <span className="font-mono">
+                  {missionCheck?.cargoBulk ?? 0} / {plan?.carryCapacity ?? 0} bulk
+                </span>
+              </div>
+            </div>
+            {availableCargoEntries.length === 0 ? (
+              <p className="text-slate-400">Stockpile empty.</p>
+            ) : (
+              <div className="max-h-32 space-y-1 overflow-y-auto pr-1">
+                {availableCargoEntries.map(([resId, maxQty]) => {
+                  const chosen = Math.max(0, Math.min(maxQty, Math.floor(cargoSelection[resId] ?? 0)));
+                  const res = RESOURCES[resId];
+                  return (
+                    <div
+                      key={resId}
+                      className="flex items-center justify-between gap-2 rounded border border-slate-800 bg-slate-950 px-2 py-1"
+                    >
+                      <span className="truncate text-slate-200">
+                        {res?.name ?? resId} <span className="text-slate-400">(have {maxQty}, bulk {res?.sizeClass ?? 1})</span>
+                      </span>
+                      <div className="flex items-center gap-1 font-mono">
+                        <input
+                          type="number"
+                          min={0}
+                          max={maxQty}
+                          aria-label={`Cargo amount for ${res?.name ?? resId}`}
+                          value={chosen}
+                          onChange={(e) =>
+                            setCargoSelection((p) => ({
+                              ...p,
+                              [resId]: Math.max(0, Math.min(maxQty, Math.floor(Number(e.target.value) || 0))),
+                            }))
+                          }
+                          className="w-16 rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-center text-slate-100"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCargoSelection((p) => ({
+                              ...p,
+                              [resId]: maxQty,
+                            }))
+                          }
+                          className="rounded border border-emerald-700/60 bg-emerald-950/50 px-1.5 py-0.5 text-[10px] text-emerald-200 hover:bg-emerald-900/60"
+                        >
+                          Max
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {activeMission === 'support' && (
+          <div className="rounded border border-amber-800/60 bg-amber-950/20 p-2 text-[11px] text-amber-100">
+            Troops march 1-way and remain garrisoned until recalled from Origin or sent back by the Target settlement (upkeep remains at Origin).
+          </div>
+        )}
 
         {activeMission === 'colonize' && (
           <div className="rounded border border-emerald-800/60 bg-emerald-950/20 p-2 text-[11px] text-slate-200">
@@ -294,7 +582,7 @@ export default function ContinentExpeditionModal({
         )}
 
         {plan && (
-          <div className="rounded border border-slate-800 bg-slate-950/90 p-2.5 font-mono text-[11px] space-y-1">
+          <div className="space-y-1 rounded border border-slate-800 bg-slate-950/90 p-2.5 font-mono text-[11px]">
             <div>
               Rations Needed:{' '}
               <strong className={storedFood >= plan.foodNeeded ? 'text-emerald-300' : 'text-rose-400'}>
@@ -307,9 +595,29 @@ export default function ContinentExpeditionModal({
               (have {state.water})
             </div>
             <div>
-              Round-Trip ETA: <strong className="text-amber-300">{formatRealDurationHMS(plan.returnsAtMs - state.virtualTimeMs, effectiveSpeedFactor)}</strong> ·
-              Carry Cap: <strong>{plan.carryCapacity}</strong> bulk
+              {activeMission === 'support' ? 'One-Way ETA' : 'Round-Trip ETA'}:{' '}
+              <strong className="text-amber-300">
+                {formatRealDurationHMS(plan.returnsAtMs - state.virtualTimeMs, effectiveSpeedFactor)}
+              </strong>{' '}
+              · Carry Cap: <strong>{plan.carryCapacity}</strong> bulk
             </div>
+            {activeMission === 'obelisk' && missionCheck && (
+              <div className="space-y-0.5">
+                <div>
+                  Squad Attack:{' '}
+                  <strong className={missionCheck.combatAttack >= missionCheck.guardianPower ? 'text-emerald-300' : 'text-rose-400'}>
+                    {missionCheck.combatAttack}
+                  </strong>{' '}
+                  vs Guardian Power <strong>{missionCheck.guardianPower}</strong> · Defense{' '}
+                  <strong>{missionCheck.combatDefense}</strong>
+                </div>
+                {missionCheck.willWipeOut && (
+                  <div className="font-semibold text-rose-400">
+                    WARNING: Attack &lt; {missionCheck.guardianPower} — 100% total wipeout guaranteed!
+                  </div>
+                )}
+              </div>
+            )}
             {activeMission === 'conquer_abandoned' && missionCheck && (
               <div>
                 Squad Attack: <strong className={missionCheck.combatAttack >= missionCheck.banditPower ? 'text-emerald-300' : 'text-rose-400'}>{missionCheck.combatAttack}</strong> vs Bandits <strong>{missionCheck.banditPower}</strong>
@@ -336,16 +644,24 @@ export default function ContinentExpeditionModal({
               units: unitSelection,
               missionType: activeMission,
               abandonedMainTier,
+              depthId,
+              cargoResources: cargoSelection,
             });
             onClose();
           }}
           className="w-full rounded bg-cyan-500 px-3 py-2 font-semibold text-slate-950 hover:bg-cyan-400 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500"
         >
-          {activeMission === 'colonize'
-            ? 'Send Colonization Expedition'
-            : activeMission === 'conquer_abandoned'
-              ? 'Send Conquest Assault'
-              : 'Send Expedition'}
+          {activeMission === 'obelisk'
+            ? `Explore Obelisk (${OBELISK_DEPTHS[depthId]?.name ?? depthId})`
+            : activeMission === 'support'
+              ? 'Send Support Garrison'
+              : activeMission === 'send_resources'
+                ? 'Send Resource Convoy'
+                : activeMission === 'colonize'
+                  ? 'Send Colonization Expedition'
+                  : activeMission === 'conquer_abandoned'
+                    ? 'Send Conquest Assault'
+                    : 'Send Expedition'}
         </button>
       </div>
     </dialog>

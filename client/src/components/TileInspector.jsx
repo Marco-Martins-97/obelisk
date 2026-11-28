@@ -1,20 +1,22 @@
-import { BIOMES, ROCK_TYPES, normalizedTempToCelsius } from '@obelisk/shared';
+import { BIOMES, ROCK_TYPES, getTileRemainingResources, normalizedTempToCelsius } from '@obelisk/shared';
 
 /**
  * Side inspector showing selected Continent tile metadata, hosted ores,
- * and hovered Territory sub-tile details.
+ * and hovered Territory sub-tile details (including persistent remaining deposits in Dev mode).
  *
  * @param {object} props
  * @param {object | null} props.selectedTile
  * @param {object | null} props.hoveredSubTile
  * @param {'gameplay' | 'dev'} props.viewMode
- * @param {import('react').ReactNode} props.children - TerritoryCanvas slot.
+ * @param {Record<string, object>} [props.tileDetails={}]
+ * @param {import('react').ReactNode} [props.children] - TerritoryCanvas slot.
  * @returns {import('react').JSX.Element}
  */
 export default function TileInspector({
   selectedTile,
   hoveredSubTile,
   viewMode,
+  tileDetails = {},
   children,
 }) {
   const rockInfo = selectedTile
@@ -85,22 +87,32 @@ export default function TileInspector({
                 ? 'Forest canopy'
                 : 'Open terrain'}
           </div>
-          {viewMode === 'dev' && (
-            <div className="mt-1 space-y-0.5 text-sky-300">
-              <div>
-                E:{hoveredSubTile.elevation.toFixed(2)} T:
-                {normalizedTempToCelsius(hoveredSubTile.temperature)}°C M:
-                {hoveredSubTile.moisture.toFixed(2)} · For:{hoveredSubTile.forestDensity.toFixed(2)} ·{' '}
-                {hoveredSubTile.buildable ? 'Buildable' : 'Blocked'}
+          {viewMode === 'dev' && (() => {
+            const detail = tileDetails?.[`${hoveredSubTile.x},${hoveredSubTile.y}`];
+            const rem = getTileRemainingResources(hoveredSubTile, detail);
+            const oreRemText = Object.entries(rem.oreLeft)
+              .map(([id, left]) => `${id}:${left.toLocaleString()}/${(rem.oreMax[id] ?? 0).toLocaleString()}`)
+              .join(' · ');
+            return (
+              <div className="mt-1 space-y-0.5 text-sky-300">
+                <div>
+                  E:{hoveredSubTile.elevation.toFixed(2)} T:
+                  {normalizedTempToCelsius(hoveredSubTile.temperature)}°C M:
+                  {hoveredSubTile.moisture.toFixed(2)} · For:{hoveredSubTile.forestDensity.toFixed(2)} ·{' '}
+                  {hoveredSubTile.buildable ? 'Buildable' : 'Blocked'}
+                </div>
+                <div className="text-amber-300">
+                  Ores:{' '}
+                  {Object.entries(hoveredSubTile.ores)
+                    .map(([id, val]) => `${id}:${Math.round(val * 100)}%`)
+                    .join(' · ')}
+                </div>
+                <div className="text-emerald-300">
+                  Remaining: Wood {rem.woodLeft.toLocaleString()} · Stone {rem.stoneLeft.toLocaleString()} · Clay {rem.clayLeft.toLocaleString()} · Ores [{oreRemText || 'none'}]
+                </div>
               </div>
-              <div className="text-amber-300">
-                Ores:{' '}
-                {Object.entries(hoveredSubTile.ores)
-                  .map(([id, val]) => `${id}:${Math.round(val * 100)}%`)
-                  .join(' · ')}
-              </div>
-            </div>
-          )}
+            );
+          })()}
         </div>
       )}
     </aside>

@@ -4,6 +4,7 @@ import {
   BUILDING_DEGRADATION_GRACE_DAYS,
   DEFAULT_CONTINENT_SIZE,
   DEFAULT_TERRITORY_SIZE,
+  RESOURCES,
   ROCK_TYPES,
   buildProspectionReport,
   generateContinent,
@@ -41,6 +42,28 @@ const DEFAULT_SANDBOX_CONFIG = {
 };
 
 const SANDBOX_CONFIG_STORAGE_KEY = 'obelisk_sandbox_config_v1';
+
+/**
+ * Patches an existing territory snapshot in `localStorage` atomically and returns whether it succeeded.
+ *
+ * @param {string} targetKey - LocalStorage key for the target territory.
+ * @param {(prev: object) => object | null} updater - Pure snapshot transform callback.
+ * @returns {boolean} True when patched successfully.
+ */
+function patchTerritoryStorage(targetKey, updater) {
+  if (!targetKey) return false;
+  try {
+    const raw = window.localStorage.getItem(targetKey);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw);
+    const next = updater(parsed);
+    if (!next) return false;
+    window.localStorage.setItem(targetKey, JSON.stringify(next));
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Loads saved Sandbox generator/layer preferences from `localStorage`.
@@ -113,6 +136,95 @@ function loadAbandonedTiers(abandonedCoords, getStorageKey) {
 }
 
 /**
+ * Creates cross-settlement localStorage transfer callbacks for Support Garrisons and Resource Convoys.
+ *
+ * @param {(x: number, y: number) => string} getKeyFn - Resolves target territory storageKey by coordinates.
+ * @returns {object} Callback bundle wired into `useStoneAgeVillage`.
+ */
+function createSettlementTransferCallbacks(getKeyFn) {
+  return {
+    onSupportArrive: ({ id, fromX, fromY, toX, toY, units, unitTiers, unitMythicSteels }) => {
+      patchTerritoryStorage(getKeyFn(toX, toY), (parsed) => {
+        const existing = Array.isArray(parsed.stationedSupport) ? parsed.stationedSupport : [];
+        if (existing.some((s) => s.id === id)) return parsed;
+        return {
+          ...parsed,
+          stationedSupport: [
+            ...existing,
+            { id, fromX, fromY, units, unitTiers, unitMythicSteels },
+          ],
+          logs: [
+            `Allied support garrison arrived from (${fromX}, ${fromY}).`,
+            ...(parsed.logs ?? []),
+          ].slice(0, 24),
+        };
+      });
+    },
+    onResourcesArrive: ({ fromX, fromY, toX, toY, cargoResources }) => {
+      patchTerritoryStorage(getKeyFn(toX, toY), (parsed) => {
+        const nextInv = { ...(parsed.inventory ?? {}) };
+        for (const [resId, qty] of Object.entries(cargoResources ?? {})) {
+          if (qty > 0) nextInv[resId] = (nextInv[resId] ?? 0) + qty;
+        }
+        const summary = Object.entries(cargoResources ?? {})
+          .map(([id, q]) => `+${q} ${RESOURCES[id]?.name ?? id}`)
+          .join(', ');
+        return {
+          ...parsed,
+          inventory: nextInv,
+          logs: [
+            `Received supply convoy from (${fromX}, ${fromY}): ${summary}.`,
+            ...(parsed.logs ?? []),
+          ].slice(0, 24),
+        };
+      });
+    },
+    onRecallSupportFromTarget: ({ supportId, fromX, fromY, toX, toY }) => {
+      patchTerritoryStorage(getKeyFn(toX, toY), (parsed) => ({
+        ...parsed,
+        stationedSupport: (parsed.stationedSupport ?? []).filter((s) => s.id !== supportId),
+        logs: [
+          `Support from (${fromX}, ${fromY}) was recalled home.`,
+          ...(parsed.logs ?? []),
+        ].slice(0, 24),
+      }));
+    },
+    onSendBackSupportToOrigin: ({ supportId, fromX, fromY, toX, toY, units, oneWayMs }) => {
+      patchTerritoryStorage(getKeyFn(fromX, fromY), (parsed) => {
+        const curClock = parsed.virtualTimeMs ?? 0;
+        const seq = parsed.nextSeq ?? 1;
+        const returnsAtMs = curClock + Math.max(0, oneWayMs ?? 0);
+        return {
+          ...parsed,
+          nextSeq: seq + 1,
+          deployedSupport: (parsed.deployedSupport ?? []).filter((s) => s.id !== supportId),
+          tasks: [
+            ...(parsed.tasks ?? []),
+            {
+              id: `supret-${seq}`,
+              kind: 'support_return',
+              supportId,
+              units: { ...(units ?? {}) },
+              toX,
+              toY,
+              startedAtMs: curClock,
+              arrivesAtMs: returnsAtMs,
+              completedAtMs: returnsAtMs,
+              returnsAtMs,
+              resolvedReturn: false,
+            },
+          ],
+          logs: [
+            `Support at (${toX}, ${toY}) was sent back and is returning home.`,
+            ...(parsed.logs ?? []),
+          ].slice(0, 24),
+        };
+      });
+    },
+  };
+}
+
+/**
  * Shared playable Stone Age workspace parameterized for either Online (`/`) or Sandbox (`/sandbox`).
  * Online hides all dev telemetry and tile info (`coordsOnlyTooltip`), whereas Sandbox mounts
  * terrain heatmaps, inspector metadata, and optional Fog of War controls.
@@ -161,6 +273,10 @@ function PlayableVillageWorkspace({
   hasExistingCapital = false,
   onColonizeComplete = null,
   onConquerComplete = null,
+  onSupportArrive = null,
+  onResourcesArrive = null,
+  onRecallSupportFromTarget = null,
+  onSendBackSupportToOrigin = null,
   onStartNewVillage = null,
   topControls = null,
 }) {
@@ -177,6 +293,10 @@ function PlayableVillageWorkspace({
     hasExistingCapital,
     onColonizeComplete,
     onConquerComplete,
+    onSupportArrive,
+    onResourcesArrive,
+    onRecallSupportFromTarget,
+    onSendBackSupportToOrigin,
   });
 
   const villageWithCapitalFlag = useMemo(
@@ -266,6 +386,7 @@ function PlayableVillageWorkspace({
               coordsOnlyTooltip={isOnline}
               buildings={village.state.buildings}
               wall={village.state.wall}
+              tileDetails={village.state.tileDetails}
               activeTasks={village.state.tasks.filter((t) => typeof t.x === 'number')}
               selectedTileCoords={tileMenu ? { x: tileMenu.x, y: tileMenu.y } : null}
               onHoverSubTile={onHoverSubTile}
@@ -288,6 +409,7 @@ function PlayableVillageWorkspace({
               showFog={isOnline || showFog}
               coordsOnlyTooltip={isOnline}
               villageCoords={spawnTile}
+              ownedTerritories={ownedTerritories}
               abandonedCoords={abandonedCoords}
               selectedCoords={{ x: selectedTile.x, y: selectedTile.y }}
               onSelectTile={onSelectContinentTile}
@@ -302,6 +424,7 @@ function PlayableVillageWorkspace({
                 selectedTile={selectedTile}
                 hoveredSubTile={hoveredSubTile}
                 viewMode={viewMode}
+                tileDetails={village.state.tileDetails}
               />
             )}
 
@@ -359,6 +482,8 @@ function PlayableVillageWorkspace({
         onClose={() => setSelectedBuildingId(null)}
         onTrainUnit={village.trainUnit}
         onRefitUnitTier={village.refitUnitTier}
+        onRefitUnitMythicSteel={village.refitUnitMythicSteel}
+        onSetActiveMythicSteel={village.setActiveMythicSteel}
         onDismissUnit={village.dismissUnit}
         onUpgradeBuilding={village.startUpgradeBuilding}
         onUpgradeBuildingTier={village.startUpgradeBuildingTier}
@@ -533,6 +658,7 @@ function OnlinePage() {
 
   const hasExistingCapital = checkExistingCapitalInStorage(ownedTerritories, activeCoords, getStorageKey);
   const abandonedTiers = loadAbandonedTiers(abandonedVillages, getStorageKey);
+  const transferCallbacks = createSettlementTransferCallbacks(getStorageKey);
 
   return (
     <PlayableVillageWorkspace
@@ -560,6 +686,10 @@ function OnlinePage() {
       hasExistingCapital={hasExistingCapital}
       onColonizeComplete={handleColonizeComplete}
       onConquerComplete={handleConquerComplete}
+      onSupportArrive={transferCallbacks.onSupportArrive}
+      onResourcesArrive={transferCallbacks.onResourcesArrive}
+      onRecallSupportFromTarget={transferCallbacks.onRecallSupportFromTarget}
+      onSendBackSupportToOrigin={transferCallbacks.onSendBackSupportToOrigin}
       onStartNewVillage={handleStartNewVillage}
     />
   );
@@ -718,6 +848,7 @@ function SandboxPage() {
     getSandboxStorageKey,
   );
   const abandonedTiers = loadAbandonedTiers(abandonedVillages, getSandboxStorageKey);
+  const transferCallbacks = createSettlementTransferCallbacks(getSandboxStorageKey);
 
   const selectedTile = continent.tiles[activeCoords.y * continent.size + activeCoords.x];
   const rockInfo = ROCK_TYPES.find((r) => r.id === selectedTile.rockType) ?? ROCK_TYPES[0];
@@ -772,6 +903,8 @@ function SandboxPage() {
       onSpawnColony={handleSpawnColony}
       onJumpDays={village.jumpSimulationDays}
       onGrantResource={village.grantSandboxResource}
+      testMode={Boolean(village.state.testMode)}
+      onToggleTestMode={village.setTestMode}
     />
   );
 
@@ -802,6 +935,10 @@ function SandboxPage() {
       hasExistingCapital={hasExistingCapital}
       onColonizeComplete={handleColonizeComplete}
       onConquerComplete={handleConquerComplete}
+      onSupportArrive={transferCallbacks.onSupportArrive}
+      onResourcesArrive={transferCallbacks.onResourcesArrive}
+      onRecallSupportFromTarget={transferCallbacks.onRecallSupportFromTarget}
+      onSendBackSupportToOrigin={transferCallbacks.onSendBackSupportToOrigin}
       onStartNewVillage={handleStartNewVillage}
       topControls={controls}
     />

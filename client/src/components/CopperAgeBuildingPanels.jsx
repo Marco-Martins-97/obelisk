@@ -73,9 +73,15 @@ export default function CopperAgeBuildingPanels({
       Object.entries(wallDef.cost).map(([id, q]) => [id, q * nextTier * nextLv]),
     );
     const hasSpear = state.unlockedTechs.includes('stone_spear');
-    const canAfford = Object.entries(wallCost).every(([id, q]) => (state.inventory[id] ?? 0) >= q);
+    const isTestMode = Boolean(state.testMode);
+    const canAfford =
+      isTestMode || Object.entries(wallCost).every(([id, q]) => (state.inventory[id] ?? 0) >= q);
     const canUpgradeWall =
-      !isAbandoned && !isConstructing && hasSpear && !atCap && canAfford && freeUnits.builder >= 1;
+      !isAbandoned &&
+      !isConstructing &&
+      hasSpear &&
+      !atCap &&
+      (isTestMode || (canAfford && freeUnits.builder >= 1));
     const wallPreview = getBuildingUpgradePreview({
       building: { buildingId: 'wall', tier: wall.tier, level: wall.level },
     });
@@ -148,6 +154,7 @@ export default function CopperAgeBuildingPanels({
       tileDetail,
       territory,
       unlockedTechs: state.unlockedTechs,
+      activeMythicSteel: state.activeMythicSteel ?? null,
       efficiencyPenalty: state.efficiencyPenalty ?? 0,
     });
 

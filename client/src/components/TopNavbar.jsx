@@ -85,7 +85,7 @@ export default function TopNavbar({
           >
             <span className="capitalize text-amber-300">{calendar.season}</span>
             <span>
-              Y{calendar.year} M{calendar.monthOfSeason} D{calendar.dayOfMonth}
+              Y{calendar.year} M{calendar.monthOfYear ?? calendar.monthOfSeason} D{calendar.dayOfMonth}
             </span>
             <span className="text-slate-400">{formatClockTime(calendar.hourOfDay)}</span>
             {temperatureC !== null && (

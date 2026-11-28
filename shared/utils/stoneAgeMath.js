@@ -6,7 +6,7 @@
  */
 
 import { BUILDINGS, getBuildingTierConfig } from '../config/buildings.js';
-import { PANNABLE_ORE_IDS, RESOURCES } from '../config/resources.js';
+import { MYTHIC_STEEL_SPECS, PANNABLE_ORE_IDS, RESOURCES } from '../config/resources.js';
 import { AGES, AGE_TIERS, STARTER_UNLOCKED_TECHS, TECHNOLOGIES } from '../config/technologies.js';
 import { UNITS } from '../config/units.js';
 import {
@@ -128,6 +128,7 @@ export const TILE_ACTION_TABLES = Object.freeze({
  *   season: string,
  *   seasonIndex: number,
  *   monthOfSeason: number,
+ *   monthOfYear: number,
  *   dayOfMonth: number,
  *   dayNumber: number,
  *   hourOfDay: number,
@@ -158,6 +159,7 @@ export function getCalendarState(elapsedRealMs) {
   const dayOfMonth = (totalDays % DAYS_PER_MONTH) + 1;
   const totalMonths = Math.floor(totalDays / DAYS_PER_MONTH);
   const monthOfSeason = (totalMonths % MONTHS_PER_SEASON) + 1;
+  const monthOfYear = (totalMonths % (MONTHS_PER_SEASON * SEASONS_PER_YEAR)) + 1;
   const totalSeasons = Math.floor(totalMonths / MONTHS_PER_SEASON);
   const seasonIndex = totalSeasons % SEASONS_PER_YEAR;
   const season = SEASON_NAMES[seasonIndex];
@@ -168,6 +170,7 @@ export function getCalendarState(elapsedRealMs) {
     season,
     seasonIndex,
     monthOfSeason,
+    monthOfYear,
     dayOfMonth,
     dayNumber: totalDays + 1,
     hourOfDay,
@@ -687,6 +690,13 @@ export function getUnitTrainingCost(unitId, unlockedTechs = [], unitTiers = {}) 
   }
 
   const explicitTier = unitTiers?.[unitId];
+  if (def.tier5TrainingCost && def.tier5UpgradeTechs?.length > 0) {
+    const hasT5Upgrades = def.tier5UpgradeTechs.every((t) => unlocked.has(t));
+    if (explicitTier >= 5 || (explicitTier === undefined && hasT5Upgrades)) {
+      return def.tier5TrainingCost;
+    }
+  }
+
   if (def.tier4TrainingCost && def.tier4UpgradeTechs?.length > 0) {
     const hasT4Upgrades = def.tier4UpgradeTechs.every((t) => unlocked.has(t));
     if (explicitTier >= 4 || (explicitTier === undefined && hasT4Upgrades)) {
@@ -945,15 +955,30 @@ export function calculateBuildTimestamps({
  * @param {string} [toolType='general'] - Tool specialization ('general' in Stone Age).
  * @returns {Readonly<object> | null} Highest-tier unlocked tool tech node, or null if none.
  */
-export function getBestUnlockedTool(unlockedTechs = STARTER_UNLOCKED_TECHS, toolType = 'general') {
+export function getBestUnlockedTool(
+  unlockedTechs = STARTER_UNLOCKED_TECHS,
+  toolType = 'general',
+  activeMythicSteel = null,
+) {
   let best = null;
+  const unlockedSet = unlockedTechs instanceof Set ? unlockedTechs : new Set(unlockedTechs ?? []);
 
-  for (const techId of unlockedTechs ?? []) {
+  for (const techId of unlockedSet) {
     const tech = TECHNOLOGIES[techId];
     if (!tech || tech.category !== 'tool' || tech.toolType !== toolType) continue;
     if (!best || tech.tier > best.tier) {
       best = tech;
     }
+  }
+
+  const mythicSpec = activeMythicSteel ? MYTHIC_STEEL_SPECS[activeMythicSteel] : null;
+  if (best && mythicSpec && best.age === 'steel' && unlockedSet.has(mythicSpec.techId)) {
+    return Object.freeze({
+      ...best,
+      mythicSteel: mythicSpec.id,
+      name: `${mythicSpec.name} ${best.name.replace(/^Steel\s+/, '')}`,
+      modifiers: mythicSpec.toolModifiers,
+    });
   }
 
   return best;
@@ -1000,7 +1025,7 @@ export function isTechTriggerSatisfied(
         equivalentIds.includes(b.buildingId) &&
         (!b.status || b.status === 'active') &&
         (b.tier ?? BUILDINGS[b.buildingId]?.tier ?? 1) >=
-          (trigger.buildingId === 'smithy' && requiredBuildingTier >= 3 ? requiredBuildingTier : 1),
+        (trigger.buildingId === 'smithy' && requiredBuildingTier >= 3 ? requiredBuildingTier : 1),
     ).length;
     return activeMatches >= (trigger.count ?? 1);
   }
@@ -1015,7 +1040,8 @@ export function isTechTriggerSatisfied(
 /**
  * Validates whether a building can be constructed or upgraded given Main Tier, unlocked techs, & blueprints.
  * Existing higher-tier buildings remain intact when Main is downgraded, but cannot upgrade
- * further until Main advances back to >= their tier. Newly constructed buildings start at their base unlock Tier (`def.tier`).
+ * further until Main advances back to >= their tier. Newly constructed buildings automatically spawn
+ * at Main's current Age tier (capped by `def.maxTier`), so their relative display tier equals `MainTier - def.tier + 1`.
  *
  * @param {object} params - Validation inputs.
  * @param {string} params.buildingId - Target building template ID.
@@ -1025,7 +1051,7 @@ export function isTechTriggerSatisfied(
  * @param {number} [params.mainTier=1] - Current Age Tier of the village's Main building.
  * @param {string[] | Set<string>} [params.unlockedTechs=STARTER_UNLOCKED_TECHS] - Player unlocked tech IDs.
  * @param {string[] | Set<string>} [params.unlockedBlueprints=[]] - Player unlocked Ruin blueprint IDs.
- * @returns {{ allowed: boolean, reason: string | null, spawnTier: number }} Permission and resulting tier.
+ * @returns {{ allowed: boolean, reason: string | null, spawnTier: number, spawnDisplayTier: number }} Permission and resulting tier.
  */
 export function canBuildOrUpgradeBuilding({
   buildingId,
@@ -1045,22 +1071,34 @@ export function canBuildOrUpgradeBuilding({
   const blueprintSet = new Set(unlockedBlueprints ?? []);
   const effectiveTier =
     currentLevel === 0
-      ? def.tier
+      ? Math.min(def.maxTier ?? 5, Math.max(def.tier, mainTier))
       : (buildingTier ?? def.tier);
+  const spawnDisplayTier = Math.max(1, effectiveTier - (def.tier ?? 1) + 1);
   const tierConfig = getBuildingTierConfig(buildingId, effectiveTier);
 
   if (currentLevel === 0) {
     if (!def.buildable) {
-      return { allowed: false, reason: 'Building is not constructible.', spawnTier: effectiveTier };
+      return {
+        allowed: false,
+        reason: 'Building is not constructible.',
+        spawnTier: effectiveTier,
+        spawnDisplayTier,
+      };
     }
     if (mainTier < def.tier) {
-      return { allowed: false, reason: `Requires Main Tier ${def.tier}.`, spawnTier: effectiveTier };
+      return {
+        allowed: false,
+        reason: `Requires Main Tier ${def.tier}.`,
+        spawnTier: effectiveTier,
+        spawnDisplayTier,
+      };
     }
   } else if (mainTier < effectiveTier || mainTier < def.tier) {
     return {
       allowed: false,
       reason: 'Cannot upgrade while Main is downgraded below building tier.',
       spawnTier: effectiveTier,
+      spawnDisplayTier,
     };
   }
 
@@ -1069,6 +1107,7 @@ export function canBuildOrUpgradeBuilding({
       allowed: false,
       reason: `Requires Ruin blueprint: ${def.requiredBlueprint}.`,
       spawnTier: effectiveTier,
+      spawnDisplayTier,
     };
   }
 
@@ -1078,6 +1117,7 @@ export function canBuildOrUpgradeBuilding({
       allowed: false,
       reason: `Requires technology: ${missingTech}.`,
       spawnTier: effectiveTier,
+      spawnDisplayTier,
     };
   }
 
@@ -1087,6 +1127,7 @@ export function canBuildOrUpgradeBuilding({
         allowed: false,
         reason: `Invalid level ${targetLevel} (max ${tierConfig.maxLevel}).`,
         spawnTier: effectiveTier,
+        spawnDisplayTier,
       };
     }
   } else if (targetLevel <= currentLevel || targetLevel > tierConfig.maxLevel) {
@@ -1094,10 +1135,11 @@ export function canBuildOrUpgradeBuilding({
       allowed: false,
       reason: `Invalid upgrade target level ${targetLevel} from ${currentLevel} (max ${tierConfig.maxLevel}).`,
       spawnTier: effectiveTier,
+      spawnDisplayTier,
     };
   }
 
-  return { allowed: true, reason: null, spawnTier: effectiveTier };
+  return { allowed: true, reason: null, spawnTier: effectiveTier, spawnDisplayTier };
 }
 
 /**
@@ -1260,6 +1302,7 @@ export function calculateUnitActionTimestamps({
   unitId,
   workDurationHours,
   unlockedTechs = STARTER_UNLOCKED_TECHS,
+  activeMythicSteel = null,
   nowMs = 0,
   efficiencyPenalty = 0,
 }) {
@@ -1269,7 +1312,7 @@ export function calculateUnitActionTimestamps({
   }
 
   const efficiencyMult = Math.max(0.2, 1 - efficiencyPenalty);
-  const bestTool = getBestUnlockedTool(unlockedTechs, 'general');
+  const bestTool = getBestUnlockedTool(unlockedTechs, 'general', activeMythicSteel);
   const speedMult = bestTool?.modifiers?.workSpeedMultiplier ?? 1.0;
   const hours =
     (workDurationHours !== undefined
@@ -1323,6 +1366,7 @@ export function calculateTeamActionTimestamps({
   units = {},
   workDurationHours,
   unlockedTechs = STARTER_UNLOCKED_TECHS,
+  activeMythicSteel = null,
   nowMs = 0,
   efficiencyPenalty = 0,
 }) {
@@ -1341,7 +1385,7 @@ export function calculateTeamActionTimestamps({
   );
 
   const efficiencyMult = Math.max(0.2, 1 - efficiencyPenalty);
-  const bestTool = getBestUnlockedTool(unlockedTechs, 'general');
+  const bestTool = getBestUnlockedTool(unlockedTechs, 'general', activeMythicSteel);
   const speedMult = bestTool?.modifiers?.workSpeedMultiplier ?? 1.0;
   const hours =
     (workDurationHours !== undefined ? workDurationHours : baseWorkHours / speedMult) /
@@ -1584,6 +1628,7 @@ export function rollTileActionYield({
   tile,
   availableOres = [],
   unlockedTechs = STARTER_UNLOCKED_TECHS,
+  activeMythicSteel = null,
   efficiencyPenalty = 0,
   rng,
 }) {
@@ -1619,7 +1664,7 @@ export function rollTileActionYield({
     throw new Error(`No yield table configured for action "${action}" on "${terrain}".`);
   }
 
-  const bestTool = getBestUnlockedTool(unlockedTechs, 'general');
+  const bestTool = getBestUnlockedTool(unlockedTechs, 'general', activeMythicSteel);
   const nothingMult = bestTool?.modifiers?.nothingWeightMultiplier ?? 1.0;
   const yieldBonus = bestTool?.modifiers?.yieldBonus ?? 0;
 
@@ -1673,7 +1718,12 @@ export function rollTileActionYield({
  *   bonusLoot: Record<string, number>,
  * }} Predator encounter resolution.
  */
-export function rollForestPredatorEncounter({ units = {}, unlockedTechs = [], rng }) {
+export function rollForestPredatorEncounter({
+  units = {},
+  unlockedTechs = [],
+  activeMythicSteel = null,
+  rng,
+}) {
   if (typeof rng !== 'function') {
     return {
       predator: null,
@@ -1714,15 +1764,16 @@ export function rollForestPredatorEncounter({ units = {}, unlockedTechs = [], rn
   }
 
   const unlocked = unlockedTechs instanceof Set ? unlockedTechs : new Set(unlockedTechs);
-  const knifeYield = getBestUnlockedTool(unlocked, 'knife')?.modifiers?.yieldBonus ?? 0;
+  const knifeYield = getBestUnlockedTool(unlocked, 'knife', activeMythicSteel)?.modifiers?.yieldBonus ?? 0;
   const hDead =
     armedEscorts === 0 &&
-    predator === 'bear' &&
-    hunters === 1 &&
-    !unlocked.has('copper_spear') &&
-    !unlocked.has('bronze_spear') &&
-    !unlocked.has('iron_spear') &&
-    rng() < 0.2
+      predator === 'bear' &&
+      hunters === 1 &&
+      !unlocked.has('copper_spear') &&
+      !unlocked.has('bronze_spear') &&
+      !unlocked.has('iron_spear') &&
+      !unlocked.has('steel_spear') &&
+      rng() < 0.2
       ? 1
       : 0;
   const baseLoot =
@@ -1771,6 +1822,7 @@ export function resolveTeamActionYield({
   tile,
   availableOres = [],
   unlockedTechs = STARTER_UNLOCKED_TECHS,
+  activeMythicSteel = null,
   efficiencyPenalty = 0,
   rng,
 }) {
@@ -1812,6 +1864,7 @@ export function resolveTeamActionYield({
         tile,
         availableOres,
         unlockedTechs,
+        activeMythicSteel,
         efficiencyPenalty,
         rng,
       });
@@ -1829,7 +1882,12 @@ export function resolveTeamActionYield({
   let encounter = null;
   const applyForestEncounter = (teamUnits) => {
     if (terrain !== 'forest' || typeof rng !== 'function') return;
-    encounter = rollForestPredatorEncounter({ units: teamUnits, unlockedTechs, rng });
+    encounter = rollForestPredatorEncounter({
+      units: teamUnits,
+      unlockedTechs,
+      activeMythicSteel,
+      rng,
+    });
     for (const [id, qty] of Object.entries(encounter.bonusLoot ?? {})) {
       items[id] = (items[id] ?? 0) + qty;
     }

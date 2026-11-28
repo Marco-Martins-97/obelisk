@@ -3,6 +3,7 @@ import {
   AGES,
   AGE_TIERS,
   BUILDINGS,
+  MYTHIC_STEEL_SPECS,
   RECIPES,
   RESOURCES,
   TECHNOLOGIES,
@@ -19,6 +20,7 @@ import {
   getMainTierChangeRule,
   getTaskCancelInfo,
   getUnitCombatStats,
+  getUnitMythicRefitRules,
   getUnitRefitRule,
   getUnitTrainingCost,
   groupBuildingRecipesByOutput,
@@ -52,6 +54,8 @@ export default function BuildingModal({
   onClose,
   onTrainUnit,
   onRefitUnitTier,
+  onRefitUnitMythicSteel,
+  onSetActiveMythicSteel,
   onDismissUnit,
   onUpgradeBuilding,
   onUpgradeBuildingTier,
@@ -126,6 +130,8 @@ export default function BuildingModal({
   const effPenalty = state.efficiencyPenalty ?? 0;
   const dismissUnitFn = onDismissUnit ?? village?.dismissUnit;
   const refitUnitFn = onRefitUnitTier ?? village?.refitUnitTier;
+  const refitMythicFn = onRefitUnitMythicSteel ?? village?.refitUnitMythicSteel;
+  const setActiveMythicFn = onSetActiveMythicSteel ?? village?.setActiveMythicSteel;
   const repairFn = onRepairBuilding ?? village?.repairBuilding;
   const repairAllFn = onRepairAllBuildings ?? village?.repairAllBuildings;
   const cancelTaskFn = onCancelTask ?? village?.cancelTask;
@@ -171,9 +177,10 @@ export default function BuildingModal({
         ]),
       )
     : {};
-  const canAffordLevelUpgrade = Object.entries(levelUpgradeCost).every(
-    ([id, q]) => (state.inventory[id] ?? 0) >= q,
-  );
+  const isTestMode = Boolean(state.testMode);
+  const canAffordLevelUpgrade =
+    isTestMode ||
+    Object.entries(levelUpgradeCost).every(([id, q]) => (state.inventory[id] ?? 0) >= q);
   const tierResetRule =
     building && building.buildingId !== 'main' && activeTier < (def?.maxTier ?? 3)
       ? getBuildingTierUpgradeRule({ building, mainTier: main.tier })
@@ -202,18 +209,28 @@ export default function BuildingModal({
   const conditionPct = Math.round(building?.condition ?? 100);
   const graceDays = building?.graceDaysRemaining ?? 0;
   const repairCost = building ? calculateBuildingRepairCost(building) : {};
+  const needsRepair =
+    Boolean(building) &&
+    building.status === 'active' &&
+    ((building.condition ?? 100) < 100 || Object.keys(repairCost).length > 0);
   const canRepair =
     !isAbandoned &&
-    Object.keys(repairCost).length > 0 &&
-    Object.entries(repairCost).every(([id, q]) => (state.inventory[id] ?? 0) >= q);
+    needsRepair &&
+    (isTestMode ||
+      (Object.keys(repairCost).length > 0 &&
+        Object.entries(repairCost).every(([id, q]) => (state.inventory[id] ?? 0) >= q)));
 
   const repairAllCost =
     building?.buildingId === 'main' ? calculateRepairAllCost(state.buildings) : {};
-  const hasAnyDamaged = Object.keys(repairAllCost).length > 0;
+  const hasAnyDamaged =
+    state.buildings.some((b) => b.status === 'active' && (b.condition ?? 100) < 100) ||
+    Object.keys(repairAllCost).length > 0;
   const canRepairAll =
     !isAbandoned &&
     hasAnyDamaged &&
-    Object.entries(repairAllCost).every(([id, q]) => (state.inventory[id] ?? 0) >= q);
+    (isTestMode ||
+      (Object.keys(repairAllCost).length > 0 &&
+        Object.entries(repairAllCost).every(([id, q]) => (state.inventory[id] ?? 0) >= q)));
 
   const demolishCheck =
     building && building.buildingId !== 'main'
@@ -263,7 +280,8 @@ export default function BuildingModal({
                 {tierConfig?.name ?? def.name} · ({building.x}, {building.y})
               </h2>
               <p className="text-xs text-slate-400">
-                Tier {building.tier} (<span className="capitalize">{ageLabel} Age</span>) · Level{' '}
+                Tier {building.buildingId === 'main' ? building.tier : (tierConfig?.displayTier ?? building.tier)} (
+                <span className="capitalize">{ageLabel} Age</span>) · Level{' '}
                 {building.level}/{tierConfig?.maxLevel ?? def.maxLevel} ·{' '}
                 <span
                   className={
@@ -395,16 +413,21 @@ export default function BuildingModal({
               )}
 
               {/* Building Repair / Repair All */}
-              {(Object.keys(repairCost).length > 0 || hasAnyDamaged) && (
+              {(needsRepair || (building.buildingId === 'main' && hasAnyDamaged)) && (
                 <section className="space-y-2 rounded-lg border border-amber-700/50 bg-slate-950/80 p-3">
-                  {Object.keys(repairCost).length > 0 && repairFn && (
+                  {needsRepair && repairFn && (
                     <div className="flex items-center justify-between gap-2">
                       <div>
                         <div className="font-semibold text-amber-200">
                           Repair Building ({conditionPct}% → 100%)
                         </div>
                         <div className="text-[11px] text-slate-400">
-                          Cost: <CostInline cost={repairCost} inventory={state.inventory} />
+                          Cost:{' '}
+                          {isTestMode ? (
+                            <span className="text-fuchsia-300">Free (Test Mode)</span>
+                          ) : (
+                            <CostInline cost={repairCost} inventory={state.inventory} />
+                          )}
                         </div>
                       </div>
                       <button
@@ -427,7 +450,12 @@ export default function BuildingModal({
                       <div>
                         <div className="font-semibold text-sky-200">Repair All Buildings</div>
                         <div className="text-[11px] text-slate-400">
-                          Total Cost: <CostInline cost={repairAllCost} inventory={state.inventory} />
+                          Total Cost:{' '}
+                          {isTestMode ? (
+                            <span className="text-fuchsia-300">Free (Test Mode)</span>
+                          ) : (
+                            <CostInline cost={repairAllCost} inventory={state.inventory} />
+                          )}
                         </div>
                       </div>
                       <button
@@ -469,13 +497,13 @@ export default function BuildingModal({
                           state.unlockedTechs,
                           state.unitTiers,
                         );
-                        const canAffordUnit = Object.entries(unitCost).every(
-                          ([id, q]) => (state.inventory[id] ?? 0) >= q,
-                        );
+                        const canAffordUnit =
+                          isTestMode ||
+                          Object.entries(unitCost).every(([id, q]) => (state.inventory[id] ?? 0) >= q);
                         const missingAnimals = Object.entries(u.requiredAnimal ?? {}).filter(
                           ([animalId, q]) => (state.animals?.[animalId] ?? 0) < q,
                         );
-                        const hasAnimals = missingAnimals.length === 0;
+                        const hasAnimals = isTestMode || missingAnimals.length === 0;
                         const prosOk =
                           unitId !== 'prospector' || state.unlockedTechs.includes('bone_pickaxe');
                         const missingTechs = (u.requiredTechs ?? []).filter(
@@ -494,10 +522,24 @@ export default function BuildingModal({
                             : null;
                         const showRefitRow =
                           refitRule && refitRule.targetTier > curUnitTier && refitUnitFn;
-                        const combatStats = getUnitCombatStats(unitId, curUnitTier);
+                        const curMythicSteel = state.unitMythicSteels?.[unitId] ?? null;
+                        const combatStats = getUnitCombatStats(unitId, curUnitTier, curMythicSteel);
+                        const mythicRefitRules =
+                          curCount > 0 && curUnitTier >= 5 && u.attack > 0
+                            ? getUnitMythicRefitRules({
+                                unitId,
+                                currentCount: curCount,
+                                currentUnitTier: curUnitTier,
+                                currentMythicSteel: curMythicSteel,
+                                unlockedTechs: state.unlockedTechs,
+                                inventory: state.inventory,
+                              })
+                            : [];
                         const tierBadgeLabel =
                           curUnitTier >= 5
-                            ? 'Crossbow Tier'
+                            ? unitId === 'archer'
+                              ? 'Crossbow Tier'
+                              : 'Steel Tier'
                             : curUnitTier === 4
                               ? 'Iron Tier'
                               : curUnitTier === 3
@@ -507,9 +549,7 @@ export default function BuildingModal({
                           !isAbandoned &&
                           prosOk &&
                           techsOk &&
-                          hasAnimals &&
-                          canAffordUnit &&
-                          popUsed + u.popCost <= maxPop;
+                          (isTestMode || (hasAnimals && canAffordUnit && popUsed + u.popCost <= maxPop));
                         return (
                           <div
                             key={unitId}
@@ -533,14 +573,29 @@ export default function BuildingModal({
                                   {u.upgradeTechs?.length > 0 && (
                                     <span
                                       className={`rounded px-1.5 py-0.5 text-[10px] ${
-                                        curUnitTier >= 4
-                                          ? 'bg-cyan-500/20 text-cyan-300'
-                                          : curUnitTier === 3
-                                            ? 'bg-amber-500/20 text-amber-300'
-                                            : 'bg-slate-800 text-slate-400'
+                                        curUnitTier >= 5
+                                          ? 'bg-emerald-500/20 text-emerald-300'
+                                          : curUnitTier >= 4
+                                            ? 'bg-cyan-500/20 text-cyan-300'
+                                            : curUnitTier === 3
+                                              ? 'bg-amber-500/20 text-amber-300'
+                                              : 'bg-slate-800 text-slate-400'
                                       }`}
                                     >
                                       {tierBadgeLabel}
+                                    </span>
+                                  )}
+                                  {curMythicSteel && MYTHIC_STEEL_SPECS[curMythicSteel] && (
+                                    <span
+                                      className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                                        curMythicSteel === 'black'
+                                          ? 'bg-slate-700 text-slate-100'
+                                          : curMythicSteel === 'red'
+                                            ? 'bg-rose-500/25 text-rose-200'
+                                            : 'bg-sky-500/25 text-sky-200'
+                                      }`}
+                                    >
+                                      {MYTHIC_STEEL_SPECS[curMythicSteel].name}
                                     </span>
                                   )}
                                 </div>
@@ -557,6 +612,13 @@ export default function BuildingModal({
                                     <>
                                       {' · '}
                                       Atk/Def: {combatStats.attack}/{combatStats.defense}
+                                      {(combatStats.gearAttack > 0 || combatStats.gearDefense > 0) && (
+                                        <span className="text-emerald-300">
+                                          {' '}
+                                          (Base {combatStats.baseAttack}/{combatStats.baseDefense} + Gear +
+                                          {combatStats.gearAttack}/+{combatStats.gearDefense})
+                                        </span>
+                                      )}
                                     </>
                                   )}
                                   {Object.keys(unitCost).length > 0 && (
@@ -645,10 +707,18 @@ export default function BuildingModal({
                                 </div>
                                 <button
                                   type="button"
-                                  disabled={isAbandoned || !refitRule.allowed}
+                                  disabled={
+                                    isAbandoned ||
+                                    !(isTestMode
+                                      ? refitRule.missingTechs.length === 0 && curCount > 0
+                                      : refitRule.allowed)
+                                  }
                                   onClick={() => refitUnitFn(unitId)}
                                   className={`rounded px-2 py-0.5 font-semibold ${
-                                    !isAbandoned && refitRule.allowed
+                                    !isAbandoned &&
+                                    (isTestMode
+                                      ? refitRule.missingTechs.length === 0 && curCount > 0
+                                      : refitRule.allowed)
                                       ? 'bg-amber-500 text-slate-950 hover:bg-amber-400'
                                       : 'cursor-not-allowed bg-slate-800 text-slate-500'
                                   }`}
@@ -657,12 +727,110 @@ export default function BuildingModal({
                                 </button>
                               </div>
                             )}
+
+                            {mythicRefitRules.length > 0 && refitMythicFn && (
+                              <div className="space-y-1 border-t border-slate-800/80 pt-1.5 text-[11px]">
+                                <div className="text-[10px] font-semibold uppercase tracking-wider text-purple-300">
+                                  Mythic Steel Division Infusion ({curCount} {u.name})
+                                </div>
+                                <div className="flex flex-wrap gap-1.5">
+                                  {mythicRefitRules.map((mr) => {
+                                    const canMythicRefit =
+                                      !isAbandoned &&
+                                      (isTestMode
+                                        ? mr.hasTech && !mr.isCurrent && curCount > 0
+                                        : mr.allowed);
+                                    return (
+                                      <button
+                                        key={mr.mythicId}
+                                        type="button"
+                                        disabled={!canMythicRefit}
+                                        onClick={() => refitMythicFn(unitId, mr.mythicId)}
+                                        title={`${mr.trait} (${mr.reason || `${curCount} ${RESOURCES[mr.ingotId]?.name}`})`}
+                                        className={`rounded border px-2 py-0.5 font-semibold transition ${
+                                          mr.isCurrent
+                                            ? 'border-purple-400 bg-purple-600/30 text-purple-100'
+                                            : canMythicRefit
+                                              ? 'border-purple-500/60 bg-purple-950/60 text-purple-200 hover:bg-purple-900/70'
+                                              : 'cursor-not-allowed border-slate-800 bg-slate-950 text-slate-500'
+                                        }`}
+                                      >
+                                        {mr.name} ({mr.isCurrent ? 'Active' : `${curCount} Ingot${curCount === 1 ? '' : 's'}`})
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            )}
                           </div>
                         );
                       })}
                   </div>
                 </section>
               )}
+
+              {/* Smithy Tier 5 Mythic Tool Infusion */}
+              {building.buildingId === 'smithy' &&
+                (activeTier >= 5 ||
+                  Object.values(MYTHIC_STEEL_SPECS).some((s) =>
+                    state.unlockedTechs.includes(s.techId),
+                  )) &&
+                setActiveMythicFn && (
+                  <section className="space-y-2 rounded-lg border border-purple-700/50 bg-purple-950/20 p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="font-semibold text-purple-200">Mythic Tool Infusion</h3>
+                      <span className="rounded bg-purple-500/20 px-1.5 py-0.5 text-[10px] text-purple-200">
+                        {state.activeMythicSteel && MYTHIC_STEEL_SPECS[state.activeMythicSteel]
+                          ? MYTHIC_STEEL_SPECS[state.activeMythicSteel].name
+                          : 'Standard Steel'}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-300">
+                      Choose which unlocked Mythic Steel coats your Steel-tier harvesting and craft tools:
+                    </p>
+                    <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                      <button
+                        type="button"
+                        disabled={isAbandoned}
+                        onClick={() => setActiveMythicFn(null)}
+                        className={`rounded border px-2 py-1.5 text-left text-[11px] transition ${
+                          !state.activeMythicSteel
+                            ? 'border-amber-400 bg-amber-500/20 font-semibold text-amber-100'
+                            : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500'
+                        }`}
+                      >
+                        <div>Standard Steel</div>
+                        <div className="text-[10px] text-slate-400">Baseline Steel</div>
+                      </button>
+                      {Object.values(MYTHIC_STEEL_SPECS).map((spec) => {
+                        const unlocked = state.unlockedTechs.includes(spec.techId);
+                        const active = state.activeMythicSteel === spec.id;
+                        return (
+                          <button
+                            key={spec.id}
+                            type="button"
+                            disabled={isAbandoned || !unlocked}
+                            onClick={() => setActiveMythicFn(spec.id)}
+                            className={`rounded border px-2 py-1.5 text-left text-[11px] transition ${
+                              active
+                                ? 'border-purple-400 bg-purple-600/30 font-semibold text-purple-100'
+                                : unlocked && !isAbandoned
+                                  ? 'border-slate-700 bg-slate-900 text-slate-200 hover:border-purple-500/60'
+                                  : 'cursor-not-allowed border-slate-800 bg-slate-950 text-slate-500'
+                            }`}
+                          >
+                            <div>{spec.name}</div>
+                            <div className="text-[10px] text-slate-400">
+                              {unlocked
+                                ? `+${spec.toolModifiers.yieldBonus} Yield · ${spec.toolModifiers.workSpeedMultiplier}x Spd`
+                                : 'Needs Obelisk Blueprint'}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </section>
+                )}
 
               {/* Pending Technology Research (unlocked recipe techs transform into Craft rows below) */}
               {pendingTechs.length > 0 && (
@@ -682,9 +850,11 @@ export default function BuildingModal({
                           craftedCounts: state.craftedCounts,
                           unlockedBlueprints: state.unlockedBlueprints ?? [],
                         });
-                      const canAfford = Object.entries(tech.cost).every(
-                        ([id, q]) => (state.inventory[id] ?? 0) >= q,
-                      );
+                      const canAfford =
+                        isTestMode ||
+                        Object.entries(tech.cost).every(([id, q]) => (state.inventory[id] ?? 0) >= q);
+                      const atkBonus = tech.combatStats?.attackBonus ?? 0;
+                      const defBonus = tech.combatStats?.defenseBonus ?? 0;
 
                       return (
                         <div
@@ -692,11 +862,18 @@ export default function BuildingModal({
                           className="flex items-center justify-between gap-2 rounded border border-slate-800 bg-slate-900 px-2.5 py-2"
                         >
                           <div>
-                            <div className="font-medium text-amber-200">
-                              {tech.name}
+                            <div className="flex flex-wrap items-center gap-1.5 font-medium text-amber-200">
+                              <span>{tech.name}</span>
                               {tech.unlocksRecipe && (
-                                <span className="ml-2 rounded bg-sky-500/20 px-1.5 py-0.5 text-[10px] text-sky-300">
+                                <span className="rounded bg-sky-500/20 px-1.5 py-0.5 text-[10px] text-sky-300">
                                   → Craft
+                                </span>
+                              )}
+                              {(atkBonus > 0 || defBonus > 0) && (
+                                <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] text-emerald-300">
+                                  {atkBonus > 0 ? `+${atkBonus} Atk` : ''}
+                                  {atkBonus > 0 && defBonus > 0 ? ' ' : ''}
+                                  {defBonus > 0 ? `+${defBonus} Def` : ''}
                                 </span>
                               )}
                             </div>
@@ -750,16 +927,15 @@ export default function BuildingModal({
                       );
                       const waterLimit =
                         waterCost > 0 ? Math.floor((state.water ?? 0) / waterCost) : 999;
-                      const maxCraftable = Math.max(
-                        0,
-                        Math.min(999, ...inputLimits, waterLimit),
-                      );
+                      const maxCraftable = isTestMode
+                        ? 999
+                        : Math.max(0, Math.min(999, ...inputLimits, waterLimit));
                       const rawQty = craftQuantities[group.primaryOutputId] ?? 1;
                       const selectedQty =
                         maxCraftable > 0
                           ? Math.max(1, Math.min(maxCraftable, Math.floor(rawQty) || 1))
                           : 1;
-                      const canCraft = !isAbandoned && maxCraftable >= 1;
+                      const canCraft = !isAbandoned && (isTestMode || maxCraftable >= 1);
 
                       const scaledInputs = Object.fromEntries(
                         Object.entries(chosenRecipe.inputs).map(([id, q]) => [id, q * selectedQty]),
@@ -1008,7 +1184,8 @@ export default function BuildingModal({
                 <section className="flex items-center justify-between gap-2 rounded-lg border border-amber-800/70 bg-amber-950/30 p-3">
                   <div>
                     <div className="font-semibold text-amber-200">
-                      Advance to Tier {tierResetRule.targetTier}: {tierResetRule.targetName} (Resets Lv 1)
+                      Advance to Tier {tierResetRule.targetDisplayTier ?? tierResetRule.targetTier}:{' '}
+                      {tierResetRule.targetName} (Resets Lv 1)
                     </div>
                     {upgradePreview?.nextTier?.summary && (
                       <div className="text-[11px] font-medium text-emerald-300">
@@ -1037,20 +1214,22 @@ export default function BuildingModal({
                       isAbandoned ||
                       isUpgrading ||
                       !tierResetRule.allowed ||
-                      freeUnits.builder < tierResetRule.buildersRequired ||
-                      !Object.entries(tierResetRule.cost).every(
-                        ([id, q]) => (state.inventory[id] ?? 0) >= q,
-                      )
+                      (!isTestMode &&
+                        (freeUnits.builder < tierResetRule.buildersRequired ||
+                          !Object.entries(tierResetRule.cost).every(
+                            ([id, q]) => (state.inventory[id] ?? 0) >= q,
+                          )))
                     }
                     onClick={() => onUpgradeBuildingTier?.(building.instanceId)}
                     className={`rounded px-2.5 py-1 font-semibold ${
                       !isAbandoned &&
                       !isUpgrading &&
                       tierResetRule.allowed &&
-                      freeUnits.builder >= tierResetRule.buildersRequired &&
-                      Object.entries(tierResetRule.cost).every(
-                        ([id, q]) => (state.inventory[id] ?? 0) >= q,
-                      )
+                      (isTestMode ||
+                        (freeUnits.builder >= tierResetRule.buildersRequired &&
+                          Object.entries(tierResetRule.cost).every(
+                            ([id, q]) => (state.inventory[id] ?? 0) >= q,
+                          )))
                         ? 'bg-amber-500 text-slate-950 hover:bg-amber-400'
                         : 'cursor-not-allowed bg-slate-800 text-slate-500'
                     }`}
@@ -1088,16 +1267,14 @@ export default function BuildingModal({
                       isAbandoned ||
                       isUpgrading ||
                       !levelUpgradeRule.allowed ||
-                      !canAffordLevelUpgrade ||
-                      freeUnits.builder < 1
+                      (!isTestMode && (!canAffordLevelUpgrade || freeUnits.builder < 1))
                     }
                     onClick={() => onUpgradeBuilding(building.instanceId)}
                     className={`rounded px-2.5 py-1 font-semibold ${
                       !isAbandoned &&
                       !isUpgrading &&
                       levelUpgradeRule.allowed &&
-                      canAffordLevelUpgrade &&
-                      freeUnits.builder >= 1
+                      (isTestMode || (canAffordLevelUpgrade && freeUnits.builder >= 1))
                         ? 'bg-emerald-600 text-white hover:bg-emerald-500'
                         : 'cursor-not-allowed bg-slate-800 text-slate-500'
                     }`}
@@ -1143,20 +1320,22 @@ export default function BuildingModal({
                           isAbandoned ||
                           isUpgrading ||
                           !tierUpRule.allowed ||
-                          freeUnits.builder < tierUpRule.buildersRequired ||
-                          !Object.entries(tierUpRule.cost).every(
-                            ([id, q]) => (state.inventory[id] ?? 0) >= q,
-                          )
+                          (!isTestMode &&
+                            (freeUnits.builder < tierUpRule.buildersRequired ||
+                              !Object.entries(tierUpRule.cost).every(
+                                ([id, q]) => (state.inventory[id] ?? 0) >= q,
+                              )))
                         }
                         onClick={() => onChangeMainTier(building.tier + 1)}
                         className={`rounded px-2.5 py-1 font-semibold ${
                           !isAbandoned &&
                           !isUpgrading &&
                           tierUpRule.allowed &&
-                          freeUnits.builder >= tierUpRule.buildersRequired &&
-                          Object.entries(tierUpRule.cost).every(
-                            ([id, q]) => (state.inventory[id] ?? 0) >= q,
-                          )
+                          (isTestMode ||
+                            (freeUnits.builder >= tierUpRule.buildersRequired &&
+                              Object.entries(tierUpRule.cost).every(
+                                ([id, q]) => (state.inventory[id] ?? 0) >= q,
+                              )))
                             ? 'bg-amber-500 text-slate-950 hover:bg-amber-400'
                             : 'cursor-not-allowed bg-slate-800 text-slate-500'
                         }`}
@@ -1191,17 +1370,29 @@ export default function BuildingModal({
                     Researched Technologies ({researchedTechs.length})
                   </summary>
                   <ul className="mt-2 space-y-1">
-                    {researchedTechs.map((techId) => (
-                      <li
-                        key={techId}
-                        className="flex items-center justify-between rounded border border-slate-800 bg-slate-900 px-2 py-1 text-[11px]"
-                      >
-                        <span className="font-medium text-emerald-300">
-                          {TECHNOLOGIES[techId]?.name ?? techId}
-                        </span>
-                        <span className="text-[10px] uppercase text-slate-400">Researched</span>
-                      </li>
-                    ))}
+                    {researchedTechs.map((techId) => {
+                      const rTech = TECHNOLOGIES[techId];
+                      const rAtk = rTech?.combatStats?.attackBonus ?? 0;
+                      const rDef = rTech?.combatStats?.defenseBonus ?? 0;
+                      return (
+                        <li
+                          key={techId}
+                          className="flex items-center justify-between rounded border border-slate-800 bg-slate-900 px-2 py-1 text-[11px]"
+                        >
+                          <span className="font-medium text-emerald-300">
+                            {rTech?.name ?? techId}
+                            {(rAtk > 0 || rDef > 0) && (
+                              <span className="ml-1.5 text-[10px] text-sky-300">
+                                ({rAtk > 0 ? `+${rAtk} Atk` : ''}
+                                {rAtk > 0 && rDef > 0 ? ' ' : ''}
+                                {rDef > 0 ? `+${rDef} Def` : ''})
+                              </span>
+                            )}
+                          </span>
+                          <span className="text-[10px] uppercase text-slate-400">Researched</span>
+                        </li>
+                      );
+                    })}
                   </ul>
                 </details>
               )}

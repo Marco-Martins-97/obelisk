@@ -3,8 +3,11 @@ import {
   AGES,
   BLUEPRINTS,
   BUILDINGS,
+  OBELISK_BLUEPRINT_IDS,
+  OBELISK_DEPTHS,
   RECIPES,
   RESOURCES,
+  RUIN_BLUEPRINT_IDS,
   TECHNOLOGIES,
   UNITS,
   canCancelTask,
@@ -133,6 +136,20 @@ export function VillageHeaderBar({
   const penaltyPct = Math.round((stage.efficiencyPenalty ?? 0) * 100);
   const formattedFood = Number.isInteger(storedFood) ? storedFood : Number(storedFood ?? 0).toFixed(1);
   const stockpileTypesCount = Object.values(state.inventory ?? {}).filter((q) => q > 0).length;
+  const activeBuildings = (state.buildings ?? []).filter((b) => b.status === 'active');
+  const avgCondition =
+    activeBuildings.length > 0
+      ? Math.round(
+          activeBuildings.reduce((sum, b) => sum + (b.condition ?? 100), 0) / activeBuildings.length,
+        )
+      : 100;
+  const avgDegradation = Math.max(0, 100 - avgCondition);
+  const conditionBadgeStyle =
+    avgCondition >= 60
+      ? 'border-emerald-700/70 bg-emerald-950/60 text-emerald-300'
+      : avgCondition >= 25
+        ? 'border-amber-600/80 bg-amber-950/70 text-amber-200'
+        : 'border-rose-600/80 bg-rose-950/80 text-rose-200';
 
   return (
     <section
@@ -181,6 +198,13 @@ export function VillageHeaderBar({
               Wall {village.wallBonuses.defensePercent}% Defense
             </span>
           )}
+          <span
+            aria-label="Average village building condition"
+            title="Average active building condition (< 20% triggers village abandonment)"
+            className={`rounded border px-2 py-0.5 font-mono text-[11px] ${conditionBadgeStyle}`}
+          >
+            Cond {avgCondition}% (Deg {avgDegradation}%)
+          </span>
           <button
             type="button"
             onClick={() => mainBuilding && onOpenBuilding(mainBuilding)}
@@ -287,6 +311,7 @@ export function VillageSidebarPanels({ village, territory = null }) {
     territory,
     tileDetails: state.tileDetails,
     unlockedTechs: state.unlockedTechs,
+    activeMythicSteel: state.activeMythicSteel ?? null,
     efficiencyPenalty: state.efficiencyPenalty ?? 0,
     animals: state.animals,
   });
@@ -424,16 +449,24 @@ export function VillageSidebarPanels({ village, territory = null }) {
                 const rightLabel =
                   t.kind === 'unit_action'
                     ? `Team (${teamTag})`
-                    : t.kind === 'expedition'
-                      ? 'Continent Expedition'
-                      : t.kind === 'prospect'
+                    : t.kind === 'support_return'
+                      ? 'Support Returning'
+                      : t.kind === 'expedition'
+                        ? t.missionType === 'support'
+                          ? 'March Support'
+                          : t.missionType === 'send_resources'
+                            ? 'Supply Convoy'
+                            : t.missionType === 'obelisk'
+                              ? `Obelisk (${OBELISK_DEPTHS[t.obeliskDepth]?.name ?? 'Depth'})`
+                              : 'Continent Expedition'
+                        : t.kind === 'prospect'
                         ? 'Prospect Survey'
                         : t.kind === 'build'
                           ? `Build ${getBuildingTierConfig(t.buildingId, t.targetTier ?? 1).name}`
                           : t.kind === 'upgrade_main'
                             ? `Main -> Tier ${t.targetTier}`
                             : t.kind === 'upgrade_tier'
-                              ? `${getBuildingTierConfig(t.buildingId, t.targetTier ?? 1).name} -> T${t.targetTier}`
+                              ? `${getBuildingTierConfig(t.buildingId, t.targetTier ?? 1).name} -> T${getBuildingTierConfig(t.buildingId, t.targetTier ?? 1).displayTier}`
                               : t.kind === 'upgrade_wall'
                                 ? `Wall -> T${t.targetTier} L${t.targetLevel}`
                                 : t.kind === 'upgrade'
@@ -454,6 +487,16 @@ export function VillageSidebarPanels({ village, territory = null }) {
                     ? `Cancel (${(t.quantity ?? 1) - 1})`
                     : 'Cancel';
 
+                const sentUnitsText =
+                  t.units && typeof t.units === 'object'
+                    ? Object.entries(t.units)
+                        .filter(([, q]) => q > 0)
+                        .map(([id, q]) => `${q} ${UNITS[id]?.name ?? id}`)
+                        .join(', ')
+                    : t.unitId && UNITS[t.unitId]
+                      ? `${t.kind === 'train_unit' ? (t.quantity ?? 1) : 1} ${UNITS[t.unitId].name}`
+                      : '';
+
                 return (
                   <li
                     key={t.id}
@@ -473,6 +516,12 @@ export function VillageSidebarPanels({ village, territory = null }) {
                         <span className="truncate">{rightLabel}</span>
                       </span>
                     </div>
+
+                    {sentUnitsText && t.kind !== 'train_unit' && (
+                      <div className="truncate text-[10px] text-amber-200/85">
+                        Units: {sentUnitsText}
+                      </div>
+                    )}
 
                     <div className="flex items-center justify-between gap-2 text-[10px]">
                       <span className="text-slate-400">
@@ -506,6 +555,75 @@ export function VillageSidebarPanels({ village, territory = null }) {
           )}
         </div>
       </section>
+
+      {/* 4. Support Garrisons (Deployed Abroad & Stationed Here) */}
+      {((state.deployedSupport ?? []).length > 0 || (state.stationedSupport ?? []).length > 0) && (
+        <section className="rounded-xl border border-slate-800 bg-slate-900/75 p-3">
+          <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-300">
+            Support Garrisons
+          </h3>
+          <div className="space-y-2 text-[11px]">
+            {(state.deployedSupport ?? []).map((entry) => {
+              const summary = Object.entries(entry.units ?? {})
+                .filter(([, q]) => q > 0)
+                .map(([id, q]) => `${q} ${UNITS[id]?.name ?? id}`)
+                .join(', ');
+              return (
+                <div
+                  key={entry.id}
+                  className="flex items-center justify-between gap-2 rounded border border-slate-800 bg-slate-950/70 px-2.5 py-1.5"
+                >
+                  <div className="min-w-0">
+                    <div className="font-semibold text-amber-300">
+                      Deployed at ({entry.toX}, {entry.toY})
+                    </div>
+                    <div className="truncate font-mono text-[10px] text-slate-300">{summary}</div>
+                  </div>
+                  {village.recallDeployedSupport && (
+                    <button
+                      type="button"
+                      disabled={Boolean(state.isAbandoned)}
+                      onClick={() => village.recallDeployedSupport(entry.id)}
+                      className="shrink-0 rounded border border-amber-600/70 bg-amber-950/60 px-2 py-0.5 font-semibold text-amber-200 hover:bg-amber-900/70 disabled:opacity-40"
+                    >
+                      Recall
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+            {(state.stationedSupport ?? []).map((entry) => {
+              const summary = Object.entries(entry.units ?? {})
+                .filter(([, q]) => q > 0)
+                .map(([id, q]) => `${q} ${UNITS[id]?.name ?? id}`)
+                .join(', ');
+              return (
+                <div
+                  key={entry.id}
+                  className="flex items-center justify-between gap-2 rounded border border-emerald-800/60 bg-emerald-950/30 px-2.5 py-1.5"
+                >
+                  <div className="min-w-0">
+                    <div className="font-semibold text-emerald-300">
+                      Allied Garrison from ({entry.fromX}, {entry.fromY})
+                    </div>
+                    <div className="truncate font-mono text-[10px] text-slate-300">{summary}</div>
+                  </div>
+                  {village.sendBackStationedSupport && (
+                    <button
+                      type="button"
+                      disabled={Boolean(state.isAbandoned)}
+                      onClick={() => village.sendBackStationedSupport(entry.id)}
+                      className="shrink-0 rounded border border-emerald-600/70 bg-emerald-950/60 px-2 py-0.5 font-semibold text-emerald-200 hover:bg-emerald-900/70 disabled:opacity-40"
+                    >
+                      Send Back
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
     </div>
   );
 }
@@ -766,27 +884,56 @@ export function TechnologiesModal({ isOpen, unlockedTechs, unlockedBlueprints = 
           </div>
 
           <div className="mt-4 max-h-80 space-y-2 overflow-y-auto pr-1 text-xs">
-            {unlockedBlueprints.length > 0 && (
-              <div className="space-y-1.5 border-b border-slate-800 pb-2.5">
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-purple-300">
-                  Discovered Ruin Blueprints ({unlockedBlueprints.length}/3)
-                </div>
-                {unlockedBlueprints.map((bpId) => {
-                  const bp = BLUEPRINTS[bpId];
-                  return (
-                    <div
-                      key={bpId}
-                      className="rounded-lg border border-purple-500/40 bg-purple-950/30 p-2.5"
-                    >
-                      <div className="font-semibold text-purple-200">{bp?.name ?? bpId}</div>
-                      {bp?.description && (
-                        <p className="mt-0.5 text-[11px] text-slate-300">{bp.description}</p>
-                      )}
+            {unlockedBlueprints.length > 0 && (() => {
+              const ruinBps = unlockedBlueprints.filter((id) => RUIN_BLUEPRINT_IDS.includes(id));
+              const obeliskBps = unlockedBlueprints.filter((id) => OBELISK_BLUEPRINT_IDS.includes(id));
+              return (
+                <div className="space-y-2 border-b border-slate-800 pb-2.5">
+                  {ruinBps.length > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="text-[11px] font-semibold uppercase tracking-wider text-purple-300">
+                        Discovered Ruin Blueprints ({ruinBps.length}/{RUIN_BLUEPRINT_IDS.length})
+                      </div>
+                      {ruinBps.map((bpId) => {
+                        const bp = BLUEPRINTS[bpId];
+                        return (
+                          <div
+                            key={bpId}
+                            className="rounded-lg border border-purple-500/40 bg-purple-950/30 p-2.5"
+                          >
+                            <div className="font-semibold text-purple-200">{bp?.name ?? bpId}</div>
+                            {bp?.description && (
+                              <p className="mt-0.5 text-[11px] text-slate-300">{bp.description}</p>
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
-                  );
-                })}
-              </div>
-            )}
+                  )}
+                  {obeliskBps.length > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="text-[11px] font-semibold uppercase tracking-wider text-amber-300">
+                        Discovered Obelisk Blueprints ({obeliskBps.length}/{OBELISK_BLUEPRINT_IDS.length})
+                      </div>
+                      {obeliskBps.map((bpId) => {
+                        const bp = BLUEPRINTS[bpId];
+                        return (
+                          <div
+                            key={bpId}
+                            className="rounded-lg border border-amber-500/40 bg-amber-950/30 p-2.5"
+                          >
+                            <div className="font-semibold text-amber-200">{bp?.name ?? bpId}</div>
+                            {bp?.description && (
+                              <p className="mt-0.5 text-[11px] text-slate-300">{bp.description}</p>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
             {unlockedTechs.length === 0 ? (
               <p className="text-slate-500">No technologies unlocked yet.</p>
             ) : (

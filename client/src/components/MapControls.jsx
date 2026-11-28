@@ -10,6 +10,13 @@ const BASE_DEV_LAYERS = [
   { id: 'forest', label: 'Forest' },
 ];
 
+const REMAINING_RESOURCE_LAYERS = [
+  { id: 'rem:wood', label: 'Rem. Wood' },
+  { id: 'rem:stone', label: 'Rem. Stone' },
+  { id: 'rem:clay', label: 'Rem. Clay' },
+  { id: 'rem:ores', label: 'Rem. Ores' },
+];
+
 /**
  * Top control bar for switching between Gameplay and Dev map views,
  * toggling Dev data layers (including per-ore Territory layers), and configuring seed & sizes.
@@ -38,6 +45,8 @@ const BASE_DEV_LAYERS = [
  * @param {() => void} [props.onSpawnColony]
  * @param {(days: number) => void} [props.onJumpDays]
  * @param {(params: { resourceId: string, amount: number }) => void} [props.onGrantResource]
+ * @param {boolean} [props.testMode=false]
+ * @param {(enabled: boolean) => void} [props.onToggleTestMode]
  * @returns {import('react').JSX.Element}
  */
 export default function MapControls({
@@ -64,6 +73,8 @@ export default function MapControls({
   onSpawnColony,
   onJumpDays,
   onGrantResource,
+  testMode = false,
+  onToggleTestMode,
 }) {
   const [draftSeed, setDraftSeed] = useState(seed);
   const [selectedResourceId, setSelectedResourceId] = useState('sticks');
@@ -229,6 +240,23 @@ export default function MapControls({
             );
           })}
 
+          <span className="ml-2 text-slate-400">Remaining:</span>
+          {REMAINING_RESOURCE_LAYERS.map((layer) => (
+            <button
+              key={layer.id}
+              type="button"
+              aria-pressed={devLayer === layer.id}
+              onClick={() => onDevLayerChange(layer.id)}
+              className={`rounded-md px-2.5 py-1 font-medium transition ${
+                devLayer === layer.id
+                  ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-400'
+                  : 'bg-slate-800/80 text-slate-300 hover:bg-slate-800'
+              }`}
+            >
+              {layer.label}
+            </button>
+          ))}
+
           <div className="ml-auto flex items-center gap-3">
             <label className="inline-flex cursor-pointer items-center gap-1.5 text-slate-300">
               <input
@@ -253,11 +281,25 @@ export default function MapControls({
         </div>
       )}
 
-      {(onUnlockTerritory || onUnlockContinent || onSpawnColony || onJumpDays || onGrantResource) && (
+      {(onUnlockTerritory || onUnlockContinent || onSpawnColony || onToggleTestMode || onJumpDays || onGrantResource) && (
         <div
           aria-label="Sandbox cheat tools"
           className="mx-auto mt-2.5 flex max-w-7xl flex-wrap items-center gap-2 border-t border-slate-800 pt-2.5 text-xs"
         >
+          {onToggleTestMode && (
+            <button
+              type="button"
+              aria-pressed={Boolean(testMode)}
+              onClick={() => onToggleTestMode(!testMode)}
+              className={`rounded-md border px-2.5 py-1 font-semibold transition ${
+                testMode
+                  ? 'border-fuchsia-400 bg-fuchsia-500 text-slate-950'
+                  : 'border-fuchsia-700/70 bg-fuchsia-950/60 text-fuchsia-200 hover:bg-fuchsia-900/70'
+              }`}
+            >
+              Test Mode: {testMode ? 'ON (Free & Instant)' : 'OFF'}
+            </button>
+          )}
           {onUnlockTerritory && (
             <button
               type="button"

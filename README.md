@@ -2,7 +2,7 @@
 
 > **An asynchronous, browser-based MMORTS** combining *Tribal Wars*-style world exploration and marketplace trading with *TerraFirmaCraft*-inspired geological scarcity, prospecting, and seasonal survival.
 
-**Current Version:** `v0.6.0` *(Stages 0–6 Complete — Stone, Copper, Bronze & Iron Age Vertical Slices, Evolving Multi-Tier Buildings, 50 Continent Ruins & Blueprints, Windmill/Watermill Auto-Crafting, Colonization, Abandoned Village Conquest & 1-Capital Rule)*  
+**Current Version:** `v0.6.0` *(Stages 0–6 Complete + Stage 7 Steel Age WIP — Stone, Copper, Bronze, Iron & Steel Age Vertical Slices, Tier 5 Evolving Buildings, Black/Red/Blue Mythic Steel Alloys, 3-Depth Obelisk Expeditions & Inter-Settlement Support/Resource Convoys)*  
 **Platform Note:** Built for **Desktop web browsers** (left/right-click context menus, tile hover tooltips, and scroll-wheel map zoom); some interactions do not work on phones or small touch screens yet.  
 **Tech Stack:** React 19 · React Router 8 · Vite 8 · Tailwind CSS v4 · Pure ES6+ ESM Workspaces · Vitest · ESLint *(Backend Stage 5+: Node.js, Express, MongoDB, Socket.io, BullMQ)*
 
@@ -40,7 +40,7 @@
 - **`Offline (/)` vs. `Sandbox (/sandbox)` Routes:** Sticky top `TopNavbar` (`react-router`) switches between **Offline (`/`)** (fixed `6×` simulation speed until the backend server releases, with in-game Celsius temperature and a built-in **How to Play** modal) and **Sandbox (`/sandbox`)** (`1×–3600×` speed selector, **`+ Spawn Colony`** & Territory Switcher, Dev overlays, **Unlock Map** / **Unlock Continent**, **`+1 Day`/`+1 Month`/`+1 Year`** time jumps, and **Add Resource** cheat controls).
 - **Real-Time Timers (`HH:MM:SS`), Sequential Building Queues & Waiting Cancel Safeguard:** Sticky status header colors `Storage`/`Pop` (`>90%` orange, `100%` red) and `Food`/`Water` by active `popUsed` ration days (`< 1 day` red, `< 3 days` orange). Right sidebar displays **Production (`/day`) → Units** (white unit names, color-coded `{free}/{total}` counters, idle `-1` dismissal) **→ Active Timers** (`Conclusion: HH:MM:SS`, phase badge `Queued`/`Traveling`/`Working`/`Returning` + countdown, and **`Cancel`**). Crafting and Unit Training inside a building execute sequentially **1 item/unit at a time** with consecutive same-item stacking, upfront resource deduction, `10%` cancellation on the active 1st item, and full refund (`Cancel Queued`) for waiting items `2..N`.
 - **Strict Fog of War:** Territory starts at `7×7` explored and Continent starts at `1` village tile; Offline hover tooltips show coordinates `(x, y)` only, expanding the `3×3` frontier once returning teams/builders arrive back at `MAIN`.
-- **`MAIN` Age Controller & Evolving Multi-Tier Buildings:** `MAIN` Tier (`1..5`) controls village Age, while Buildings construct at their base unlock Tier (`def.tier`) and evolve Tier-by-Tier directly from any level (`House` `Tent`→`Brick House`, `Warehouse` `Storage Pit`→`Brick Warehouse`, `Firepit` `T1`→`T4`, `Kiln` `T1`→`T4 Blast Furnace`, `Smithy` `T2`→`T4 Iron Blacksmith`, `Watchtower` `T3`→`T5`).
+- **`MAIN` Age Controller & Evolving Multi-Tier Buildings:** `MAIN` Tier (`1..5`) controls village Age, while newly built structures spawn automatically at the current `MAIN` Age Tier (capped by `def.maxTier`, displayed relatively as `MainTier - UnlockAgeTier + 1`, so at `MAIN` T3 Bronze `House` starts at T3 `Wood House`, `Smithy` at T2 `Bronze Forge`, and `Watchtower` at T1 `Wood Watchtower`) and evolve Tier-by-Tier directly from any level (`House` `Tent`→`Brick House`, `Warehouse` `Storage Pit`→`Brick Warehouse`, `Firepit` `T1`→`T5 Steel Culinary Kitchen`, `Kiln` `T1`→`T5 Crucible Furnace`, `Smithy` `T2`→`T5 Steel Master Arsenal`, `Watchtower` `T3`→`T5 Steel Watchtower`).
 - **FEFO Auto-Feeding, Fractional Spoilage (`S1`), Salt & 5-Stage Starvation Debuffs:** Active `popUsed` consumes `1 food + 1 water bowl` per day automatically in **fastest-spoiling-first (`FEFO`)** order with multi-ration `foodCarry`; leftovers accumulate per-type fractional spoilage (`spoilageCarry`). Deficits progress through **Hunger I (-10%) → Hunger II (-30%) → Hunger III (-50%) → Sickness (-80%) → Death (-80% + -10% maxPop/day)** with balanced highest-pop whole-unit casualties until **Abandoned** at `0` maxPop, recovering **`+20%` efficiency** and **`+10%` maxPop/day** when fed.
 - **Iron Age Techs, Ruins, Mills, Colonization & Conquest ([shared/utils/copperAgeMath.js](./shared/utils/copperAgeMath.js)):**
   - **Iron Metallurgy & Units:** All `9` tool branches upgrade to Iron alongside `iron_sword`, `iron_shield`, `iron_armor`, `longbow`, Blueprint-gated `crossbow` (`Archer` T5 refit), Coal/Charcoal smelting variants, `steel_ingot` (`steel_age`), `Knight`, `Heavy Wagon`, and `Merchant Ship`.
@@ -101,6 +101,11 @@ npm run build:client
 
 ## Roadmap
 
+- **Steel Age Techs, Mythic Steels, Obelisk & Settlement Transfers ([shared/utils/copperAgeMath.js](./shared/utils/copperAgeMath.js)):**
+  - **Steel Metallurgy, Units & Tier 5 Buildings:** All `9` tools upgrade to Steel (`steel_axe`..`steel_saw`), `Barracks` refits combat units to Tier 5 Steel (`steel_sword`, `steel_shield`, `steel_armor`), and all evolving village structures unlock **Tier 5** (`Crucible Furnace`, `Steel Master Arsenal`, `Steel Culinary Kitchen`, `Steel-Reinforced Bastion`, `Steel Windmill`, `Steel Watermill`).
+  - **The Obelisk & Black/Red/Blue Mythic Steels:** Explore the ancient Obelisk across 3 lethal depths (**Outer Ring**, **Inner Sanctum**, **Obelisk Core** — total wipeout if Attack < Guardian Power) for treasure and rare 1-time Blueprints (`blueprint_black_steel`, `blueprint_red_steel`, `blueprint_blue_steel`) smelting `Nickel`, `Gold`, `Silver`, and `Gems` ingots to infuse Steel tools and Tier 5 units.
+  - **Inter-Settlement Support & Resource Convoys:** *Tribal Wars*-style 1-way Support Garrisons (pop/rations stay at Origin; `Recall` from Origin or `Send Back` from Target) and bulk-limited Resource Convoys between your settlements.
+
 | Stage | Scope | Status |
 | :--- | :--- | :--- |
 | **Stage 0** | Monorepo workspaces, Vitest, ESLint (`Math.random` ban), Vite + Tailwind v4 | Complete |
@@ -110,8 +115,9 @@ npm run build:client
 | **Stage 4** | Copper Age: Smithy 6-tool split, fractional tier-level scaling, Prospector, continuous deposits & Well moisture scaling, `N/P/K` farming (`Grain` + `Straw`) & Animal slaughter, Vessels/Baskets, Building Degradation & Repair/Abandonment, Right-click Quick Actions & Destroy Building, Wolf/Bear encounters, Real-time `HH:MM:SS` timers, Idle Unit Dismissal & Bronze Age trigger | Complete (`v0.4.0`) |
 | **Stage 5** | Bronze Age vertical slice (`Watchtower` `3×3` aura, `Port`, `Barracks` Option B refits, 2-tab `Market` + Sandbox `+ Spawn Colony`), dynamic City/Wall canvas overlays, timed recruitment, HUD thresholds & `10%` task cancellation | Complete (`v0.5.0`) |
 | **Stage 6** | Iron Age vertical slice: evolving multi-tier buildings, `50` Ruins & Blueprints, Windmill/Watermill auto-crafting, Coal & Steel smelting (`steel_age`), Iron tools/`longbow`/`crossbow`, `Knight`/`Heavy Wagon`/`Merchant Ship`, Colonization, Abandoned Village Conquest & 1-Capital rule | Complete (`v0.6.0`) |
-| **Stage 7** | Steel Age vertical slice (`/shared` + `/client`) | Next |
-| **Stage 8** | Express API, MongoDB sparse deltas, Socket.io live sync, BullMQ expeditions, Multiplayer PvP Conquest & The Obelisk (`/server`) | Planned |
+| **Stage 7** | Steel Age vertical slice: Tier 5 buildings & units, Steel tools, Black/Red/Blue Mythic Steel alloys, 3-Depth Obelisk expeditions, Tribal-Wars Support/Resource convoys, Sandbox Test Mode & HUD/spawn-tier polish (`/shared` + `/client`) | Complete (`v0.6.0` WIP / Pre-v0.7.0) |
+| **Stage 8** | Economy, costs, durations & progression calibration + new resources, items, recipes & buildings (`/shared` + `/client`) | Planned (Pre-Backend) |
+| **Stage 9** | Express API, MongoDB sparse deltas, Socket.io live sync, BullMQ expeditions & Multiplayer PvP Conquest (`/server`) | Planned |
 
 See [GAME_OVERVIEW.md](./GAME_OVERVIEW.md) and [`docs/`](./docs/) for full specifications.
 

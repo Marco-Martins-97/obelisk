@@ -354,6 +354,33 @@ export const RESOURCES = Object.freeze({
     sizeClass: 2,
     description: 'Carburized steel bar smelted inside a Blast Furnace; unlocks the Steel Age.',
   }),
+  black_steel_ingot: createResource({
+    id: 'black_steel_ingot',
+    name: 'Black Steel Ingot',
+    category: 'ingot',
+    age: 'steel',
+    tier: 5,
+    sizeClass: 3,
+    description: 'Void-tempered Steel + Nickel + Gems alloy granting Unyielding Endurance (+60% Def).',
+  }),
+  red_steel_ingot: createResource({
+    id: 'red_steel_ingot',
+    name: 'Red Steel Ingot',
+    category: 'ingot',
+    age: 'steel',
+    tier: 5,
+    sizeClass: 3,
+    description: 'Bloodfire Steel + Nickel + Gold alloy granting Destructive Fury (+60% Atk, +120% tool speed).',
+  }),
+  blue_steel_ingot: createResource({
+    id: 'blue_steel_ingot',
+    name: 'Blue Steel Ingot',
+    category: 'ingot',
+    age: 'steel',
+    tier: 5,
+    sizeClass: 3,
+    description: 'Astral-forged Steel + Nickel + Silver alloy granting Astral Celerity (+40% speed, +50% carry, +180% tool speed).',
+  }),
   flax: createResource({
     id: 'flax',
     name: 'Flax Fibers',
@@ -684,32 +711,178 @@ export const STARTER_VILLAGE_POOLS = Object.freeze({
 });
 
 /**
- * Ancient Blueprints discoverable exclusively by exploring Continent Ruins (max 1 of each globally).
- * Unlock Iron-tier advanced technologies and automated Mill buildings.
+ * Ancient Blueprints discoverable exclusively by exploring Continent Ruins or The Obelisk (max 1 each globally).
+ * Unlock Iron/Steel technologies and automated Mill buildings.
  */
 export const BLUEPRINTS = Object.freeze({
   blueprint_crossbow: Object.freeze({
     id: 'blueprint_crossbow',
     name: 'Crossbow Blueprint',
+    source: 'ruin',
     unlocksTech: 'crossbow',
     description: 'Ancient torsion-bow schematic enabling Iron Age Crossbow research.',
   }),
   blueprint_windmill: Object.freeze({
     id: 'blueprint_windmill',
     name: 'Windmill Blueprint',
+    source: 'ruin',
     unlocksBuilding: 'windmill',
     description: 'Geared wind-vane mechanism unlocking automated Windmill construction.',
   }),
   blueprint_watermill: Object.freeze({
     id: 'blueprint_watermill',
     name: 'Watermill Blueprint',
+    source: 'ruin',
     unlocksBuilding: 'watermill',
     description: 'Paddle-wheel gearwork schematic unlocking automated Watermill construction.',
   }),
+  blueprint_black_steel: Object.freeze({
+    id: 'blueprint_black_steel',
+    name: 'Black Steel Codex',
+    source: 'obelisk',
+    unlocksTech: 'black_steel_alloy',
+    description: 'Lost Obelisk metallurgical codex unlocking Void-Tempered Black Steel smelting & gear.',
+  }),
+  blueprint_red_steel: Object.freeze({
+    id: 'blueprint_red_steel',
+    name: 'Red Steel Codex',
+    source: 'obelisk',
+    unlocksTech: 'red_steel_alloy',
+    description: 'Lost Obelisk metallurgical codex unlocking Bloodfire Red Steel smelting & gear.',
+  }),
+  blueprint_blue_steel: Object.freeze({
+    id: 'blueprint_blue_steel',
+    name: 'Blue Steel Codex',
+    source: 'obelisk',
+    unlocksTech: 'blue_steel_alloy',
+    description: 'Lost Obelisk metallurgical codex unlocking Astral-Forged Blue Steel smelting & gear.',
+  }),
 });
 
-/** Ordered array of all Ruin Blueprint identifiers. */
+/** Ordered array of Ruin Blueprint identifiers (dropped at Continent Ruins). */
+export const RUIN_BLUEPRINT_IDS = Object.freeze([
+  'blueprint_crossbow',
+  'blueprint_windmill',
+  'blueprint_watermill',
+]);
+
+/** Ordered array of rare Obelisk Blueprint identifiers (dropped in the 3 Obelisk depths). */
+export const OBELISK_BLUEPRINT_IDS = Object.freeze([
+  'blueprint_black_steel',
+  'blueprint_red_steel',
+  'blueprint_blue_steel',
+]);
+
+/** Ordered array of all Ruin + Obelisk Blueprint identifiers. */
 export const BLUEPRINT_IDS = Object.freeze(Object.keys(BLUEPRINTS));
+
+/**
+ * Option A: 3 dangerous Obelisk Exploration Depths guarding rare ores & Mythic Steel Blueprints.
+ * Expeditions whose total Attack falls below `guardianPower` are completely wiped out.
+ */
+export const OBELISK_DEPTHS = Object.freeze({
+  outer_ring: Object.freeze({
+    id: 'outer_ring',
+    name: 'Outer Ring',
+    guardianPower: 150,
+    blueprintId: 'blueprint_black_steel',
+    blueprintDropChance: 0.5,
+    lootScale: 1,
+    lootPool: Object.freeze(['nickel_ore', 'silver_ore', 'gold_ore', 'gems', 'steel_ingot']),
+    description: 'Collapsed outer colonnades guarded by ancient constructs (150 Power). Drops Black Steel Codex.',
+  }),
+  inner_sanctum: Object.freeze({
+    id: 'inner_sanctum',
+    name: 'Inner Sanctum',
+    guardianPower: 300,
+    blueprintId: 'blueprint_red_steel',
+    blueprintDropChance: 0.45,
+    lootScale: 2,
+    lootPool: Object.freeze([
+      'nickel_ore',
+      'gold_ore',
+      'gems',
+      'steel_ingot',
+      'black_steel_ingot',
+    ]),
+    description: 'Trapped subterranean vault halls (300 Power). Drops Red Steel Codex and mythic ingots.',
+  }),
+  core: Object.freeze({
+    id: 'core',
+    name: 'Obelisk Core',
+    guardianPower: 500,
+    blueprintId: 'blueprint_blue_steel',
+    blueprintDropChance: 0.4,
+    lootScale: 3,
+    lootPool: Object.freeze([
+      'silver_ore',
+      'gold_ore',
+      'gems',
+      'steel_ingot',
+      'black_steel_ingot',
+      'red_steel_ingot',
+    ]),
+    description: 'Heart of the lost ancient citadel (500 Power). Drops Blue Steel Codex and massive treasure.',
+  }),
+});
+
+/** Ordered array of Obelisk depth specs. */
+export const OBELISK_DEPTH_LIST = Object.freeze(Object.values(OBELISK_DEPTHS));
+
+/**
+ * Parallel Tier-5 Mythic Steel alloy specializations unlocked via Obelisk Blueprints.
+ * Each imbues Steel tools and Steel-tier combat units with distinct magical traits.
+ */
+export const MYTHIC_STEEL_SPECS = Object.freeze({
+  black: Object.freeze({
+    id: 'black',
+    name: 'Black Steel',
+    trait: 'Unyielding Endurance',
+    techId: 'black_steel_alloy',
+    ingotId: 'black_steel_ingot',
+    toolModifiers: Object.freeze({
+      workSpeedMultiplier: 2.5,
+      yieldBonus: 5,
+      nothingWeightMultiplier: 0.05,
+    }),
+    attackMult: 1.2,
+    defenseMult: 1.6,
+    speedMult: 1.0,
+    carryMult: 1.0,
+  }),
+  red: Object.freeze({
+    id: 'red',
+    name: 'Red Steel',
+    trait: 'Destructive Fury',
+    techId: 'red_steel_alloy',
+    ingotId: 'red_steel_ingot',
+    toolModifiers: Object.freeze({
+      workSpeedMultiplier: 3.2,
+      yieldBonus: 4,
+      nothingWeightMultiplier: 0.15,
+    }),
+    attackMult: 1.6,
+    defenseMult: 1.2,
+    speedMult: 1.0,
+    carryMult: 1.0,
+  }),
+  blue: Object.freeze({
+    id: 'blue',
+    name: 'Blue Steel',
+    trait: 'Astral Celerity',
+    techId: 'blue_steel_alloy',
+    ingotId: 'blue_steel_ingot',
+    toolModifiers: Object.freeze({
+      workSpeedMultiplier: 3.8,
+      yieldBonus: 3,
+      nothingWeightMultiplier: 0.2,
+    }),
+    attackMult: 1.3,
+    defenseMult: 1.3,
+    speedMult: 1.4,
+    carryMult: 1.5,
+  }),
+});
 
 /** Material supplies consumed from the home village when founding a new Colony. */
 export const COLONY_STARTER_COST = Object.freeze({

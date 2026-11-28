@@ -1,4 +1,4 @@
-import { BIOMES, ORES, ROCK_TYPES } from '@obelisk/shared';
+import { BIOMES, ORES, ROCK_TYPES, getTileRemainingResources } from '@obelisk/shared';
 
 /**
  * Pure color-mapping and metric-formatting helpers for Dev View data layers.
@@ -54,6 +54,31 @@ export function getDevTileColor(tile, layer, contrast = {}) {
     return Math.max(0, Math.min(1, 0.5 + (val - baseline[key]) * scale));
   };
 
+  if (layer === 'rem:wood') {
+    if (tile.isWater) return '#1d4ed8';
+    const rem = getTileRemainingResources(tile, tile.tileDetail);
+    if (rem.woodMax <= 0) return '#0f172a';
+    return lerpRgb([127, 29, 29], [22, 163, 74], rem.woodLeft / rem.woodMax);
+  }
+
+  if (layer === 'rem:stone') {
+    if (tile.isWater || !tile.buildable) return '#0f172a';
+    const rem = getTileRemainingResources(tile, tile.tileDetail);
+    return lerpRgb([127, 29, 29], [148, 163, 184], rem.stoneMax > 0 ? rem.stoneLeft / rem.stoneMax : 0);
+  }
+
+  if (layer === 'rem:clay') {
+    if (tile.isWater || !tile.buildable) return '#0f172a';
+    const rem = getTileRemainingResources(tile, tile.tileDetail);
+    return lerpRgb([127, 29, 29], [217, 119, 6], rem.clayMax > 0 ? rem.clayLeft / rem.clayMax : 0);
+  }
+
+  if (layer === 'rem:ores') {
+    const rem = getTileRemainingResources(tile, tile.tileDetail);
+    if (rem.totalOreMax <= 0) return '#0f172a';
+    return lerpRgb([127, 29, 29], [251, 191, 36], rem.totalOreLeft / rem.totalOreMax);
+  }
+
   if (layer === 'forest') {
     if (tile.isWater) return '#1d4ed8';
     const density = tile.forestDensity ?? 0;
@@ -63,8 +88,10 @@ export function getDevTileColor(tile, layer, contrast = {}) {
   if (layer.startsWith('ore:')) {
     const oreId = layer.slice(4);
     const val = tile.ores?.[oreId] ?? 0;
+    const rem = tile.tileDetail?.oreLeft ? getTileRemainingResources(tile, tile.tileDetail) : null;
+    const ratio = rem && (rem.oreMax[oreId] ?? 0) > 0 ? rem.oreLeft[oreId] / rem.oreMax[oreId] : 1;
     const oreColor = hexToRgb(ORES[oreId]?.color ?? '#f59e0b');
-    return lerpRgb([15, 23, 42], oreColor, val);
+    return lerpRgb([15, 23, 42], oreColor, val * ratio);
   }
 
   if (layer === 'elevation') {
@@ -105,6 +132,10 @@ export function getDevTileColor(tile, layer, contrast = {}) {
  */
 export function formatDevTileValue(tile, layer) {
   if (layer === 'buildable') return tile.buildable ? 'YES' : 'NO';
+  if (layer === 'rem:wood') return String(getTileRemainingResources(tile, tile.tileDetail).woodLeft);
+  if (layer === 'rem:stone') return String(getTileRemainingResources(tile, tile.tileDetail).stoneLeft);
+  if (layer === 'rem:clay') return String(getTileRemainingResources(tile, tile.tileDetail).clayLeft);
+  if (layer === 'rem:ores') return String(getTileRemainingResources(tile, tile.tileDetail).totalOreLeft);
   if (layer === 'forest') return (tile.forestDensity ?? 0).toFixed(2);
   if (layer.startsWith('ore:')) {
     const oreId = layer.slice(4);
