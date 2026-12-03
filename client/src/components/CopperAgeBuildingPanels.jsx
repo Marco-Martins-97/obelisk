@@ -1,31 +1,47 @@
 import { useState } from 'react';
 import {
+  ANIMAL_PEN_SPECIES,
+  BREEDING_BALANCE,
   BUILDINGS,
   CROPS,
+  FARMING_BALANCE,
   FERTILIZER_TO_NUTRIENT,
   LIVESTOCK,
+  MILL_ALLOWED_RECIPE_BUILDINGS,
   ORCHARD_TREES,
   RECIPES,
   RESOURCES,
+  STABLES_SPECIES,
   UNITS,
+  calculateLevelUpgradeCost,
+  calculateLevelUpgradeTimeHours,
+  calculateMarketTransportCap,
   calculateTierLevelValue,
+  canStartStablesBreeding,
+  getActiveTransportUnitCount,
+  getAmbientTemperatureCelsius,
   getBuildingDailyProduction,
+  getBuildingTierConfig,
   getBuildingUpgradePreview,
   getMillEfficiencyMultiplier,
   getMillSlotCount,
+  getTotalStablesBreedingSlots,
 } from '@obelisk/shared';
 import CostInline from './CostInline.jsx';
 import { formatRealDurationHMS, formatRealHoursHMS } from '../utils/timeFormat.js';
 
 /**
- * Renders specialized Stage 4 (Copper Age) building management controls inside BuildingModal:
+ * Renders specialized Stage 4-8 building management controls inside BuildingModal:
  * - Main: City Wall builder/upgrade
- * - Extraction (Mine, Timber Camp, Quarry, Clay Pit, Well): Daily output rates & deposits left
+ * - Extraction (Mine, Timber Camp, Quarry, Clay Pit, Well): Pooled AoE output & deposits left
  * - Farmstead: Seed Vault & attachment counter
- * - Crop Field: 8x8 slots, Soil Nutrients A/B/C, Plant / Fertilize / Harvest
- * - Orchard: 9 tree slots, age progress, Plant Saplings / Harvest Apples
- * - Animal Pen: Capacity & livestock species list
- * - Market: 1:1 Resource Trade swap
+ * - Crop Field: All-year 64..256 slots, Soil Nutrients N/P/K, moisture/temp ranges, Plant / Fertilize / Harvest
+ * - Orchard: 5 climate tree species, 9..36 slots, climate stress & harvests
+ * - Animal Pen: Goat, Sheep, Chicken housing & slaughter
+ * - Stables: Horse, Donkey housing & all-species Breeding Nursery
+ * - Apiary: Queen Bee hives & cold-pause Honeycomb production
+ * - Market: 1:1 Barter, Regional Caravan Trade, & transport unit cap
+ * - Windmill/Watermill: Automated recipe slots (Firepit/Workshop/Kiln)
  *
  * @param {object} props
  * @returns {import('react').JSX.Element | null}
@@ -39,6 +55,7 @@ export default function CopperAgeBuildingPanels({
 }) {
   const [seedAmt, setSeedAmt] = useState(10);
   const [selectedCrop, setSelectedCrop] = useState('grain');
+  const [selectedTree, setSelectedTree] = useState('apple_tree');
   const [tradeGiveId, setTradeGiveId] = useState('sticks');
   const [tradeReceiveId, setTradeReceiveId] = useState('small_stones');
   const [tradeQty, setTradeQty] = useState(5);
@@ -57,7 +74,9 @@ export default function CopperAgeBuildingPanels({
   const coordKey = `${building.x},${building.y}`;
   const tileDetail = state.tileDetails?.[coordKey] ?? {};
 
-  const tradeableIds = Object.keys(RESOURCES).filter((id) => RESOURCES[id]?.category !== 'livestock');
+  const tradeableIds = Object.keys(RESOURCES).filter(
+    (id) => RESOURCES[id]?.category !== 'livestock' && id !== 'ancient_blueprint' && id !== 'obelisk_blueprint',
+  );
 
   // 1. Main City Wall card
   const renderWallSection = () => {
@@ -69,9 +88,15 @@ export default function CopperAgeBuildingPanels({
     const nextTier = isResetTier ? wall.tier + 1 : wall.tier;
     const nextLv = isResetTier ? 1 : wall.level + 1;
     const atCap = nextTier > (main.tier ?? 1) || nextTier > wallDef.maxTier;
-    const wallCost = Object.fromEntries(
-      Object.entries(wallDef.cost).map(([id, q]) => [id, q * nextTier * nextLv]),
-    );
+    const nextWallTierCfg = getBuildingTierConfig('wall', nextTier);
+    const wallCost =
+      nextLv === 1
+        ? { ...(nextWallTierCfg.cost ?? wallDef.cost) }
+        : calculateLevelUpgradeCost('wall', nextTier, nextLv);
+    const wallHours =
+      nextLv === 1
+        ? (nextWallTierCfg.buildTimeHours ?? wallDef.buildTimeHours)
+        : calculateLevelUpgradeTimeHours('wall', nextTier, nextLv);
     const hasSpear = state.unlockedTechs.includes('stone_spear');
     const isTestMode = Boolean(state.testMode);
     const canAfford =
@@ -113,7 +138,7 @@ export default function CopperAgeBuildingPanels({
                 {wall.level === 0 ? 'Build' : `Upgrade -> T${nextTier} Lv ${nextLv}`}:{' '}
                 <CostInline cost={wallCost} inventory={state.inventory} /> ·{' '}
                 {formatRealHoursHMS(
-                  wallDef.buildTimeHours,
+                  wallHours,
                   village.effectiveSpeedFactor ?? state.speedFactor ?? 6,
                   state.efficiencyPenalty ?? 0,
                 )}
@@ -189,23 +214,26 @@ export default function CopperAgeBuildingPanels({
   const renderFarmSection = () => {
     if (building.buildingId !== 'farm') return null;
     const seedCap = village.farmSeedCapacity ?? 128;
-    const grainVault = state.seedReserve?.grain ?? 0;
-    const rootsVault = state.seedReserve?.roots ?? 0;
+    const seedItemIds = [...new Set(Object.values(CROPS).map((c) => c.seedItemId))];
+    const totalStoredSeeds = Object.values(state.seedReserve ?? {}).reduce(
+      (sum, q) => sum + (q ?? 0),
+      0,
+    );
 
     return (
       <section className="space-y-2 rounded-lg border border-slate-800 bg-slate-950/70 p-3">
         <div className="flex items-center justify-between">
           <h3 className="font-semibold text-lime-300">Farmstead Seed Vault</h3>
           <span className="font-mono text-[11px] text-slate-300">
-            Vault: {grainVault + rootsVault}/{seedCap} · Attachments: {village.farmAttachmentsUsed}/
+            Vault: {totalStoredSeeds}/{seedCap} · Attachments: {village.farmAttachmentsUsed}/
             {village.farmMaxAttachments}
           </span>
         </div>
         <div className="grid grid-cols-2 gap-2 font-mono text-[11px]">
-          {['grain', 'roots'].map((itemId) => (
+          {seedItemIds.map((itemId) => (
             <div key={itemId} className="rounded border border-slate-800 bg-slate-900 p-2">
               <div className="text-slate-200">
-                {RESOURCES[itemId]?.name}: <strong>{state.seedReserve?.[itemId] ?? 0}</strong>{' '}
+                {RESOURCES[itemId]?.name ?? itemId}: <strong>{state.seedReserve?.[itemId] ?? 0}</strong>{' '}
                 (Stock: {state.inventory[itemId] ?? 0})
               </div>
               <button
@@ -234,9 +262,10 @@ export default function CopperAgeBuildingPanels({
     );
   };
 
-  // 4. Crop Field (8x8 = 64 slots)
+  // 4. Crop Field (64..256 slots, year-round planting)
   const renderCropFieldSection = () => {
     if (building.buildingId !== 'crop_field') return null;
+    const maxSlots = BUILDINGS.crop_field.slotsByTier?.[building.tier ?? 2] ?? 64;
     const plot = tileDetail.cropPlot ?? {
       cropId: null,
       plantedSlots: 0,
@@ -244,10 +273,12 @@ export default function CopperAgeBuildingPanels({
       grownDays: 0,
       matureDays: 0,
       status: 'empty',
-      nutrients: { A: 100, B: 100, C: 100 },
+      nutrients: { N: 100, P: 100, K: 100 },
     };
     const crop = plot.cropId ? CROPS[plot.cropId] : null;
-    const isSpring = village.calendar?.season === 'spring';
+    const effectiveMoisture = tile
+      ? Math.max(0, Math.min(1, (tile.moisture ?? 0.5) + (village.climateModifiers?.moistureOffset ?? 0)))
+      : null;
 
     const rawNutrients = plot.nutrients ?? {};
     const nutrients = {
@@ -259,8 +290,13 @@ export default function CopperAgeBuildingPanels({
     return (
       <section className="space-y-2 rounded-lg border border-slate-800 bg-slate-950/70 p-3">
         <div className="flex items-center justify-between">
-          <h3 className="font-semibold text-lime-300">Crop Field (8×8 = 64 Slots)</h3>
-          <span className="font-mono text-[11px] uppercase text-amber-300">{plot.status}</span>
+          <h3 className="font-semibold text-lime-300">
+            Crop Field ({plot.survivingSlots || plot.plantedSlots}/{maxSlots} Slots)
+          </h3>
+          <span className="font-mono text-[11px] uppercase text-amber-300">
+            {plot.status}
+            {effectiveMoisture !== null ? ` · Moist ${Math.round(effectiveMoisture * 100)}%` : ''}
+          </span>
         </div>
 
         <div className="grid grid-cols-3 gap-1.5 font-mono text-[10px]">
@@ -279,10 +315,12 @@ export default function CopperAgeBuildingPanels({
           <div className="rounded border border-slate-800 bg-slate-900 px-2.5 py-1.5 font-mono text-[11px]">
             <div>
               {crop.name} ({plot.survivingSlots}/{plot.plantedSlots} alive) · Safe: {crop.minTempC}..
-              {crop.maxTempC}°C
+              {crop.maxTempC}°C · Moist {Math.round((crop.minMoisture ?? 0) * 100)}..
+              {Math.round((crop.maxMoisture ?? 1) * 100)}%
             </div>
             <div className="text-slate-400">
               Growth: {plot.grownDays}/{crop.growthDays}d
+              {plot.pausedByNutrient ? ' · PAUSED (0 Nutrient — Fertilize!)' : ''}
               {plot.status === 'ready' ? ` · Spoil Window: ${plot.matureDays}/${crop.harvestWindowDays}d` : ''}
             </div>
           </div>
@@ -298,19 +336,20 @@ export default function CopperAgeBuildingPanels({
               >
                 {Object.values(CROPS).map((c) => (
                   <option key={c.id} value={c.id}>
-                    {c.name} (Nut {c.nutrientType}, {c.minTempC}..{c.maxTempC}°C)
+                    {c.name} ({c.nutrientType}, {c.minTempC}..{c.maxTempC}°C, Moist{' '}
+                    {Math.round((c.minMoisture ?? 0) * 100)}–{Math.round((c.maxMoisture ?? 1) * 100)}%)
                   </option>
                 ))}
               </select>
               <button
                 type="button"
-                disabled={isAbandoned || !isSpring}
+                disabled={isAbandoned}
                 onClick={() =>
                   village.plantCropPlotAction({ x: building.x, y: building.y, cropId: selectedCrop })
                 }
                 className="rounded bg-lime-600 px-2.5 py-1 font-semibold text-slate-950 hover:bg-lime-500 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500"
               >
-                {isSpring ? 'Plant Field (up to 64)' : 'Plant in Spring Only'}
+                Plant Field (up to {maxSlots})
               </button>
             </>
           )}
@@ -344,38 +383,65 @@ export default function CopperAgeBuildingPanels({
     );
   };
 
-  // 5. Orchard (9 tree slots)
+  // 5. Orchard (9..36 tree slots, 5 climate species)
   const renderOrchardSection = () => {
     if (building.buildingId !== 'orchard') return null;
+    const maxSlots = BUILDINGS.orchard.slotsByTier?.[building.tier ?? 2] ?? 9;
     const plot = tileDetail.orchardPlot ?? {
-      treeId: 'apple_tree',
+      treeId: null,
       plantedSlots: 0,
       survivingSlots: 0,
       grownDays: 0,
       lastHarvestYear: 0,
+      stressedDays: 0,
+      deepFreezeDays: 0,
     };
-    const tree = ORCHARD_TREES[plot.treeId] ?? ORCHARD_TREES.apple_tree;
+    const effectiveTreeId = plot.survivingSlots > 0 && plot.treeId ? plot.treeId : selectedTree;
+    const tree = ORCHARD_TREES[effectiveTreeId] ?? ORCHARD_TREES.apple_tree;
+    const saplingsAvail = state.inventory[tree.saplingItemId] ?? 0;
     const season = village.calendar?.season;
     const canHarvest =
       plot.survivingSlots > 0 &&
       plot.grownDays >= tree.matureDays &&
       tree.harvestSeasons.includes(season) &&
-      plot.lastHarvestYear < (village.calendar?.year ?? 1);
+      plot.lastHarvestYear < (village.calendar?.year ?? 1) &&
+      !(plot.deepFreezeDays > 0);
 
     return (
       <section className="space-y-2 rounded-lg border border-slate-800 bg-slate-950/70 p-3">
-        <h3 className="font-semibold text-emerald-300">Orchard (9 Tree Slots)</h3>
+        <h3 className="font-semibold text-emerald-300">Orchard ({maxSlots} Tree Slots)</h3>
         <div className="font-mono text-[11px] text-slate-300">
-          {tree.name}: {plot.survivingSlots}/9 trees · Age: {plot.grownDays}/{tree.matureDays}d (1 yr mature)
+          {tree.name}: {plot.survivingSlots}/{maxSlots} trees · Age: {plot.grownDays}/{tree.matureDays}d (
+          Safe {tree.minTempC}..{tree.maxTempC}°C)
+          {plot.deepFreezeDays > 0 ? (
+            <span className="ml-1 text-rose-400">· Deep-Freeze (0% annual yield)</span>
+          ) : plot.stressedDays > 0 ? (
+            <span className="ml-1 text-amber-300">· Climate Stressed (-50% yield)</span>
+          ) : null}
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {plot.survivingSlots === 0 && (
+            <select
+              value={selectedTree}
+              onChange={(e) => setSelectedTree(e.target.value)}
+              className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-100"
+            >
+              {Object.values(ORCHARD_TREES).map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name} ({t.minTempC}..{t.maxTempC}°C)
+                </option>
+              ))}
+            </select>
+          )}
           <button
             type="button"
-            disabled={isAbandoned || plot.survivingSlots >= 9 || (state.inventory.sapling ?? 0) <= 0}
-            onClick={() => village.plantOrchardAction({ x: building.x, y: building.y })}
+            disabled={isAbandoned || plot.survivingSlots >= maxSlots || saplingsAvail <= 0}
+            onClick={() =>
+              village.plantOrchardAction({ x: building.x, y: building.y, treeId: effectiveTreeId })
+            }
             className="rounded bg-emerald-600 px-2.5 py-1 font-semibold text-white hover:bg-emerald-500 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500"
           >
-            Plant Saplings ({state.inventory.sapling ?? 0} avail)
+            Plant {RESOURCES[tree.saplingItemId]?.name ?? 'Saplings'} ({saplingsAvail} avail)
           </button>
           <button
             type="button"
@@ -383,14 +449,14 @@ export default function CopperAgeBuildingPanels({
             onClick={() => village.harvestOrchardAction({ x: building.x, y: building.y })}
             className="rounded bg-amber-500 px-2.5 py-1 font-semibold text-slate-950 hover:bg-amber-400 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500"
           >
-            Harvest Apples (Summer/Autumn)
+            Harvest {RESOURCES[tree.fruitItemId]?.name ?? 'Fruit'} ({tree.harvestSeasons.join('/')})
           </button>
         </div>
       </section>
     );
   };
 
-  // 6. Animal Pen overview
+  // 6. Animal Pen overview (Farm Livestock: Goat, Sheep, Chicken)
   const renderAnimalPenSection = () => {
     if (building.buildingId !== 'animal_pen') return null;
     const cap = calculateTierLevelValue(
@@ -400,18 +466,22 @@ export default function CopperAgeBuildingPanels({
       def.maxLevel,
     );
     const animals = state.animals ?? {};
-    const total = Object.values(animals).reduce((s, q) => s + q, 0);
+    const penUsed =
+      village.animalHousing?.penUsed ??
+      ANIMAL_PEN_SPECIES.reduce((s, id) => s + (animals[id] ?? 0), 0);
 
     return (
       <section className="space-y-2 rounded-lg border border-slate-800 bg-slate-950/70 p-3">
         <div className="flex items-center justify-between">
           <h3 className="font-semibold text-amber-200">Animal Pen Livestock</h3>
           <span className="font-mono text-[11px] text-slate-300">
-            Total: {total}/{village.animalPenCapacity ?? cap} (Pen +{cap} cap)
+            Pen: {penUsed}/{village.animalPenCapacity ?? cap} (+{cap} here)
           </span>
         </div>
         <div className="grid grid-cols-2 gap-1.5 font-mono text-[11px]">
-          {Object.values(LIVESTOCK).map((spec) => {
+          {ANIMAL_PEN_SPECIES.map((specId) => {
+            const spec = LIVESTOCK[specId];
+            if (!spec) return null;
             const count = animals[spec.id] ?? 0;
             const slaughterText = Object.entries(spec.slaughterYield ?? {})
               .map(([id, q]) => `+${q} ${RESOURCES[id]?.name ?? id}`)
@@ -439,6 +509,161 @@ export default function CopperAgeBuildingPanels({
               </div>
             );
           })}
+        </div>
+        <p className="text-[10px] text-slate-500">
+          Horses &amp; Donkeys are housed in Stables. Stables also hosts the all-species Breeding Nursery.
+        </p>
+      </section>
+    );
+  };
+
+  // 6b. Stables (Mount Housing: Horse/Donkey + All-Species Breeding Nursery)
+  const renderStablesSection = () => {
+    if (building.buildingId !== 'stables') return null;
+    const cap = calculateTierLevelValue(
+      def.penCapacityTierBases,
+      building.tier ?? def.tier,
+      building.level ?? 1,
+      def.maxLevel,
+    );
+    const animals = state.animals ?? {};
+    const breedingJobs = state.breedingJobs ?? [];
+    const totalSlots = village.stablesBreedingSlots ?? getTotalStablesBreedingSlots(state.buildings);
+    const stablesUsed =
+      village.animalHousing?.stablesUsed ??
+      STABLES_SPECIES.reduce((s, id) => s + (animals[id] ?? 0), 0);
+
+    return (
+      <section className="space-y-3 rounded-lg border border-amber-800/60 bg-slate-950/70 p-3">
+        <div className="flex items-center justify-between">
+          <h3 className="font-semibold text-amber-300">Stables &amp; Breeding Nursery</h3>
+          <span className="font-mono text-[11px] text-slate-300">
+            Mounts: {stablesUsed}/{village.stablesCapacity ?? cap} · Breeding: {breedingJobs.length}/{totalSlots}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-2 gap-1.5 font-mono text-[11px]">
+          {STABLES_SPECIES.map((specId) => {
+            const spec = LIVESTOCK[specId];
+            if (!spec) return null;
+            const count = animals[spec.id] ?? 0;
+            return (
+              <div key={spec.id} className="rounded border border-slate-800 bg-slate-900 px-2 py-1.5">
+                <div className="flex items-center justify-between gap-2 text-slate-100">
+                  <span>
+                    {spec.name}: <strong>{count}</strong>
+                  </span>
+                  <button
+                    type="button"
+                    aria-label={`Kill 1 ${spec.name}`}
+                    disabled={isAbandoned || count < 1}
+                    onClick={() => village.slaughterAnimal({ animalId: spec.id, count: 1 })}
+                    className="rounded border border-rose-700/70 bg-rose-950/60 px-1.5 py-0.5 text-[10px] font-semibold text-rose-200 hover:bg-rose-900/70 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    Kill -1
+                  </button>
+                </div>
+                <div className="text-[10px] text-slate-400">Daily: +{spec.dailyManure} Manure</div>
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="space-y-1.5 border-t border-slate-800 pt-2">
+          <div className="text-[11px] font-semibold text-amber-200">
+            All-Species Breeding (1 slot/Lv, -10% timers/Lv)
+          </div>
+          <div className="grid grid-cols-2 gap-1.5 text-[10px] sm:grid-cols-3">
+            {Object.values(LIVESTOCK).map((spec) => {
+              const check = canStartStablesBreeding({
+                species: spec.id,
+                animals,
+                buildings: state.buildings,
+                breedingJobs,
+              });
+              const timers = BREEDING_BALANCE.speciesTimers[spec.id];
+              return (
+                <button
+                  key={spec.id}
+                  type="button"
+                  disabled={isAbandoned || !check.allowed}
+                  title={check.reason ?? `Gestation ${timers?.gestationDays ?? '?'}d + Growth ${timers?.growthDays ?? '?'}d`}
+                  onClick={() => village.startStablesBreeding?.({ speciesId: spec.id })}
+                  className={`rounded border px-2 py-1.5 text-left transition ${
+                    !isAbandoned && check.allowed
+                      ? 'border-emerald-600/60 bg-emerald-950/50 text-emerald-100 hover:bg-emerald-900/60'
+                      : 'cursor-not-allowed border-slate-800 bg-slate-900/70 text-slate-500'
+                  }`}
+                >
+                  <div className="font-semibold">Breed {spec.name}</div>
+                  <div className="text-[9px] text-slate-400">
+                    {timers ? `${timers.gestationDays}d + ${timers.growthDays}d` : ''}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {breedingJobs.length > 0 && (
+            <div className="space-y-1 pt-1 font-mono text-[10px]">
+              {breedingJobs.map((job) => (
+                <div
+                  key={job.id}
+                  className="flex items-center justify-between rounded border border-slate-800 bg-slate-900 px-2 py-1 text-slate-200"
+                >
+                  <span>{LIVESTOCK[job.species]?.name ?? job.species}</span>
+                  <span>
+                    {job.phase === 'gestation'
+                      ? `Gestation ${job.gestationProgressDays}/${job.gestationDaysRequired}d`
+                      : job.phase === 'growth'
+                        ? `Growing ${job.growthProgressDays}/${job.growthDaysRequired}d${job.pausedByHunger ? ' (Paused: Hunger)' : ''}`
+                        : 'Ready (Needs Housing Space)'}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </section>
+    );
+  };
+
+  // 6c. Apiary (Queen Bee hives + Cold Pause < 5°C)
+  const renderApiarySection = () => {
+    if (building.buildingId !== 'apiary') return null;
+    const maxHives = BUILDINGS.apiary.beehivesByTier?.[building.tier ?? 2] ?? 1;
+    const activeHives = Math.min(maxHives, Math.max(0, Math.floor(tileDetail.apiaryHives ?? 0)));
+    const queenAvail = state.inventory?.queen_bee ?? 0;
+    const levelBonus = 1 + Math.max(0, (building.level ?? 1) - 1) * FARMING_BALANCE.apiaryYieldLevelStep;
+    const dailyHoney = Math.round(activeHives * levelBonus * 100) / 100;
+    const baseTempC = getAmbientTemperatureCelsius(tile?.temperature ?? 0.5, village.calendar);
+    const effTempC = baseTempC + (village.climateModifiers?.tempOffsetC ?? 0);
+    const coldPaused = effTempC < FARMING_BALANCE.apiaryMinTempC;
+
+    return (
+      <section className="space-y-2 rounded-lg border border-yellow-700/50 bg-slate-950/70 p-3">
+        <div className="flex items-center justify-between">
+          <h3 className="font-semibold text-yellow-300">
+            Apiary Hives ({activeHives}/{maxHives})
+          </h3>
+          <span className="font-mono text-[11px] text-slate-300">
+            {coldPaused
+              ? `PAUSED (${effTempC.toFixed(1)}°C < ${FARMING_BALANCE.apiaryMinTempC}°C)`
+              : `+${dailyHoney} Honeycomb/day`}
+          </span>
+        </div>
+        <div className="flex items-center justify-between gap-2 text-[11px]">
+          <span className="text-slate-400">
+            Queen Bees in Stock: <strong className="text-yellow-200">{queenAvail}</strong> (Caught by Forest Hunters)
+          </span>
+          <button
+            type="button"
+            disabled={isAbandoned || activeHives >= maxHives || (!state.testMode && queenAvail < 1)}
+            onClick={() => village.populateApiaryHive?.({ x: building.x, y: building.y })}
+            className="rounded bg-yellow-500 px-2.5 py-1 font-semibold text-slate-950 hover:bg-yellow-400 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500"
+          >
+            Populate Hive (1 Queen Bee)
+          </button>
         </div>
       </section>
     );
@@ -475,7 +700,11 @@ export default function CopperAgeBuildingPanels({
     return (
       <section className="space-y-3 rounded-lg border border-slate-800 bg-slate-950/70 p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="font-semibold text-violet-300">Market Exchange</h3>
+          <h3 className="font-semibold text-violet-300">
+            Market Exchange · Transports:{' '}
+            {village.activeTransportCount ?? getActiveTransportUnitCount(state.units, state.tasks)}/
+            {village.marketTransportCap ?? calculateMarketTransportCap(state.buildings)}
+          </h3>
           <div className="inline-flex rounded border border-slate-700 bg-slate-900 p-0.5 text-[11px]">
             <button
               type="button"
@@ -697,7 +926,9 @@ export default function CopperAgeBuildingPanels({
     const effPct = Math.round(millEff * 100);
     const unlockedSet = new Set(state.unlockedTechs ?? []);
     const availableRecipes = Object.values(RECIPES).filter(
-      (r) => !r.requiredTech || unlockedSet.has(r.requiredTech),
+      (r) =>
+        MILL_ALLOWED_RECIPE_BUILDINGS.includes(r.buildingId) &&
+        (!r.requiredTech || unlockedSet.has(r.requiredTech)),
     );
     const assigned = Array.isArray(building.autoRecipes) ? building.autoRecipes : [];
 
@@ -765,7 +996,9 @@ export default function CopperAgeBuildingPanels({
       {renderFarmSection()}
       {renderCropFieldSection()}
       {renderOrchardSection()}
+      {renderApiarySection()}
       {renderAnimalPenSection()}
+      {renderStablesSection()}
       {renderMarketSection()}
     </>
   );

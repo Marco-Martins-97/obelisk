@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  getCityZoneBounds,
+  getCityZoneTileCount,
   getExploredBounds,
   getTileRemainingResources,
   getWatchtowerTileDefense,
@@ -63,6 +63,7 @@ function getInitialViewport(gridSize, territoryFog, showFog) {
  * @param {boolean} [props.showFog=true]
  * @param {boolean} [props.coordsOnlyTooltip=false]
  * @param {Array<object>} [props.buildings=[]]
+ * @param {boolean} [props.isCapital=false]
  * @param {{ tier?: number, level?: number } | null} [props.wall=null]
  * @param {Array<object>} [props.activeTasks=[]]
  * @param {{ x: number, y: number } | null} [props.selectedTileCoords=null]
@@ -81,6 +82,7 @@ export default function TerritoryCanvas({
   showFog = true,
   coordsOnlyTooltip = false,
   buildings = [],
+  isCapital = false,
   wall = null,
   tileDetails = {},
   activeTasks = [],
@@ -98,10 +100,11 @@ export default function TerritoryCanvas({
   const [manualViewport, setManualViewport] = useState(null);
   const [hoveredTile, setHoveredTile] = useState(null);
 
-  const cityBounds = useMemo(
-    () => getCityZoneBounds({ buildings, centerX: centerCoord, centerY: centerCoord }),
-    [buildings, centerCoord],
+  const mainBuilding = useMemo(
+    () => buildings.find((b) => b.buildingId === 'main'),
+    [buildings],
   );
+  const effectiveMainTier = mainBuilding?.tier ?? 1;
 
   const exploredBounds = useMemo(
     () => (showFog && territoryFog ? getExploredBounds(territoryFog, territory.size) : null),
@@ -211,12 +214,15 @@ export default function TerritoryCanvas({
           }
         }
 
-        const inCityZone =
-          cityBounds.size > 0 &&
-          x >= cityBounds.minX &&
-          x <= cityBounds.maxX &&
-          y >= cityBounds.minY &&
-          y <= cityBounds.maxY;
+        const inCityZone = isTileInCityZone({
+          x,
+          y,
+          buildings,
+          mainTier: effectiveMainTier,
+          isCapital,
+          centerX: centerCoord,
+          centerY: centerCoord,
+        });
         const hasWatchtowerAura = getWatchtowerTileDefense(buildings, x, y) > 0;
 
         if (inCityZone || hasWatchtowerAura) {
@@ -246,14 +252,62 @@ export default function TerritoryCanvas({
         }
 
         // Outline outer City perimeter when City Wall is built (colored by Wall Tier)
-        if (inCityZone && wall && (wall.level ?? 0) > 0 && cityBounds.size > 0) {
+        if (inCityZone && wall && (wall.level ?? 0) > 0) {
           const borderThickness = Math.max(2, Math.floor(Math.min(w, h) * 0.12));
           const wallTier = wall.tier ?? 1;
           ctx.fillStyle = wallTier >= 3 ? '#f59e0b' : wallTier === 2 ? '#e2e8f0' : '#b45309';
-          if (y === cityBounds.minY) ctx.fillRect(dx, dy, w, borderThickness);
-          if (y === cityBounds.maxY) ctx.fillRect(dx, dy + h - borderThickness, w, borderThickness);
-          if (x === cityBounds.minX) ctx.fillRect(dx, dy, borderThickness, h);
-          if (x === cityBounds.maxX) ctx.fillRect(dx + w - borderThickness, dy, borderThickness, h);
+          if (
+            !isTileInCityZone({
+              x,
+              y: y - 1,
+              buildings,
+              mainTier: effectiveMainTier,
+              isCapital,
+              centerX: centerCoord,
+              centerY: centerCoord,
+            })
+          ) {
+            ctx.fillRect(dx, dy, w, borderThickness);
+          }
+          if (
+            !isTileInCityZone({
+              x,
+              y: y + 1,
+              buildings,
+              mainTier: effectiveMainTier,
+              isCapital,
+              centerX: centerCoord,
+              centerY: centerCoord,
+            })
+          ) {
+            ctx.fillRect(dx, dy + h - borderThickness, w, borderThickness);
+          }
+          if (
+            !isTileInCityZone({
+              x: x - 1,
+              y,
+              buildings,
+              mainTier: effectiveMainTier,
+              isCapital,
+              centerX: centerCoord,
+              centerY: centerCoord,
+            })
+          ) {
+            ctx.fillRect(dx, dy, borderThickness, h);
+          }
+          if (
+            !isTileInCityZone({
+              x: x + 1,
+              y,
+              buildings,
+              mainTier: effectiveMainTier,
+              isCapital,
+              centerX: centerCoord,
+              centerY: centerCoord,
+            })
+          ) {
+            ctx.fillRect(dx + w - borderThickness, dy, borderThickness, h);
+          }
         }
 
         // Highlight tiles with active dispatched teams (blue=gatherer, red=hunter, orange=mix)
@@ -284,9 +338,11 @@ export default function TerritoryCanvas({
     showFog,
     coordsOnlyTooltip,
     buildings,
+    isCapital,
+    effectiveMainTier,
+    centerCoord,
     wall,
     tileDetails,
-    cityBounds,
     buildingByCoord,
     activeTasks,
     selectedTileCoords,
@@ -486,11 +542,13 @@ export default function TerritoryCanvas({
                     x: hoveredTile.x,
                     y: hoveredTile.y,
                     buildings,
+                    mainTier: effectiveMainTier,
+                    isCapital,
                     centerX: centerCoord,
                     centerY: centerCoord,
-                  }) && ` · City (${cityBounds.size}×${cityBounds.size})`}
+                  }) && ` · City (${getCityZoneTileCount(effectiveMainTier, isCapital)}-tile)`}
                   {getWatchtowerTileDefense(buildings, hoveredTile.x, hoveredTile.y) > 0 &&
-                    ' · Watchtower (3×3)'}
+                    ' · Watchtower Aura'}
                   {hoveredTile.isWater ? ` · Water (${hoveredTile.waterType})` : ''}
                   {viewMode === 'dev' && (() => {
                     const rem = getTileRemainingResources(

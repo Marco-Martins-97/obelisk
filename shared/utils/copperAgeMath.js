@@ -9,20 +9,21 @@
  * Isomorphic & environment-agnostic: never uses Math.random() or Node/DOM APIs.
  */
 
-import { BUILDINGS, getBuildingTierConfig } from '../config/buildings.js';
+import { BUILDINGS, getBuildingTierConfig, getBuildingWorkersRequired } from '../config/buildings.js';
 import {
-  CROPS,
   LIVESTOCK,
-  ORCHARD_TREES,
   classifyOreDensitySample,
 } from '../config/farming.js';
 import {
+  ACADEMY_BALANCE,
+  BUILDING_SCALING_BALANCE,
+  FARMING_BALANCE,
+} from '../config/gameBalance.js';
+import {
   COLONY_STARTER_COST,
   MYTHIC_STEEL_SPECS,
-  OBELISK_BLUEPRINT_IDS,
   OBELISK_DEPTHS,
   RESOURCES,
-  RUIN_BLUEPRINT_IDS,
 } from '../config/resources.js';
 import { RECIPES } from '../config/recipes.js';
 import { TECHNOLOGIES } from '../config/technologies.js';
@@ -30,14 +31,51 @@ import { UNITS } from '../config/units.js';
 import {
   CONTINENT_TILE_DISTANCE_KM,
   HOURS_PER_INGAME_DAY,
-  REAL_MS_PER_INGAME_DAY,
   REAL_MS_PER_INGAME_HOUR,
 } from '../config/worldConstants.js';
 import { ELEVATION_BANDS, ORES } from '../config/worldGeology.js';
 import { TERRITORY_FOREST_THRESHOLD } from '../generators/territoryGenerator.js';
 import {
+  getCityZoneTileCount,
+  getWatchtowerMaskTileCount,
+  isOffsetInTileMask,
+} from './tileMasks.js';
+import {
+  advanceContinuousProduction,
+  getBuildingDailyProduction,
+  getExtractionAoeTiles,
+  getTileRemainingResources,
+  initializeAreaTileDeposits,
+  initializeTileDeposit,
+  resolveMinedOreResourceId,
+} from './extractionMath.js';
+import {
+  ANIMAL_PEN_SPECIES,
+  FERTILIZER_TO_NUTRIENT,
+  STABLES_SPECIES,
+  advanceCropFieldsAndOrchards,
+  advanceDailyApiaries,
+  advanceDailyBreedingJobs,
+  advanceDailyLivestock,
+  calculateAnimalPenCapacity,
+  calculateStablesCapacity,
+  canStartStablesBreeding,
+  createBreedingJob,
+  createEmptyCropPlot,
+  createEmptyOrchardPlot,
+  fertilizeCropPlot,
+  getAnimalHousingStatus,
+  getLockedBreedingParents,
+  getTotalStablesBreedingSlots,
+  plantCropPlot,
+  plantOrchardPlot,
+  resolveCropHarvest,
+  resolveOrchardHarvest,
+} from './farmingAndBreedingMath.js';
+import {
   calculateMaxPopulation,
   calculatePopUsed,
+  calculateScaledActionHours,
   calculateStorageCapacity,
   calculateStorageUsed,
   calculateTierLevelValue,
@@ -45,13 +83,36 @@ import {
   revealBox3x3,
 } from './stoneAgeMath.js';
 
-/** Canonical ore resource ID produced by Mines for each geological ore layer. */
-export function resolveMinedOreResourceId(oreId) {
-  const oreVariant = `${oreId}_ore`;
-  if (RESOURCES[oreVariant]) return oreVariant;
-  if (RESOURCES[oreId]) return oreId;
-  return oreId;
-}
+export {
+  ANIMAL_PEN_SPECIES,
+  FERTILIZER_TO_NUTRIENT,
+  STABLES_SPECIES,
+  advanceContinuousProduction,
+  advanceCropFieldsAndOrchards,
+  advanceDailyApiaries,
+  advanceDailyBreedingJobs,
+  advanceDailyLivestock,
+  calculateAnimalPenCapacity,
+  calculateStablesCapacity,
+  canStartStablesBreeding,
+  createBreedingJob,
+  createEmptyCropPlot,
+  createEmptyOrchardPlot,
+  fertilizeCropPlot,
+  getAnimalHousingStatus,
+  getBuildingDailyProduction,
+  getExtractionAoeTiles,
+  getLockedBreedingParents,
+  getTileRemainingResources,
+  getTotalStablesBreedingSlots,
+  initializeAreaTileDeposits,
+  initializeTileDeposit,
+  plantCropPlot,
+  plantOrchardPlot,
+  resolveCropHarvest,
+  resolveMinedOreResourceId,
+  resolveOrchardHarvest,
+};
 
 /**
  * Computes material cost and validation for advancing an active building from
@@ -110,8 +171,15 @@ export function getBuildingTierUpgradeRule({ building, mainTier = 1 }) {
     : Object.fromEntries(
       Object.entries(def.cost ?? {}).map(([id, q]) => [id, Math.max(1, Math.round(q * targetTier))]),
     );
-  const buildTimeHours = (nextTierCfg.buildTimeHours ?? def.buildTimeHours) * targetTier;
+  const buildTimeHours = nextTierCfg.buildTimeHours ?? def.buildTimeHours;
   const buildersRequired = Math.max(1, def.buildersRequired);
+  const currentWorkers = getBuildingWorkersRequired(
+    building.buildingId,
+    currentTier,
+    building.level ?? 1,
+  );
+  const nextWorkers = getBuildingWorkersRequired(building.buildingId, targetTier, 1);
+  const workerDelta = nextWorkers - currentWorkers;
 
   if (building.status && building.status !== 'active') {
     return {
@@ -124,6 +192,7 @@ export function getBuildingTierUpgradeRule({ building, mainTier = 1 }) {
       cost,
       buildTimeHours,
       buildersRequired,
+      workerDelta,
       reason: 'Finish current work first.',
     };
   }
@@ -138,6 +207,7 @@ export function getBuildingTierUpgradeRule({ building, mainTier = 1 }) {
       cost,
       buildTimeHours,
       buildersRequired,
+      workerDelta,
       reason: `Requires Main Tier ${targetTier}.`,
     };
   }
@@ -152,6 +222,7 @@ export function getBuildingTierUpgradeRule({ building, mainTier = 1 }) {
     cost,
     buildTimeHours,
     buildersRequired,
+    workerDelta,
     reason: null,
   };
 }
@@ -179,7 +250,7 @@ export function calculateFarmSeedCapacity(buildings) {
 }
 
 /**
- * Computes maximum allowed Farm attachments (`crop_field`, `animal_pen`, `orchard`) across active Farmsteads.
+ * Computes maximum allowed Farm attachments (`crop_field`, `animal_pen`, `orchard`, `apiary`) across active Farmsteads.
  *
  * @param {Array<{ buildingId: string, tier?: number, level?: number, status?: string }>} buildings
  * @returns {number} Total attachment slots allowed.
@@ -192,28 +263,6 @@ export function calculateFarmMaxAttachments(buildings) {
     const def = BUILDINGS.farm;
     total += calculateTierLevelValue(
       def.attachmentTierBases,
-      instance.tier ?? def.tier,
-      instance.level ?? 1,
-      def.maxLevel,
-    );
-  }
-  return total;
-}
-
-/**
- * Computes total livestock housing capacity across active Animal Pens.
- *
- * @param {Array<{ buildingId: string, tier?: number, level?: number, status?: string }>} buildings
- * @returns {number} Total animal capacity across all active Animal Pens.
- */
-export function calculateAnimalPenCapacity(buildings) {
-  let total = 0;
-  for (const instance of buildings ?? []) {
-    if (instance.status && instance.status !== 'active') continue;
-    if (instance.buildingId !== 'animal_pen') continue;
-    const def = BUILDINGS.animal_pen;
-    total += calculateTierLevelValue(
-      def.penCapacityTierBases,
       instance.tier ?? def.tier,
       instance.level ?? 1,
       def.maxLevel,
@@ -246,7 +295,7 @@ export function getWallBonuses(wallState) {
 }
 
 /**
- * Evaluates the strongest active `Watchtower` (`3x3` aura) covering tile `(x, y)`.
+ * Evaluates the strongest active `Watchtower` radial aura (`9 -> 13 -> 21` tiles) covering tile `(x, y)`.
  *
  * @param {Array<{ buildingId: string, x: number, y: number, tier?: number, level?: number, status?: string }>} buildings
  * @param {number} x
@@ -261,12 +310,14 @@ export function getWatchtowerTileDefense(buildings = [], x = 0, y = 0) {
   for (const bld of buildings ?? []) {
     if (bld.buildingId !== 'watchtower') continue;
     if (bld.status && bld.status !== 'active') continue;
-    if (Math.abs(bld.x - x) <= 1 && Math.abs(bld.y - y) <= 1) {
+    const towerTier = bld.tier ?? towerDef.tier;
+    const maskTiles = towerDef.aoeByTier?.[towerTier] ?? getWatchtowerMaskTileCount(towerTier);
+    if (isOffsetInTileMask(x - bld.x, y - bld.y, maskTiles)) {
       const pct = calculateTierLevelValue(
         towerDef.defenseTierBases,
-        bld.tier ?? towerDef.tier,
+        towerTier,
         bld.level ?? 1,
-        towerDef.maxLevel,
+        getBuildingTierConfig('watchtower', towerTier).maxLevel,
       );
       if (pct > best) best = pct;
     }
@@ -274,25 +325,28 @@ export function getWatchtowerTileDefense(buildings = [], x = 0, y = 0) {
   return best;
 }
 
-/** Active city footprint side length (in tiles) keyed by Main Village Hall tier (`1..5`). */
+/** Active city tile count keyed by Main Village Hall tier (`1..5`) before Capital promotion (`49`). */
 export const CITY_SIZE_BY_MAIN_TIER = Object.freeze({
-  1: 0,
-  2: 1,
-  3: 3,
-  4: 5,
-  5: 7,
+  1: 1,
+  2: 5,
+  3: 9,
+  4: 13,
+  5: 21,
 });
 
 /**
- * Computes the inclusive square city footprint bounds centered on `Main Village Hall`
- * for the active village Age tier (`Stone: 0`, `Copper: 1×1`, `Bronze: 3×3`, `Iron: 5×5`, `Steel: 7×7`).
+ * Computes the inclusive bounding box & radial mask tile count centered on `Main Village Hall`:
+ * `T1: 1` -> `T2: 5 (+)` -> `T3: 9 (3x3)` -> `T4: 13 (diamond)` -> `T5: 21 (5x5-corners)` -> `Capital: 49 (7x7)`.
  *
  * @param {object} [params={}]
  * @param {Array<object>} [params.buildings=[]]
  * @param {number | null} [params.mainTier=null]
+ * @param {boolean} [params.isCapital=false]
  * @param {number} [params.centerX=12]
  * @param {number} [params.centerY=12]
  * @returns {{
+ *   tileCount: number,
+ *   isCapital: boolean,
  *   size: number,
  *   halfRadius: number,
  *   centerX: number,
@@ -301,11 +355,12 @@ export const CITY_SIZE_BY_MAIN_TIER = Object.freeze({
  *   maxX: number,
  *   minY: number,
  *   maxY: number,
- * }} Inclusive tile bounds (when `size === 0`, `maxX < minX`).
+ * }} Bounding box & mask metadata.
  */
 export function getCityZoneBounds({
   buildings = [],
   mainTier = null,
+  isCapital = false,
   centerX = 12,
   centerY = 12,
 } = {}) {
@@ -313,23 +368,13 @@ export function getCityZoneBounds({
   const tier = Math.min(5, Math.max(1, Number(mainTier ?? main?.tier ?? 1) || 1));
   const cx = main?.x ?? centerX;
   const cy = main?.y ?? centerY;
-  const size = CITY_SIZE_BY_MAIN_TIER[tier] ?? 0;
+  const tileCount = getCityZoneTileCount(tier, isCapital);
+  const halfRadius = tileCount >= 49 ? 3 : tileCount >= 13 ? 2 : tileCount >= 5 ? 1 : 0;
+  const size = halfRadius * 2 + 1;
 
-  if (size <= 0) {
-    return {
-      size: 0,
-      halfRadius: -1,
-      centerX: cx,
-      centerY: cy,
-      minX: cx,
-      maxX: cx - 1,
-      minY: cy,
-      maxY: cy - 1,
-    };
-  }
-
-  const halfRadius = (size - 1) / 2;
   return {
+    tileCount,
+    isCapital: Boolean(isCapital && tier >= 5),
     size,
     halfRadius,
     centerX: cx,
@@ -342,15 +387,9 @@ export function getCityZoneBounds({
 }
 
 /**
- * Checks whether tile `(x, y)` lies inside the active village city footprint.
+ * Checks whether tile `(x, y)` lies inside the active village radial City Zone mask.
  *
  * @param {object} [params={}]
- * @param {number} [params.x=0]
- * @param {number} [params.y=0]
- * @param {Array<object>} [params.buildings=[]]
- * @param {number | null} [params.mainTier=null]
- * @param {number} [params.centerX=12]
- * @param {number} [params.centerY=12]
  * @returns {boolean}
  */
 export function isTileInCityZone({
@@ -358,41 +397,38 @@ export function isTileInCityZone({
   y = 0,
   buildings = [],
   mainTier = null,
+  isCapital = false,
   centerX = 12,
   centerY = 12,
 } = {}) {
-  const bounds = getCityZoneBounds({ buildings, mainTier, centerX, centerY });
-  return (
-    bounds.size > 0 &&
-    x >= bounds.minX &&
-    x <= bounds.maxX &&
-    y >= bounds.minY &&
-    y <= bounds.maxY
-  );
+  const bounds = getCityZoneBounds({ buildings, mainTier, isCapital, centerX, centerY });
+  return isOffsetInTileMask(x - bounds.centerX, y - bounds.centerY, bounds.tileCount);
 }
 
 /**
  * Computes effective fortification & degradation reduction at `(x, y)`.
- * `City Wall` applies only inside the active City footprint while covering `Watchtower`
- * (`3x3` zone) applies around the tower — the single highest active protection value prevails.
+ * `City Wall` applies inside the active City mask while covering `Watchtower`
+ * radial auras apply around each tower — the single highest active protection value prevails.
  *
  * @param {object} params
- * @param {Array<object>} [params.buildings=[]]
- * @param {{ tier?: number, level?: number } | null} [params.wall=null]
- * @param {number} [params.x=0]
- * @param {number} [params.y=0]
  * @returns {{ defensePercent: number, degradationReduction: number, wallDefense: number, towerDefense: number }}
  */
-export function getEffectiveTileProtection({ buildings = [], wall = null, x = 0, y = 0 } = {}) {
+export function getEffectiveTileProtection({
+  buildings = [],
+  wall = null,
+  isCapital = false,
+  x = 0,
+  y = 0,
+} = {}) {
   const main = (buildings ?? []).find((b) => b.buildingId === 'main');
   const effectiveMainTier = main?.tier ?? wall?.tier ?? 1;
-  const inCity = isTileInCityZone({ x, y, buildings, mainTier: effectiveMainTier });
+  const inCity = isTileInCityZone({ x, y, buildings, mainTier: effectiveMainTier, isCapital });
   const wallDefense = inCity ? getWallBonuses(wall).defensePercent : 0;
   const towerDefense = getWatchtowerTileDefense(buildings, x, y);
   const defensePercent = Math.max(wallDefense, towerDefense);
   return {
     defensePercent,
-    degradationReduction: Math.min(0.8, defensePercent / 100),
+    degradationReduction: Math.min(BUILDING_SCALING_BALANCE.maxProtectionReduction, defensePercent / 100),
     wallDefense,
     towerDefense,
   };
@@ -462,7 +498,11 @@ export function validateBuildingPlacement({ buildingId, x, y, territory, buildin
     }
 
     const attachmentCount = buildings.filter(
-      (b) => b.buildingId === 'crop_field' || b.buildingId === 'animal_pen' || b.buildingId === 'orchard',
+      (b) =>
+        b.buildingId === 'crop_field' ||
+        b.buildingId === 'animal_pen' ||
+        b.buildingId === 'orchard' ||
+        b.buildingId === 'apiary',
     ).length;
     const maxAttachments = calculateFarmMaxAttachments(buildings);
     if (attachmentCount >= maxAttachments) {
@@ -511,645 +551,20 @@ export function buildProspectionReport(tile, rockType = 'rock') {
   };
 }
 
-/**
- * Initializes sparse deposit counters for `tileDetails["x,y"]` when constructing
- * extraction buildings (`mine`, `timber_camp`, `quarry`, `clay_pit`).
- *
- * @param {string} buildingId
- * @param {object} tile - Target Territory tile.
- * @param {object} [existingDetail={}] - Existing sparse tile details object.
- * @returns {object} Updated sparse tile detail copy.
- */
-export function initializeTileDeposit(buildingId, tile, existingDetail = {}) {
-  const def = BUILDINGS[buildingId];
-  const next = { ...existingDetail };
-  if (!def?.depositKey) return next;
-
-  if (def.depositKey === 'ore' && !next.oreLeft) {
-    const oreLeft = {};
-    for (const [oreId, rawDensity] of Object.entries(tile?.ores ?? {})) {
-      const density = Math.max(0, Math.min(1, Number(rawDensity) || 0));
-      if (density > 0) {
-        oreLeft[oreId] = Math.round((def.baseDepositAmount ?? 100000) * density);
-      }
-    }
-    next.oreLeft = oreLeft;
-  } else if (def.depositKey === 'forest' && next.forestLeft === undefined) {
-    next.forestLeft = Math.round((def.baseDepositAmount ?? 25000) * Math.max(0, tile?.forestDensity ?? 0));
-  } else if (def.depositKey === 'clay' && next.clayLeft === undefined) {
-    next.clayLeft = def.baseDepositAmount ?? 10000;
-  } else if (def.depositKey === 'stone' && next.stoneLeft === undefined) {
-    next.stoneLeft = def.baseDepositAmount ?? 50000;
-  }
-
-  return next;
-}
-
-/**
- * Computes remaining vs initial extractable deposits (Wood, Stone, Clay, Ores) for any Territory
- * sub-tile from persistent sparse `tileDetails`, falling back to full unharvested base capacities
- * before an extraction building is constructed.
- *
- * @param {object} tile - Territory sub-tile object.
- * @param {object} [tileDetail={}] - Sparse `tileDetails["x,y"]` entry.
- * @returns {{
- *   woodLeft: number,
- *   woodMax: number,
- *   stoneLeft: number,
- *   stoneMax: number,
- *   clayLeft: number,
- *   clayMax: number,
- *   oreLeft: Record<string, number>,
- *   oreMax: Record<string, number>,
- *   totalOreLeft: number,
- *   totalOreMax: number,
- * }} Remaining deposit breakdown.
- */
-export function getTileRemainingResources(tile, tileDetail = {}) {
-  const forestDensity = Math.max(0, Math.min(1, Number(tile?.forestDensity) || 0));
-  const hasForest = !tile?.isWater && forestDensity >= TERRITORY_FOREST_THRESHOLD;
-  const woodMax = hasForest
-    ? Math.round((BUILDINGS.timber_camp.baseDepositAmount ?? 25000) * forestDensity)
-    : 0;
-  const woodLeft = hasForest ? Math.max(0, tileDetail?.forestLeft ?? woodMax) : 0;
-
-  const isBuildableLand = Boolean(tile?.buildable && !tile?.isWater);
-  const stoneMax = isBuildableLand ? (BUILDINGS.quarry.baseDepositAmount ?? 50000) : 0;
-  const stoneLeft = isBuildableLand ? Math.max(0, tileDetail?.stoneLeft ?? stoneMax) : 0;
-
-  const clayMax = isBuildableLand ? (BUILDINGS.clay_pit.baseDepositAmount ?? 10000) : 0;
-  const clayLeft = isBuildableLand ? Math.max(0, tileDetail?.clayLeft ?? clayMax) : 0;
-
-  const oreMax = {};
-  const oreLeft = {};
-  let totalOreMax = 0;
-  let totalOreLeft = 0;
-  for (const [oreId, rawDensity] of Object.entries(tile?.ores ?? {})) {
-    const density = Math.max(0, Math.min(1, Number(rawDensity) || 0));
-    const initAmt = density > 0 ? Math.round((BUILDINGS.mine.baseDepositAmount ?? 100000) * density) : 0;
-    const curAmt = Math.max(0, tileDetail?.oreLeft?.[oreId] ?? initAmt);
-    oreMax[oreId] = initAmt;
-    oreLeft[oreId] = curAmt;
-    totalOreMax += initAmt;
-    totalOreLeft += curAmt;
-  }
-
-  return {
-    woodLeft,
-    woodMax,
-    stoneLeft,
-    stoneMax,
-    clayLeft,
-    clayMax,
-    oreLeft,
-    oreMax,
-    totalOreLeft,
-    totalOreMax,
-  };
-}
-
-/**
- * Resolves tool specialization bonus (`axe`, `pickaxe`, `shovel`) for a production building.
- *
- * @param {string} buildingId
- * @param {string[] | Set<string>} unlockedTechs
- * @returns {number} Work speed multiplier (>= 1).
- */
-function getProductionToolMultiplier(buildingId, unlockedTechs, activeMythicSteel = null) {
-  const toolType =
-    buildingId === 'timber_camp'
-      ? 'axe'
-      : buildingId === 'mine' || buildingId === 'quarry'
-        ? 'pickaxe'
-        : buildingId === 'clay_pit' || buildingId === 'well'
-          ? 'shovel'
-          : null;
-  if (!toolType) return 1.0;
-  return getBestUnlockedTool(unlockedTechs, toolType, activeMythicSteel)?.modifiers?.workSpeedMultiplier ?? 1.0;
-}
-
-/**
- * Calculates live per-in-game-day production breakdown for a single active extraction building.
- *
- * @param {object} params
- * @param {object} params.building
- * @param {object} params.tile
- * @param {object} [params.tileDetail={}]
- * @param {object | null} [params.territory=null]
- * @param {string[]} [params.unlockedTechs=[]]
- * @param {string | null} [params.activeMythicSteel=null]
- * @param {number} [params.efficiencyPenalty=0]
- * @returns {Array<{ resourceId: string, ratePerDay: number, remaining: number | null, oreId?: string }>}
- */
-export function getBuildingDailyProduction({
-  building,
-  tile,
-  tileDetail = {},
-  territory = null,
-  unlockedTechs = [],
-  activeMythicSteel = null,
-  efficiencyPenalty = 0,
-}) {
-  const def = building ? BUILDINGS[building.buildingId] : null;
-  if (!def?.productionTierBases || (building.status && building.status !== 'active')) return [];
-
-  const conditionMult = Math.max(0, Math.min(1, (building.condition ?? 100) / 100));
-  if (conditionMult <= 0) return [];
-
-  const tier = building.tier ?? def.tier;
-  const maxLv = getBuildingTierConfig(def.id, tier).maxLevel;
-  const level = Math.max(1, Math.min(building.level ?? 1, maxLv));
-  const basePerDay = calculateTierLevelValue(def.productionTierBases, tier, level, maxLv);
-  const toolMult = getProductionToolMultiplier(def.id, unlockedTechs, activeMythicSteel);
-  const effMult = Math.max(0.2, 1 - efficiencyPenalty);
-  const effectiveDaily = basePerDay * toolMult * effMult * conditionMult;
-
-  if (def.id === 'mine') {
-    const oreLeftMap = tileDetail.oreLeft ?? initializeTileDeposit('mine', tile).oreLeft ?? {};
-    return Object.entries(tile?.ores ?? {})
-      .filter(([oreId, d]) => d >= 0.05 && (oreLeftMap[oreId] ?? 0) > 0)
-      .map(([oreId, density]) => ({
-        oreId,
-        resourceId: resolveMinedOreResourceId(oreId),
-        ratePerDay: Math.round(effectiveDaily * density * 100) / 100,
-        remaining: oreLeftMap[oreId] ?? 0,
-      }));
-  }
-
-  if (def.id === 'timber_camp') {
-    const density = Math.max(0, Math.min(1, tile?.forestDensity ?? 0));
-    const remaining = tileDetail.forestLeft ?? initializeTileDeposit('timber_camp', tile).forestLeft ?? 0;
-    return remaining > 0 && density > 0
-      ? [{ resourceId: 'wood_logs', ratePerDay: Math.round(effectiveDaily * density * 100) / 100, remaining }]
-      : [];
-  }
-
-  if (def.id === 'clay_pit') {
-    const remaining = tileDetail.clayLeft ?? def.baseDepositAmount ?? 10000;
-    return remaining > 0
-      ? [{ resourceId: 'clay', ratePerDay: Math.round(effectiveDaily * 100) / 100, remaining }]
-      : [];
-  }
-
-  if (def.id === 'quarry') {
-    const remaining = tileDetail.stoneLeft ?? def.baseDepositAmount ?? 50000;
-    return remaining > 0
-      ? [{ resourceId: 'stone_blocks', ratePerDay: Math.round(effectiveDaily * 100) / 100, remaining }]
-      : [];
-  }
-
-  if (def.id === 'well') {
-    const tileMoist = Math.max(0, Math.min(1, Number(tile?.moisture ?? 0.5)));
-    const terrMoist = territory?.tiles?.length
-      ? territory.tiles.reduce((s, t) => s + (t.moisture ?? 0.5), 0) / territory.tiles.length
-      : tileMoist;
-    const moistureMult = 0.5 + 0.7 * terrMoist + 0.3 * tileMoist;
-    return [
-      {
-        resourceId: 'water',
-        ratePerDay: Math.round(effectiveDaily * moistureMult * 100) / 100,
-        remaining: null,
-      },
-    ];
-  }
-
-  if (def.id === 'port') {
-    return [
-      {
-        resourceId: 'fish',
-        ratePerDay: Math.round(effectiveDaily * 100) / 100,
-        remaining: null,
-      },
-    ];
-  }
-
-  return [];
-}
-
-/**
- * Advances continuous Tribal-Wars-style production across all active extraction buildings
- * using `deltaVirtualMs` and fractional carryovers. Stops automatically when village storage
- * or water capacity is full or when a tile deposit hits `0`.
- *
- * @param {object} params
- * @returns {{
- *   inventory: Record<string, number>,
- *   water: number,
- *   tileDetails: Record<string, object>,
- *   productionCarry: Record<string, number>,
- * }} Updated resources, tile deposits, and fractional carry map.
- */
-export function advanceContinuousProduction({
-  buildings = [],
-  territory,
-  tileDetails = {},
-  inventory = {},
-  water = 0,
-  waterCapacity = 10,
-  productionCarry = {},
-  unlockedTechs = [],
-  activeMythicSteel = null,
-  efficiencyPenalty = 0,
-  deltaVirtualMs = 0,
-}) {
-  if (deltaVirtualMs <= 0) {
-    return { inventory, water, tileDetails, productionCarry };
-  }
-
-  const deltaDays = deltaVirtualMs / REAL_MS_PER_INGAME_DAY;
-  const nextInventory = { ...inventory };
-  let nextWater = water;
-  const nextTileDetails = { ...tileDetails };
-  const nextCarry = { ...productionCarry };
-
-  const maxStorage = calculateStorageCapacity(buildings, nextInventory).totalCapacity;
-  let usedStorage = calculateStorageUsed(nextInventory);
-  const size = territory?.size ?? 25;
-
-  for (const bld of buildings) {
-    if (bld.status && bld.status !== 'active') continue;
-    const def = BUILDINGS[bld.buildingId];
-    if (!def?.productionTierBases) continue;
-
-    const coordKey = `${bld.x},${bld.y}`;
-    const tile = territory?.tiles?.[bld.y * size + bld.x];
-    const detail = initializeTileDeposit(bld.buildingId, tile, nextTileDetails[coordKey] ?? {});
-    nextTileDetails[coordKey] = detail;
-
-    const streams = getBuildingDailyProduction({
-      building: bld,
-      tile,
-      tileDetail: detail,
-      territory,
-      unlockedTechs,
-      activeMythicSteel,
-      efficiencyPenalty,
-    });
-
-    for (const stream of streams) {
-      const carryKey = `${bld.instanceId}:${stream.resourceId}`;
-      if (stream.resourceId === 'water') {
-        if (nextWater >= waterCapacity) continue;
-        const acc = (nextCarry[carryKey] ?? 0) + stream.ratePerDay * deltaDays;
-        const whole = Math.min(waterCapacity - nextWater, Math.floor(acc + 1e-9));
-        nextWater += whole;
-        nextCarry[carryKey] = Math.round((acc - whole) * 10000) / 10000;
-        continue;
-      }
-
-      const unitBulk = RESOURCES[stream.resourceId]?.sizeClass ?? 1;
-      if (usedStorage + unitBulk > maxStorage) continue;
-
-      const maxBySpace = Math.floor((maxStorage - usedStorage) / unitBulk);
-      const maxByDeposit = stream.remaining !== null ? stream.remaining : Infinity;
-      const cap = Math.min(maxBySpace, maxByDeposit);
-      if (cap <= 0) continue;
-
-      const acc = (nextCarry[carryKey] ?? 0) + stream.ratePerDay * deltaDays;
-      const whole = Math.min(cap, Math.floor(acc + 1e-9));
-
-      if (whole > 0) {
-        nextInventory[stream.resourceId] = (nextInventory[stream.resourceId] ?? 0) + whole;
-        usedStorage += whole * unitBulk;
-
-        if (def.id === 'mine' && stream.oreId) {
-          detail.oreLeft = {
-            ...detail.oreLeft,
-            [stream.oreId]: Math.max(0, (detail.oreLeft?.[stream.oreId] ?? 0) - whole),
-          };
-        } else if (def.id === 'timber_camp') {
-          detail.forestLeft = Math.max(0, (detail.forestLeft ?? 0) - whole);
-        } else if (def.id === 'clay_pit') {
-          detail.clayLeft = Math.max(0, (detail.clayLeft ?? 0) - whole);
-        } else if (def.id === 'quarry') {
-          detail.stoneLeft = Math.max(0, (detail.stoneLeft ?? 0) - whole);
-        }
-      }
-
-      nextCarry[carryKey] = Math.round((acc - whole) * 10000) / 10000;
-    }
-  }
-
-  return {
-    inventory: nextInventory,
-    water: nextWater,
-    tileDetails: nextTileDetails,
-    productionCarry: nextCarry,
-  };
-}
-
 /** Grace days after construction or full repair before daily building decay begins. */
-export const BUILDING_DEGRADATION_GRACE_DAYS = 3;
+export const BUILDING_DEGRADATION_GRACE_DAYS = BUILDING_SCALING_BALANCE.graceDays;
 
 /** Average active building condition (%) below which a village collapses as Abandoned. */
-export const VILLAGE_ABANDON_AVG_CONDITION = 20;
-
-/** Maps fertilizer resource IDs to Crop Field nutrients: N (Manure), P (Bone Meal), K (Wood Ash). */
-export const FERTILIZER_TO_NUTRIENT = Object.freeze({
-  manure: 'N',
-  bone_meal: 'P',
-  wood_ash: 'K',
-});
-
-/** Normalizes legacy `A/B/C` soil nutrient keys into `N/P/K`. */
-function normalizeCropNutrients(raw) {
-  return {
-    N: raw?.N ?? raw?.A ?? 100,
-    P: raw?.P ?? raw?.B ?? 100,
-    K: raw?.K ?? raw?.C ?? 100,
-  };
-}
-
-/** Creates a default empty Crop Field plot state (64 slots, nutrients N/P/K at 100). */
-export function createEmptyCropPlot() {
-  return {
-    cropId: null,
-    plantedSlots: 0,
-    survivingSlots: 0,
-    grownDays: 0,
-    matureDays: 0,
-    status: 'empty',
-    nutrients: { N: 100, P: 100, K: 100 },
-  };
-}
-
-/** Creates a default empty Orchard plot state (9 tree slots). */
-export function createEmptyOrchardPlot() {
-  return {
-    treeId: 'apple_tree',
-    plantedSlots: 0,
-    survivingSlots: 0,
-    grownDays: 0,
-    lastHarvestYear: 0,
-  };
-}
-
-/**
- * Advances all Crop Fields and Orchards by `elapsedDays` in-game days:
- * - Crop Fields grow over `60` days, enter `30`-day harvest window, and wither if unharvested or outside safe °C.
- * - Unconsumed nutrients `N/P/K` regenerate `+2%/day`.
- * - Orchards take `336` days to mature and sustain frost/heat losses outside `[minTempC, maxTempC]`.
- *
- * @param {object} params
- * @returns {Record<string, object>} Updated sparse tileDetails map.
- */
-export function advanceCropFieldsAndOrchards({
-  buildings = [],
-  tileDetails = {},
-  ambientTempC = 15,
-  elapsedDays = 1,
-}) {
-  if (elapsedDays <= 0) return tileDetails;
-  const nextDetails = { ...tileDetails };
-
-  for (const bld of buildings) {
-    if (bld.status && bld.status !== 'active') continue;
-    const key = `${bld.x},${bld.y}`;
-
-    if (bld.buildingId === 'crop_field') {
-      const detail = { ...(nextDetails[key] ?? {}) };
-      const plot = detail.cropPlot
-        ? { ...detail.cropPlot, nutrients: normalizeCropNutrients(detail.cropPlot.nutrients) }
-        : createEmptyCropPlot();
-
-      for (let d = 0; d < elapsedDays; d += 1) {
-        // Regenerate N/P/K nutrients naturally each day when not actively drained.
-        const crop = plot.cropId ? CROPS[plot.cropId] : null;
-        for (const nKey of ['N', 'P', 'K']) {
-          if (!crop || crop.nutrientType !== nKey || plot.status === 'empty' || plot.status === 'withered') {
-            plot.nutrients[nKey] = Math.min(100, Math.round((plot.nutrients[nKey] + 2) * 10) / 10);
-          }
-        }
-
-        if (!crop || plot.survivingSlots <= 0 || plot.status === 'empty' || plot.status === 'withered') continue;
-
-        if (ambientTempC < crop.minTempC || ambientTempC > crop.maxTempC) {
-          plot.survivingSlots = Math.max(0, Math.floor(plot.survivingSlots * 0.85));
-          if (plot.survivingSlots === 0) {
-            plot.status = 'withered';
-            continue;
-          }
-        }
-
-        if (plot.status === 'growing') {
-          plot.grownDays += 1;
-          const drainPerDay = crop.nutrientCost / crop.growthDays;
-          plot.nutrients[crop.nutrientType] = Math.max(0, plot.nutrients[crop.nutrientType] - drainPerDay);
-          if (plot.grownDays >= crop.growthDays) {
-            plot.status = 'ready';
-          }
-        } else if (plot.status === 'ready') {
-          plot.matureDays += 1;
-          if (plot.matureDays >= crop.harvestWindowDays) {
-            plot.status = 'withered';
-            plot.survivingSlots = 0;
-          }
-        }
-      }
-
-      detail.cropPlot = plot;
-      nextDetails[key] = detail;
-    }
-
-    if (bld.buildingId === 'orchard') {
-      const detail = { ...(nextDetails[key] ?? {}) };
-      const plot = detail.orchardPlot ? { ...detail.orchardPlot } : createEmptyOrchardPlot();
-      const tree = ORCHARD_TREES[plot.treeId] ?? ORCHARD_TREES.apple_tree;
-
-      for (let d = 0; d < elapsedDays; d += 1) {
-        if (plot.survivingSlots <= 0) break;
-        if (ambientTempC < tree.minTempC || ambientTempC > tree.maxTempC) {
-          plot.survivingSlots = Math.max(0, plot.survivingSlots - 1);
-          if (plot.survivingSlots === 0) break;
-        }
-        if (plot.grownDays < tree.matureDays) {
-          plot.grownDays += 1;
-        }
-      }
-
-      detail.orchardPlot = plot;
-      nextDetails[key] = detail;
-    }
-  }
-
-  return nextDetails;
-}
-
-/**
- * Harvests a ready `Crop Field`, returning produced crop units scaled by surviving slots,
- * nutrient health factor, and Hoe tool yieldBonus.
- *
- * @param {object} params
- * @returns {{ harvestedQty: number, itemId: string | null, plot: object }}
- */
-export function resolveCropHarvest({ plot, unlockedTechs = [], activeMythicSteel = null }) {
-  if (!plot || plot.status !== 'ready' || !plot.cropId || plot.survivingSlots <= 0) {
-    return {
-      harvestedQty: 0,
-      itemId: null,
-      secondaryItemId: null,
-      secondaryQty: 0,
-      items: {},
-      plot: plot ?? createEmptyCropPlot(),
-    };
-  }
-  const crop = CROPS[plot.cropId];
-  const normalizedNutrients = normalizeCropNutrients(plot.nutrients);
-  const hoeTool = getBestUnlockedTool(unlockedTechs, 'hoe', activeMythicSteel);
-  const sickleTool = getBestUnlockedTool(unlockedTechs, 'sickle', activeMythicSteel);
-  const toolBonus = (hoeTool?.modifiers?.yieldBonus ?? 0) + (sickleTool?.modifiers?.yieldBonus ?? 0);
-  const nutrientFactor = Math.max(0.35, Math.min(1, 0.35 + (normalizedNutrients[crop.nutrientType] ?? 0) / 150));
-  const avgYield = (crop.yieldMin + crop.yieldMax) / 2 + toolBonus;
-  const harvestedQty = Math.max(1, Math.round(plot.survivingSlots * avgYield * nutrientFactor));
-
-  const secondaryItemId = crop.secondaryHarvestItemId ?? null;
-  const secondaryQty =
-    secondaryItemId && crop.secondaryYieldRatio > 0
-      ? Math.max(1, Math.round(harvestedQty * crop.secondaryYieldRatio))
-      : 0;
-  const items = { [crop.harvestItemId]: harvestedQty };
-  if (secondaryItemId && secondaryQty > 0) {
-    items[secondaryItemId] = (items[secondaryItemId] ?? 0) + secondaryQty;
-  }
-
-  return {
-    harvestedQty,
-    itemId: crop.harvestItemId,
-    secondaryItemId,
-    secondaryQty,
-    items,
-    plot: {
-      ...createEmptyCropPlot(),
-      nutrients: normalizedNutrients,
-    },
-  };
-}
-
-/**
- * Seeds up to 64 slots of a Crop Field using available Spring grain/seeds (supports partial planting like 42/64).
- *
- * @param {object} params
- * @param {object} params.plot - Current crop plot state.
- * @param {string} params.cropId - Target crop (`grain` | `flax` | `vegetables`).
- * @param {number} params.availableSeedQty - Seed/grain units available to plant.
- * @returns {{ planted: number, plot: object }} Number of seeds consumed and updated plot.
- */
-export function plantCropPlot({ plot, cropId, availableSeedQty }) {
-  const crop = CROPS[cropId];
-  const current = plot ?? createEmptyCropPlot();
-  if (!crop || current.status !== 'empty' || availableSeedQty <= 0) {
-    return { planted: 0, plot: current };
-  }
-  const planted = Math.min(crop.slotsPerField, Math.max(0, Math.floor(availableSeedQty)));
-  if (planted <= 0) return { planted: 0, plot: current };
-
-  return {
-    planted,
-    plot: {
-      ...current,
-      cropId,
-      plantedSlots: planted,
-      survivingSlots: planted,
-      grownDays: 0,
-      matureDays: 0,
-      status: 'growing',
-    },
-  };
-}
-
-/**
- * Applies 1 organic fertilizer item to restore +25 points to its paired nutrient:
- * - `manure` -> Nitrogen (`N`)
- * - `bone_meal` -> Phosphorus (`P`)
- * - `wood_ash` -> Potassium (`K`)
- *
- * @param {object} plot
- * @param {string} [itemId='manure']
- * @returns {object} Updated crop plot.
- */
-export function fertilizeCropPlot(plot, itemId = 'manure') {
-  const current = plot ?? createEmptyCropPlot();
-  const nutrients = normalizeCropNutrients(current.nutrients);
-  const targetKey = FERTILIZER_TO_NUTRIENT[itemId] ?? 'N';
-
-  return {
-    ...current,
-    nutrients: {
-      ...nutrients,
-      [targetKey]: Math.min(100, Math.round(((nutrients[targetKey] ?? 0) + 25) * 10) / 10),
-    },
-  };
-}
-
-/**
- * Plants saplings into up to 9 empty Orchard slots.
- *
- * @param {object} params
- * @returns {{ planted: number, plot: object }} Saplings planted and updated orchard state.
- */
-export function plantOrchardPlot({ plot, treeId = 'apple_tree', availableSaplings = 0 }) {
-  const tree = ORCHARD_TREES[treeId] ?? ORCHARD_TREES.apple_tree;
-  const current = plot ?? createEmptyOrchardPlot();
-  const freeSlots = Math.max(0, tree.slotsPerOrchard - current.survivingSlots);
-  const planted = Math.min(freeSlots, Math.max(0, Math.floor(availableSaplings)));
-  if (planted <= 0) return { planted: 0, plot: current };
-
-  return {
-    planted,
-    plot: {
-      ...current,
-      treeId: tree.id,
-      plantedSlots: current.plantedSlots + planted,
-      survivingSlots: current.survivingSlots + planted,
-    },
-  };
-}
-
-/**
- * Harvests an annual yield from a mature Orchard during Summer or Autumn (once per calendar year).
- *
- * @param {object} params
- * @returns {{ harvestedQty: number, itemId: string | null, plot: object }}
- */
-export function resolveOrchardHarvest({
-  plot,
-  season,
-  year,
-  unlockedTechs = [],
-  activeMythicSteel = null,
-}) {
-  const current = plot ?? createEmptyOrchardPlot();
-  const tree = ORCHARD_TREES[current.treeId] ?? ORCHARD_TREES.apple_tree;
-  if (
-    current.survivingSlots <= 0 ||
-    current.grownDays < tree.matureDays ||
-    !tree.harvestSeasons.includes(season) ||
-    current.lastHarvestYear >= year
-  ) {
-    return { harvestedQty: 0, itemId: null, plot: current };
-  }
-
-  const hoeBonus = getBestUnlockedTool(unlockedTechs, 'hoe', activeMythicSteel)?.modifiers?.yieldBonus ?? 0;
-  const harvestedQty = current.survivingSlots * (tree.yieldPerTree + hoeBonus);
-
-  return {
-    harvestedQty,
-    itemId: tree.outputItemId,
-    plot: {
-      ...current,
-      lastHarvestYear: year,
-    },
-  };
-}
+export const VILLAGE_ABANDON_AVG_CONDITION = BUILDING_SCALING_BALANCE.abandonAvgCondition;
 
 /**
  * Deterministically rolls a wild animal capture during a Forest Hunt when the village
- * owns an active Farmstead + Animal Pen with free capacity and a Spear tech.
+ * owns free Animal Pen (Goats/Sheep/Chickens) or Stables (Horses/Donkeys) space and a Spear tech.
  *
  * @param {object} params
  * @returns {{ captured: boolean, animalId: string | null }}
  */
-export function rollWildAnimalCapture({ unlockedTechs = [], rng }) {
+export function rollWildAnimalCapture({ unlockedTechs = [], eligibleSpecies = null, rng }) {
   const unlocked = new Set(unlockedTechs);
   const captureChance = unlocked.has('steel_spear')
     ? 0.65
@@ -1166,7 +581,13 @@ export function rollWildAnimalCapture({ unlockedTechs = [], rng }) {
     return { captured: false, animalId: null };
   }
 
-  const speciesList = Object.values(LIVESTOCK);
+  const allowedSet = Array.isArray(eligibleSpecies) ? new Set(eligibleSpecies) : null;
+  const speciesList = Object.values(LIVESTOCK).filter(
+    (s) => s.id !== 'queen_bee' && (!allowedSet || allowedSet.has(s.id)),
+  );
+  if (speciesList.length === 0) {
+    return { captured: false, animalId: null };
+  }
   const totalWeight = speciesList.reduce((sum, s) => sum + s.captureWeight, 0);
   let cursor = rng() * totalWeight;
   for (const spec of speciesList) {
@@ -1179,50 +600,15 @@ export function rollWildAnimalCapture({ unlockedTechs = [], rng }) {
 }
 
 /**
- * Feeds Livestock in active Animal Pens (1 grain + 1 water bowl/day) and collects
- * daily Manure plus Milk, Wool, and Eggs.
+ * Deterministically rolls capturing a wild Queen Bee during a Forest Hunt (`Hunter` only).
  *
  * @param {object} params
- * @returns {{
- *   inventory: Record<string, number>,
- *   water: number,
- *   produced: Record<string, number>,
- *   unfedAnimals: number,
- * }} Post-livestock inventory and daily outputs.
+ * @returns {boolean} True when 1 `queen_bee` is captured.
  */
-export function advanceDailyLivestock({ animals = {}, inventory = {}, water = 0 }) {
-  const nextInventory = { ...inventory };
-  let nextWater = water;
-  const produced = {};
-  let unfedAnimals = 0;
-
-  for (const [animalId, count] of Object.entries(animals ?? {})) {
-    const qty = Math.max(0, Math.floor(count));
-    if (qty <= 0) continue;
-    const spec = LIVESTOCK[animalId];
-    if (!spec) continue;
-
-    const availFeed = nextInventory[spec.feedItemId] ?? 0;
-    const maxFedByFood = Math.floor(availFeed / spec.dailyFeedQty);
-    const maxFedByWater = Math.floor(nextWater / spec.dailyWaterBowls);
-    const fedCount = Math.min(qty, maxFedByFood, maxFedByWater);
-    unfedAnimals += qty - fedCount;
-
-    if (fedCount > 0) {
-      nextInventory[spec.feedItemId] = availFeed - fedCount * spec.dailyFeedQty;
-      if (nextInventory[spec.feedItemId] <= 0) delete nextInventory[spec.feedItemId];
-      nextWater -= fedCount * spec.dailyWaterBowls;
-
-      const manureQty = fedCount * spec.dailyManure;
-      if (manureQty > 0) produced.manure = (produced.manure ?? 0) + manureQty;
-      if (spec.dailyOutputId && spec.dailyOutputQty > 0) {
-        const outQty = fedCount * spec.dailyOutputQty;
-        produced[spec.dailyOutputId] = (produced[spec.dailyOutputId] ?? 0) + outQty;
-      }
-    }
-  }
-
-  return { inventory: nextInventory, water: nextWater, produced, unfedAnimals };
+export function rollQueenBeeCapture({ unlockedTechs = [], rng }) {
+  const unlocked = new Set(unlockedTechs);
+  if (!unlocked.has('stone_hoe') || typeof rng !== 'function') return false;
+  return rng() < FARMING_BALANCE.queenBeeCaptureChance;
 }
 
 /**
@@ -1252,6 +638,7 @@ export function calculateContinentExpeditionPlan({
   unitMythicSteels = {},
   nowMs = 0,
   efficiencyPenalty = 0,
+  travelSpeedMult = 1,
 }) {
   const activeEntries = Object.entries(units ?? {}).filter(
     ([id, q]) => UNITS[id] && Number(q) > 0,
@@ -1263,6 +650,7 @@ export function calculateContinentExpeditionPlan({
   const distanceTiles = Math.hypot(to.x - from.x, to.y - from.y);
   const distanceKm = distanceTiles * CONTINENT_TILE_DISTANCE_KM;
   const effMult = Math.max(0.2, 1 - efficiencyPenalty);
+  const safeTravelMult = Math.max(0.2, Number(travelSpeedMult) || 1);
 
   const unitEffectiveSpeed = (id) => {
     const base = UNITS[id].speedKmPerHour;
@@ -1284,7 +672,7 @@ export function calculateContinentExpeditionPlan({
     return sum + Math.floor(q) * Math.round(baseCarry * mythicMult);
   }, 0);
 
-  const oneWayHours = distanceKm / (slowestSpeedKmPerHour * effMult);
+  const oneWayHours = distanceKm / (slowestSpeedKmPerHour * effMult * safeTravelMult);
   const workHours = maxWorkHours / effMult;
   const totalHours = oneWayHours * 2 + workHours;
   const totalDays = Math.max(1, Math.ceil(totalHours / HOURS_PER_INGAME_DAY));
@@ -1333,6 +721,7 @@ export function resolveContinentExpedition({
   targetRockOres = [],
   units = {},
   unitMythicSteels = {},
+  unlockedTechs = [],
   unlockedBlueprints = [],
   rng,
 }) {
@@ -1410,10 +799,10 @@ export function resolveContinentExpedition({
       addLoot(pick, pick === 'iron_ingot' || pick === 'gems' ? 1 : 2 + Math.floor(rng() * 3));
     }
 
-    const blueprintSet = new Set(unlockedBlueprints ?? []);
-    const remainingBlueprints = RUIN_BLUEPRINT_IDS.filter((bpId) => !blueprintSet.has(bpId));
-    if (remainingBlueprints.length > 0 && scouts + prospectors + soldiers > 0) {
-      blueprintDropped = remainingBlueprints[Math.floor(rng() * remainingBlueprints.length)];
+    const unlockedTechSet = new Set([...(unlockedTechs ?? []), ...(unlockedBlueprints ?? [])]);
+    const remainingRuinTechs = ACADEMY_BALANCE.ruin.pool.filter((tId) => !unlockedTechSet.has(tId));
+    if (remainingRuinTechs.length > 0 && scouts + prospectors + soldiers > 0) {
+      blueprintDropped = ACADEMY_BALANCE.ruin.itemId;
     }
   }
 
@@ -1538,6 +927,16 @@ function computeBuildingStatsSnapshot(def, tier, level) {
     ? calculateTierLevelValue(def.defenseTierBases, tier, clampedLevel, maxLv)
     : 0;
 
+  const workers = getBuildingWorkersRequired(def.id, tier, clampedLevel);
+  const transportCap = def.transportCapTierBases
+    ? calculateTierLevelValue(def.transportCapTierBases, tier, clampedLevel, maxLv)
+    : 0;
+  const cropSlots = def.id === 'crop_field' ? (def.slotsByTier?.[tier] ?? 64) : 0;
+  const orchardSlots = def.id === 'orchard' ? (def.slotsByTier?.[tier] ?? 9) : 0;
+  const beehives = def.id === 'apiary' ? (def.beehivesByTier?.[tier] ?? 1) : 0;
+  const aoeTiles = def.aoeByTier?.[tier] ?? 0;
+  const millSlots = def.autoCraftSlotsPerLevel > 0 ? def.autoCraftSlotsPerLevel * clampedLevel : 0;
+
   return {
     popCap,
     storage,
@@ -1548,6 +947,13 @@ function computeBuildingStatsSnapshot(def, tier, level) {
     maxAttachments,
     penCapacity,
     wallDefensePercent,
+    workers,
+    transportCap,
+    cropSlots,
+    orchardSlots,
+    beehives,
+    aoeTiles,
+    millSlots,
   };
 }
 
@@ -1559,8 +965,15 @@ const PREVIEW_METRIC_SPECS = [
   { key: 'productionPerDay', label: 'Base Output', unit: '/day' },
   { key: 'seedVault', label: 'Seed Vault', unit: '' },
   { key: 'maxAttachments', label: 'Farm Attachments', unit: '' },
-  { key: 'penCapacity', label: 'Livestock Cap', unit: '' },
-  { key: 'wallDefensePercent', label: 'Wall Defense', unit: '%' },
+  { key: 'penCapacity', label: 'Animal Capacity', unit: '' },
+  { key: 'transportCap', label: 'Transport Cap', unit: '' },
+  { key: 'cropSlots', label: 'Crop Slots', unit: '' },
+  { key: 'orchardSlots', label: 'Tree Slots', unit: '' },
+  { key: 'beehives', label: 'Beehives', unit: '' },
+  { key: 'aoeTiles', label: 'AoE Tiles', unit: '' },
+  { key: 'millSlots', label: 'Auto Slots', unit: '' },
+  { key: 'wallDefensePercent', label: 'Protection', unit: '%' },
+  { key: 'workers', label: 'Workers', unit: '' },
 ];
 
 function diffBuildingStatSnapshots(currentStats, targetStats) {
@@ -1658,6 +1071,8 @@ export function getVillageDailyProductionSummary({
   activeMythicSteel = null,
   efficiencyPenalty = 0,
   animals = {},
+  ambientTempC = 15,
+  climateModifiers = {},
 }) {
   const map = new Map();
   const addEntry = (resourceId, name, ratePerDay, sourceLabel, remaining = null) => {
@@ -1683,18 +1098,32 @@ export function getVillageDailyProductionSummary({
   for (const building of buildings ?? []) {
     if (building.status && building.status !== 'active') continue;
     const def = BUILDINGS[building.buildingId];
-    if (!def?.productionTierBases) continue;
+    if (!def) continue;
     const tile = territory?.tiles?.[building.y * size + building.x];
-    if (!tile) continue;
     const detail = tileDetails?.[`${building.x},${building.y}`] ?? {};
+
+    if (def.buildingId === 'apiary' || def.id === 'apiary') {
+      if (ambientTempC >= FARMING_BALANCE.apiaryMinTempC) {
+        const activeHives = Math.max(0, Math.floor(detail.apiaryHives ?? 0));
+        if (activeHives > 0) {
+          const lvMult = 1 + Math.max(0, (building.level ?? 1) - 1) * FARMING_BALANCE.apiaryYieldLevelStep;
+          addEntry('honeycomb', RESOURCES.honeycomb?.name ?? 'Honeycomb', activeHives * lvMult, def.name);
+        }
+      }
+      continue;
+    }
+
+    if (!def.productionTierBases || !tile) continue;
     const streams = getBuildingDailyProduction({
       building,
       tile,
       tileDetail: detail,
+      tileDetails,
       territory,
       unlockedTechs,
       activeMythicSteel,
       efficiencyPenalty,
+      climateModifiers,
     });
     for (const s of streams) {
       const displayName = s.resourceId === 'water' ? 'Water (Well)' : (RESOURCES[s.resourceId]?.name ?? s.resourceId);
@@ -1702,20 +1131,26 @@ export function getVillageDailyProductionSummary({
     }
   }
 
-  if (calculateAnimalPenCapacity(buildings) > 0) {
+  const hasAnimalPen = (buildings ?? []).some((b) => b.buildingId === 'animal_pen' && (!b.status || b.status === 'active'));
+  const hasStables = (buildings ?? []).some((b) => b.buildingId === 'stables' && (!b.status || b.status === 'active'));
+  if (hasAnimalPen || hasStables) {
     for (const [animalId, rawCount] of Object.entries(animals ?? {})) {
       const qty = Math.max(0, Math.floor(rawCount));
       const spec = LIVESTOCK[animalId];
       if (!spec || qty <= 0) continue;
+      const isMount = animalId === 'horse' || animalId === 'donkey';
+      if (isMount && !hasStables) continue;
+      if (!isMount && !hasAnimalPen) continue;
+      const sourceLabel = isMount ? 'Stables' : 'Animal Pen';
       if (spec.dailyManure > 0) {
-        addEntry('manure', RESOURCES.manure?.name ?? 'Manure', qty * spec.dailyManure, 'Animal Pen');
+        addEntry('manure', RESOURCES.manure?.name ?? 'Manure', qty * spec.dailyManure, sourceLabel);
       }
       if (spec.dailyOutputId && spec.dailyOutputQty > 0) {
         addEntry(
           spec.dailyOutputId,
           RESOURCES[spec.dailyOutputId]?.name ?? spec.dailyOutputId,
           qty * spec.dailyOutputQty,
-          'Animal Pen',
+          sourceLabel,
         );
       }
     }
@@ -1735,19 +1170,25 @@ export function getVillageDailyProductionSummary({
 export function advanceDailyBuildingDegradation({
   buildings = [],
   wall = null,
+  isCapital = false,
   season = 'spring',
+  extraDecayPerDay = 0,
   elapsedDays = 1,
 }) {
   const days = Math.max(0, Math.floor(elapsedDays));
-  const dailyBase = season === 'winter' ? 4 : 2;
+  const winterMult = season === 'winter' ? BUILDING_SCALING_BALANCE.winterDecayMultiplier : 1;
 
   let activeCount = 0;
   let condSum = 0;
   const nextBuildings = (buildings ?? []).map((b) => {
     if (b.status && b.status !== 'active') return b;
+    const def = BUILDINGS[b.buildingId];
+    const baseDecay = def?.baseDecay ?? BUILDING_SCALING_BALANCE.baseDecayPerDay;
+    const dailyBase = baseDecay * winterMult + Math.max(0, Number(extraDecayPerDay) || 0);
     const protection = getEffectiveTileProtection({
       buildings,
       wall,
+      isCapital,
       x: b.x ?? 12,
       y: b.y ?? 12,
     }).degradationReduction;
@@ -1778,7 +1219,8 @@ export function advanceDailyBuildingDegradation({
 
 /**
  * Computes material cost to repair a single damaged building back to 100% condition.
- * Cost scales linearly with missing durability and `0.5x` scaled tier/level build cost.
+ * Cost scales linearly with missing durability, level, and the building's current Tier cost
+ * (without double-multiplying by Tier).
  *
  * @param {object} building
  * @returns {Record<string, number>} Required repair items.
@@ -1791,9 +1233,14 @@ export function calculateBuildingRepairCost(building) {
 
   const def = BUILDINGS[building.buildingId];
   if (!def) return {};
+  const tierCfg = getBuildingTierConfig(building.buildingId, building.tier ?? def.tier);
+  const rawCost = tierCfg?.cost ?? def.cost ?? {};
   const baseCost =
-    Object.keys(def.cost ?? {}).length > 0 ? def.cost : { sticks: 8, pelts: 5, straw: 5 };
-  const scale = (building.tier ?? def.tier ?? 1) * (building.level ?? 1) * (missing / 100) * 0.5;
+    Object.keys(rawCost).length > 0 ? rawCost : { sticks: 8, pelts: 5, straw: 5 };
+  const scale =
+    Math.max(1, building.level ?? 1) *
+    (missing / 100) *
+    BUILDING_SCALING_BALANCE.repairCostScale;
 
   const repairCost = {};
   for (const [resId, qty] of Object.entries(baseCost)) {
@@ -1838,6 +1285,19 @@ export function canDemolishBuilding({
   }
 
   const after = buildings.filter((b) => b.instanceId !== building.instanceId);
+  if (
+    (building.buildingId === 'barracks' ||
+      building.buildingId === 'house' ||
+      building.buildingId === 'warehouse' ||
+      building.buildingId === 'cistern') &&
+    !after.some((b) => b.buildingId === building.buildingId)
+  ) {
+    return {
+      allowed: false,
+      reason: `Cannot destroy your last ${BUILDINGS[building.buildingId]?.name ?? building.buildingId}.`,
+    };
+  }
+
   const afterMaxPop = Math.max(0, calculateMaxPopulation(after) - starvationPopLoss);
   const afterPopUsed = calculatePopUsed({ units, buildings: after });
   if (afterPopUsed > afterMaxPop) {
@@ -1850,12 +1310,15 @@ export function canDemolishBuilding({
   if (building.buildingId === 'farm') {
     const attachmentsUsed = after.filter(
       (b) =>
-        b.buildingId === 'crop_field' || b.buildingId === 'animal_pen' || b.buildingId === 'orchard',
+        b.buildingId === 'crop_field' ||
+        b.buildingId === 'animal_pen' ||
+        b.buildingId === 'orchard' ||
+        b.buildingId === 'apiary',
     ).length;
     if (attachmentsUsed > calculateFarmMaxAttachments(after)) {
       return {
         allowed: false,
-        reason: 'Destroy attached Fields, Pens, or Orchards first.',
+        reason: 'Destroy attached Fields, Pens, Orchards, or Apiaries first.',
       };
     }
   }
@@ -2132,12 +1595,14 @@ export function calculateMarketTradePlan({
   offerQty = 1,
   nowMs = 0,
   efficiencyPenalty = 0,
+  travelSpeedMult = 1,
 }) {
   const distanceTiles = Math.hypot((to?.x ?? 0) - (from?.x ?? 0), (to?.y ?? 0) - (from?.y ?? 0));
   const distanceKm = Math.max(0.5, distanceTiles * CONTINENT_TILE_DISTANCE_KM);
   const effMult = Math.max(0.2, 1 - efficiencyPenalty);
+  const safeTravelMult = Math.max(0.2, Number(travelSpeedMult) || 1);
   const caravanSpeed = UNITS.caravan?.speedKmPerHour ?? 4;
-  const oneWayHours = distanceKm / (caravanSpeed * effMult);
+  const oneWayHours = distanceKm / (caravanSpeed * effMult * safeTravelMult);
   const oneWayTravelMs = Math.max(1000, Math.round(oneWayHours * REAL_MS_PER_INGAME_HOUR));
 
   const unitBulk = RESOURCES[offerId]?.sizeClass ?? 2;
@@ -2197,11 +1662,20 @@ export function groupBuildingRecipesByOutput({
 
   return Array.from(groupsMap.entries()).map(([primaryOutputId, recipes]) => {
     const craftable = recipes.filter(canCraftOne);
-    // When multiple variants are craftable (e.g., Ore vs Nuggets), prefer more efficient later-age/ore variant.
-    const preferredCraftable =
-      craftable.find((r) => Object.keys(r.inputs).some((id) => id.endsWith('_ore'))) ?? craftable[0];
-
-    const activeRecipe = preferredCraftable ?? recipes[0];
+    const scoreVariant = (r) => {
+      const keys = Object.keys(r.inputs ?? {});
+      let score = 0;
+      if (keys.some((id) => id.endsWith('_ore'))) score += 100;
+      if (keys.includes('coal')) score += 50;
+      else if (keys.includes('charcoal')) score += 30;
+      else if (keys.includes('wood_logs')) score += 20;
+      else if (keys.includes('sticks')) score += 10;
+      if (keys.includes('tree_bark')) score += 15;
+      if (keys.includes('flax')) score += 15;
+      return score;
+    };
+    const sortedCraftable = [...craftable].sort((a, b) => scoreVariant(b) - scoreVariant(a));
+    const activeRecipe = sortedCraftable[0] ?? recipes[0];
     return {
       primaryOutputId,
       outputName: RESOURCES[primaryOutputId]?.name ?? activeRecipe.name,
@@ -2212,22 +1686,30 @@ export function groupBuildingRecipesByOutput({
   });
 }
 
+/** Building IDs whose unlocked recipes can be automated in Windmills and Watermills (excludes Foundry). */
+export const MILL_ALLOWED_RECIPE_BUILDINGS = Object.freeze(['firepit', 'workshop', 'kiln']);
+
 /**
  * Returns the production speed multiplier for a Windmill (50%..150% scaled linearly across
  * buildable elevation [SEA_LEVEL, MOUNTAIN_LEVEL]) or Watermill (stable 100%).
  *
  * @param {{ buildingId: string }} building
  * @param {{ elevation?: number } | null} tile
- * @returns {number} Multiplier in [0.5, 1.5].
+ * @param {object} [climateModifiers={}]
+ * @returns {number} Multiplier.
  */
-export function getMillEfficiencyMultiplier(building, tile) {
+export function getMillEfficiencyMultiplier(building, tile, climateModifiers = {}) {
   if (!building) return 1.0;
-  if (building.buildingId === 'watermill') return 1.0;
+  if (building.buildingId === 'watermill') {
+    const climateMult = climateModifiers?.watermillSpeedMult ?? 1;
+    return Math.round(1.0 * climateMult * 1000) / 1000;
+  }
   if (building.buildingId === 'windmill') {
     const elev = Number(tile?.elevation ?? ELEVATION_BANDS.SEA_LEVEL);
     const span = Math.max(0.01, ELEVATION_BANDS.MOUNTAIN_LEVEL - ELEVATION_BANDS.SEA_LEVEL);
     const t = Math.max(0, Math.min(1, (elev - ELEVATION_BANDS.SEA_LEVEL) / span));
-    return Math.round((0.5 + t * 1.0) * 1000) / 1000;
+    const climateMult = climateModifiers?.windmillSpeedMult ?? 1;
+    return Math.round((0.5 + t * 1.0) * climateMult * 1000) / 1000;
   }
   return 1.0;
 }
@@ -2236,7 +1718,7 @@ export function getMillEfficiencyMultiplier(building, tile) {
  * Returns the number of automatic recipe slots unlocked by a Windmill or Watermill (1 per level).
  *
  * @param {{ buildingId?: string, level?: number }} building
- * @returns {number} Slot count (1..3).
+ * @returns {number} Slot count (1..5).
  */
 export function getMillSlotCount(building) {
   const def = building ? BUILDINGS[building.buildingId] : null;
@@ -2246,17 +1728,11 @@ export function getMillSlotCount(building) {
 
 /**
  * Advances lazy automated crafting inside active Windmills and Watermills across `deltaVirtualMs`.
- * Each Mill crafts only 1 recipe item at a time, rotating through configured `autoRecipes` slots
- * (`1..maxLevel`) and deducting 1 batch of inputs upfront when each single craft begins.
+ * Mills auto-craft any unlocked recipe from `firepit`, `workshop`, or `kiln` (never `foundry`),
+ * applying multiplicative Tier/Capital speed scaling and climate event modifiers.
  *
  * @param {object} params
- * @returns {{
- *   inventory: Record<string, number>,
- *   water: number,
- *   craftedCounts: Record<string, number>,
- *   autoCraftCarry: Record<string, { activeRecipeId: string | null, slotIndex: number, progress: number }>,
- *   craftedBatches: Array<{ recipeId: string, count: number }>,
- * }} Updated state after executing completed Mill crafts.
+ * @returns {object} Updated state after executing completed Mill crafts.
  */
 export function advanceMillAutoCrafting({
   buildings = [],
@@ -2268,6 +1744,8 @@ export function advanceMillAutoCrafting({
   autoCraftCarry = {},
   deltaVirtualMs = 0,
   efficiencyPenalty = 0,
+  isCapital = false,
+  climateModifiers = {},
 }) {
   if (deltaVirtualMs <= 0) {
     return { inventory, water, craftedCounts, autoCraftCarry, craftedBatches: [] };
@@ -2284,11 +1762,12 @@ export function advanceMillAutoCrafting({
   const nextCarry = { ...autoCraftCarry };
   const batchCounts = new Map();
 
-  const maxStorage = calculateStorageCapacity(buildings, nextInventory).totalCapacity;
+  const maxStorage = calculateStorageCapacity(buildings).totalCapacity;
   let usedStorage = calculateStorageUsed(nextInventory);
 
   const canStartRecipe = (recipe) => {
     if (!recipe) return false;
+    if (!MILL_ALLOWED_RECIPE_BUILDINGS.includes(recipe.buildingId)) return false;
     if (recipe.requiredTech && !unlockedSet.has(recipe.requiredTech)) return false;
     const wCost = recipe.waterCostBowls ?? 0;
     if (nextWater < wCost) return false;
@@ -2310,13 +1789,16 @@ export function advanceMillAutoCrafting({
 
   for (const bld of buildings ?? []) {
     if (bld.status && bld.status !== 'active') continue;
+    const def = BUILDINGS[bld.buildingId];
     const slotCount = getMillSlotCount(bld);
-    if (slotCount <= 0) continue;
+    if (slotCount <= 0 || !def) continue;
     const conditionMult = Math.max(0, Math.min(1, (bld.condition ?? 100) / 100));
     if (conditionMult <= 0) continue;
 
     const tile = territory?.tiles?.[bld.y * size + bld.x];
-    const millEff = getMillEfficiencyMultiplier(bld, tile);
+    const millEff = getMillEfficiencyMultiplier(bld, tile, climateModifiers);
+    const bldTier = bld.tier ?? def.tier;
+    const minMillTier = def.tier ?? 4;
     const assigned = Array.isArray(bld.autoRecipes) ? bld.autoRecipes.slice(0, slotCount) : [];
 
     const prevEntry = nextCarry[bld.instanceId];
@@ -2350,7 +1832,6 @@ export function advanceMillAutoCrafting({
         }
         if (!pickedRecipe) break;
 
-        // Deduct 1 batch of inputs upfront when the single active Mill craft begins.
         const wCost = pickedRecipe.waterCostBowls ?? 0;
         nextWater -= wCost;
         for (const [id, q] of Object.entries(pickedRecipe.inputs ?? {})) {
@@ -2370,7 +1851,17 @@ export function advanceMillAutoCrafting({
         continue;
       }
 
-      const hoursToFinish = Math.max(0, (1 - millState.progress) * activeRecipe.craftTimeHours);
+      const scaledCraftHours = Math.max(
+        0.05,
+        calculateScaledActionHours({
+          baseHours: activeRecipe.craftTimeHours,
+          buildingTier: bldTier,
+          minTier: minMillTier,
+          buildingLevel: 1,
+          isCapital,
+        }),
+      );
+      const hoursToFinish = Math.max(0, (1 - millState.progress) * scaledCraftHours);
       if (remainingHours + 1e-9 >= hoursToFinish) {
         remainingHours = Math.max(0, remainingHours - hoursToFinish);
         for (const [id, q] of Object.entries(activeRecipe.outputs ?? {})) {
@@ -2385,7 +1876,7 @@ export function advanceMillAutoCrafting({
         millState.activeRecipeId = null;
         millState.progress = 0;
       } else {
-        millState.progress += remainingHours / activeRecipe.craftTimeHours;
+        millState.progress += remainingHours / scaledCraftHours;
         remainingHours = 0;
       }
     }
@@ -2695,6 +2186,7 @@ export function resolveObeliskExpedition({
   units = {},
   unitTiers = {},
   unitMythicSteels = {},
+  unlockedTechs = [],
   unlockedBlueprints = [],
   rng,
 }) {
@@ -2783,14 +2275,13 @@ export function resolveObeliskExpedition({
   }
 
   let blueprintDropped = null;
-  const unlockedSet = new Set(unlockedBlueprints ?? []);
-  if (
-    depth.blueprintId &&
-    OBELISK_BLUEPRINT_IDS.includes(depth.blueprintId) &&
-    !unlockedSet.has(depth.blueprintId)
-  ) {
+  const unlockedTechSet = new Set([...(unlockedTechs ?? []), ...(unlockedBlueprints ?? [])]);
+  const remainingObeliskTechs = ACADEMY_BALANCE.obelisk.pool.filter(
+    (tId) => !unlockedTechSet.has(tId),
+  );
+  if (depth.blueprintItemId && remainingObeliskTechs.length > 0) {
     if (typeof rng !== 'function' || rng() < depth.blueprintDropChance) {
-      blueprintDropped = depth.blueprintId;
+      blueprintDropped = depth.blueprintItemId;
     }
   }
 
@@ -2919,4 +2410,96 @@ export function calculateSendResourcesPlan({
       returnsAtMs: plan.arrivesAtMs + plan.oneWayTravelMs,
     },
   };
+}
+
+/**
+ * Evaluates mystery blueprint decryption options available inside an active `Academy`.
+ * Players cannot see which hidden tech a blueprint holds until decryption completes.
+ *
+ * @param {object} params
+ * @returns {Array<{
+ *   poolKey: 'ruin' | 'obelisk',
+ *   label: string,
+ *   itemId: string,
+ *   ownedCount: number,
+ *   remainingCount: number,
+ *   cost: Record<string, number>,
+ *   researchTimeHours: number,
+ *   canResearch: boolean,
+ *   reason: string | null,
+ * }>}
+ */
+export function getAcademyBlueprintOptions({
+  academyBuilding,
+  inventory = {},
+  unlockedTechs = [],
+  tasks = [],
+  isCapital = false,
+}) {
+  const unlockedSet = new Set(unlockedTechs ?? []);
+  const academyTier = academyBuilding?.tier ?? 3;
+  const isActive = academyBuilding && (!academyBuilding.status || academyBuilding.status === 'active');
+
+  return Object.values(ACADEMY_BALANCE).map((spec) => {
+    const remainingPool = spec.pool.filter((tId) => !unlockedSet.has(tId));
+    const ownedCount = Math.max(0, Math.floor(inventory?.[spec.itemId] ?? 0));
+    const queuedPool = (tasks ?? []).filter(
+      (t) =>
+        t.kind === 'academy_blueprint' &&
+        !t.resolvedBlueprint &&
+        t.poolKey === spec.key,
+    ).length;
+    const effectiveRemaining = Math.max(0, remainingPool.length - queuedPool);
+    const researchTimeHours = calculateScaledActionHours({
+      baseHours: spec.researchTimeHours,
+      buildingTier: academyTier,
+      minTier: spec.minAcademyTier,
+      buildingLevel: 1,
+      isCapital,
+    });
+    const hasMats = Object.entries(spec.cost).every(([id, q]) => (inventory?.[id] ?? 0) >= q);
+
+    let reason = null;
+    if (!isActive) {
+      reason = 'Academy is under construction.';
+    } else if (academyTier < spec.minAcademyTier) {
+      reason = `Requires Academy Tier ${spec.minAcademyTier}.`;
+    } else if ((spec.requiredTechs ?? []).some((t) => !unlockedSet.has(t))) {
+      reason = `Requires: ${spec.requiredTechs.join(', ')}.`;
+    } else if (effectiveRemaining <= 0) {
+      reason = 'All blueprints in this pool are already unlocked.';
+    } else if (ownedCount <= 0) {
+      reason = `Requires 1 ${RESOURCES[spec.itemId]?.name ?? spec.itemId}.`;
+    } else if (!hasMats) {
+      reason = 'Insufficient decryption materials.';
+    }
+
+    return {
+      poolKey: spec.key,
+      label: spec.label,
+      itemId: spec.itemId,
+      ownedCount,
+      remainingCount: effectiveRemaining,
+      cost: spec.cost,
+      researchTimeHours,
+      canResearch: reason === null,
+      reason,
+    };
+  });
+}
+
+/**
+ * Deterministically unlocks 1 undiscovered hidden technology from the target Academy pool.
+ *
+ * @param {object} params
+ * @returns {string | null} Unlocked techId, or null if pool exhausted.
+ */
+export function resolveAcademyBlueprintUnlock({ poolKey, unlockedTechs = [], rng }) {
+  const spec = ACADEMY_BALANCE[poolKey];
+  if (!spec) return null;
+  const unlockedSet = new Set(unlockedTechs ?? []);
+  const remaining = spec.pool.filter((tId) => !unlockedSet.has(tId));
+  if (remaining.length === 0) return null;
+  const idx = typeof rng === 'function' ? Math.floor(rng() * remaining.length) : 0;
+  return remaining[idx] ?? remaining[0];
 }

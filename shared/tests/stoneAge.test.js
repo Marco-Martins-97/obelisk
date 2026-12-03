@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  BLUEPRINTS,
   BUILDING_LIST,
   BUILDINGS,
   CITY_SIZE_BY_MAIN_TIER,
@@ -13,7 +12,6 @@ import {
   HOURS_PER_INGAME_DAY,
   LIVESTOCK,
   MYTHIC_STEEL_SPECS,
-  OBELISK_BLUEPRINT_IDS,
   OBELISK_DEPTHS,
   ORES,
   PANNABLE_ORE_NUGGETS,
@@ -22,7 +20,6 @@ import {
   RECIPES,
   RESOURCES,
   ROCK_TYPES,
-  RUIN_BLUEPRINT_IDS,
   SIZE_CLASSES,
   STARTER_INVENTORY,
   STARTER_UNLOCKED_TECHS,
@@ -147,12 +144,12 @@ describe('Stone Age templates, starter pools & linear sizeClass', () => {
 
     expect(RESOURCES.straw.sizeClass).toBe(2);
     expect(RESOURCES.cooked_fish.edible).toBe(true);
-    expect(calculateStorageUsed(STARTER_INVENTORY)).toBe(60);
+    expect(calculateStorageUsed(STARTER_INVENTORY)).toBe(68);
     expect(calculateTotalStoredFood(STARTER_INVENTORY)).toBe(5);
     expect(STARTER_VILLAGE_POOLS.storageCapacity).toBe(250);
-    expect(BUILDINGS.main.storageBonusPerLevel).toBe(250);
-    expect(STARTER_VILLAGE_POOLS.water).toBe(5);
-    expect(STARTER_VILLAGE_POOLS.waterCapacity).toBe(10);
+    expect(BUILDINGS.main.storageBonusPerLevel).toBe(0);
+    expect(STARTER_VILLAGE_POOLS.water).toBe(10);
+    expect(STARTER_VILLAGE_POOLS.waterCapacity).toBe(25);
   });
 
   it('excludes flux, coal, and salt from pannable river/lake ore nuggets while placing salt in limestone/shale', () => {
@@ -165,10 +162,9 @@ describe('Stone Age templates, starter pools & linear sizeClass', () => {
     expect(ROCK_TYPES.find((r) => r.id === 'shale').ores).toContain('salt');
   });
 
-  it('balances Firepit + House starter costs cleanly against starter inventory', () => {
-    // 10 sticks, 10 pelts, 5 small_stones can pay Firepit + stick/pelt share of House (needs 4 straw).
-    const combinedSticks = BUILDINGS.firepit.cost.sticks + BUILDINGS.house.cost.sticks;
-    expect(combinedSticks).toBeLessThanOrEqual(STARTER_INVENTORY.sticks);
+  it('balances starter Firepit costs cleanly against starter inventory (House pre-built at spawn)', () => {
+    // 10 sticks, 5 small_stones can pay Firepit cleanly while starter House/Barracks/Warehouse/Cistern are pre-built.
+    expect(BUILDINGS.firepit.cost.sticks).toBeLessThanOrEqual(STARTER_INVENTORY.sticks);
     expect(BUILDINGS.firepit.cost.small_stones).toBeLessThanOrEqual(STARTER_INVENTORY.small_stones);
     expect(BUILDINGS.house.cost.pelts).toBeLessThanOrEqual(STARTER_INVENTORY.pelts);
     expect(BUILDINGS.house.cost.straw).toBe(4);
@@ -314,7 +310,7 @@ describe('Technology tree triggers, tool modifiers & Main Tier/Level Age control
       direction: 'upgrade',
       isFree: false,
       cost: BUILDINGS.main.tierUpgrades[2].cost,
-      buildTimeHours: 4.0,
+      buildTimeHours: 2.0,
       targetAge: 'copper',
     });
     expect(allowedUpgrade.cost.copper_ingot).toBeUndefined();
@@ -370,7 +366,10 @@ describe('6x calendar, continuous day/night cycle & popUsed survival', () => {
   });
 
   it('scales population capacity by level and drains food/water by popUsed', () => {
-    const spawnBuildings = [{ buildingId: 'main', level: 1, status: 'active' }];
+    const spawnBuildings = [
+      { buildingId: 'main', level: 1, status: 'active' },
+      { buildingId: 'house', level: 1, status: 'active' },
+    ];
     expect(calculateMaxPopulation(spawnBuildings)).toBe(10);
     expect(calculatePopUsed({ units: {}, buildings: spawnBuildings })).toBe(0);
 
@@ -381,7 +380,7 @@ describe('6x calendar, continuous day/night cycle & popUsed survival', () => {
       elapsedDays: 3,
     });
     expect(spawnSurvival.foodRemaining).toBe(5);
-    expect(spawnSurvival.waterRemaining).toBe(5);
+    expect(spawnSurvival.waterRemaining).toBe(10);
 
     const activeVillage = [
       { buildingId: 'main', level: 1, status: 'active' },
@@ -389,21 +388,21 @@ describe('6x calendar, continuous day/night cycle & popUsed survival', () => {
       { buildingId: 'house', level: 2, status: 'active' },
       { buildingId: 'house', level: 1, status: 'constructing' },
     ];
-    expect(calculateMaxPopulation(activeVillage)).toBe(30);
+    expect(calculateMaxPopulation(activeVillage)).toBe(16);
 
-    // 1 Firepit worker + 6 trained units = 7 popUsed -> consumes 7 food + 7 water/day.
+    // 0 T1 workers + 6 trained units = 6 popUsed -> consumes 6 food + 6 water/day.
     const popUsed = calculatePopUsed({
       units: { gatherer: 3, hunter: 2, builder: 1 },
       buildings: activeVillage,
     });
-    expect(popUsed).toBe(7);
+    expect(popUsed).toBe(6);
 
-    const deficitRun = calculateDailySurvival({ popUsed, food: 5, water: 10, elapsedDays: 1 });
+    const deficitRun = calculateDailySurvival({ popUsed, food: 4, water: 10, elapsedDays: 1 });
     expect(deficitRun).toMatchObject({
-      foodNeeded: 7,
-      waterNeeded: 7,
+      foodNeeded: 6,
+      waterNeeded: 6,
       foodRemaining: 0,
-      waterRemaining: 3,
+      waterRemaining: 4,
       foodDeficit: 2,
       waterDeficit: 0,
       isStarving: true,
@@ -420,7 +419,7 @@ describe('500m tile distance & round-trip action timers', () => {
     expect(UNITS.hunter.speedKmPerHour).toBe(6);
     expect(calculateTileDistanceKm({ x: 12, y: 12 }, { x: 16, y: 12 })).toBe(2);
 
-    // 2 km at 4 km/h = 0.5 in-game hours one-way; Firepit build = 1.5h; total round trip = 2.5h.
+    // 2 km at 4 km/h = 0.5 in-game hours one-way; Firepit build = 0.75h; total round trip = 1.75h.
     const timing = calculateBuildTimestamps({
       from: { x: 12, y: 12 },
       to: { x: 16, y: 12 },
@@ -429,10 +428,10 @@ describe('500m tile distance & round-trip action timers', () => {
     });
 
     expect(timing.oneWayTravelMs).toBe(0.5 * REAL_MS_PER_INGAME_HOUR);
-    expect(timing.buildMs).toBe(1.5 * REAL_MS_PER_INGAME_HOUR);
+    expect(timing.buildMs).toBe(0.75 * REAL_MS_PER_INGAME_HOUR);
     expect(timing.arrivesAtMs).toBe(1_000 + 0.5 * REAL_MS_PER_INGAME_HOUR);
-    expect(timing.completedAtMs).toBe(1_000 + 2.0 * REAL_MS_PER_INGAME_HOUR);
-    expect(timing.builderAvailableAtMs).toBe(1_000 + 2.5 * REAL_MS_PER_INGAME_HOUR);
+    expect(timing.completedAtMs).toBe(1_000 + 1.25 * REAL_MS_PER_INGAME_HOUR);
+    expect(timing.builderAvailableAtMs).toBe(1_000 + 1.75 * REAL_MS_PER_INGAME_HOUR);
   });
 
   it('computes gatherer/hunter round-trip timestamps', () => {
@@ -551,7 +550,7 @@ describe('Probabilistic tile yields, collect_water & biome classification', () =
     expect(fieldItems.has('roots')).toBe(true);
     expect(RESOURCES.roots.edible).toBe(true);
     expect(RESOURCES.roots.foodValue).toBe(1);
-    expect(CROPS.flax.seedItemId).toBe('roots');
+    expect(CROPS.flax.seedItemId).toBe('flax');
     expect(CROPS.vegetables.seedItemId).toBe('roots');
 
     const waterDrops = new Set();
@@ -673,9 +672,9 @@ describe('7x7 starter fog, 3x3 border expansion & Continent ring unlock', () => 
   });
 
   it('picks a deterministic buildable starter tile in the 30%..70% central N-S band and computes explored bounds', () => {
-    expect(UNITS.gatherer.trainingTimeHours).toBe(0.05);
-    expect(UNITS.hunter.trainingTimeHours).toBe(0.05);
-    expect(UNITS.builder.trainingTimeHours).toBe(0.05);
+    expect(UNITS.gatherer.trainingTimeHours).toBe(0.15);
+    expect(UNITS.hunter.trainingTimeHours).toBe(0.2);
+    expect(UNITS.builder.trainingTimeHours).toBe(0.15);
 
     const continent = generateContinent('spawn-test-seed', { size: 40 });
     const spawnA = pickStarterSpawnTile(continent, 'spawn-test-seed');
@@ -701,21 +700,21 @@ describe('7x7 starter fog, 3x3 border expansion & Continent ring unlock', () => 
 });
 
 describe('Storage pooling (M1), FEFO auto-eating (C1), fractional spoilage (S1), Salt/Drying & 5-stage debuffs', () => {
-  it('pools storage across active Main + Warehouses and supports future preserved storage multipliers', () => {
+  it('pools storage across active Warehouses and supports future preserved storage multipliers', () => {
     const cap = calculateStorageCapacity([
-      { buildingId: 'main', level: 2, status: 'active' },
-      { buildingId: 'warehouse', level: 2, status: 'active' },
-      { buildingId: 'warehouse', level: 1, status: 'constructing' },
+      { buildingId: 'main', level: 1, status: 'active' },
+      { buildingId: 'warehouse', tier: 1, level: 2, status: 'active' },
+      { buildingId: 'warehouse', tier: 1, level: 1, status: 'constructing' },
     ]);
     expect(cap).toEqual({
-      generalCapacity: 1000,
+      generalCapacity: 438,
       preservedFoodCapacity: 0,
-      totalCapacity: 1000,
+      totalCapacity: 438,
       preservedSpoilageMultiplier: 1,
     });
 
     expect(BUILDINGS.warehouse.requiredTechs).toEqual([]);
-    expect(BUILDINGS.warehouse.cost).toEqual({ sticks: 8, pelts: 4, straw: 6 });
+    expect(BUILDINGS.warehouse.cost).toEqual({ sticks: 8, small_stones: 4, straw: 6, pelts: 2 });
     expect(getBuildingTierConfig('firepit', 1).maxLevel).toBe(1);
     expect(getBuildingTierConfig('firepit', 2).name).toBe('Hearth & Drying Rack');
     expect(RECIPES.boil_salt.waterCostBowls).toBe(10);
@@ -764,9 +763,9 @@ describe('Storage pooling (M1), FEFO auto-eating (C1), fractional spoilage (S1),
       spoilageCarry: {},
       elapsedDays: 1,
     });
-    // berries: 2 * 0.25 = 0.50 -> 0 lost, carry 0.5; fish: 10 * 0.5 = 5 -> 5 lost, carry 0.
+    // berries: 2 * 0.22 = 0.44 -> 0 lost, carry 0.44; fish: 10 * 0.5 = 5 -> 5 lost, carry 0.
     expect(day1.inventory).toEqual({ berries: 2, fish: 5 });
-    expect(day1.spoilageCarry).toEqual({ berries: 0.5 });
+    expect(day1.spoilageCarry).toEqual({ berries: 0.44 });
     expect(day1.spoiled).toEqual({ fish: 5 });
 
     const day2 = applyDailySpoilage({
@@ -774,10 +773,10 @@ describe('Storage pooling (M1), FEFO auto-eating (C1), fractional spoilage (S1),
       spoilageCarry: day1.spoilageCarry,
       elapsedDays: 1,
     });
-    // berries: 0.5 + 2*0.25 = 1.0 -> 1 lost, carry 0; fish: 5*0.5 = 2.5 -> 2 lost, carry 0.5.
-    expect(day2.inventory).toEqual({ berries: 1, fish: 3 });
-    expect(day2.spoilageCarry).toEqual({ fish: 0.5 });
-    expect(day2.spoiled).toEqual({ berries: 1, fish: 2 });
+    // berries: 0.44 + 2*0.22 = 0.88 -> 0 lost, carry 0.88; fish: 5*0.5 = 2.5 -> 2 lost, carry 0.5.
+    expect(day2.inventory).toEqual({ berries: 2, fish: 3 });
+    expect(day2.spoilageCarry).toEqual({ berries: 0.88, fish: 0.5 });
+    expect(day2.spoiled).toEqual({ fish: 2 });
   });
 
   it('progresses 5 starvation debuff stages, reaches abandoned at 0 maxPop, and recovers when fed', () => {
@@ -865,16 +864,20 @@ describe('Storage pooling (M1), FEFO auto-eating (C1), fractional spoilage (S1),
     expect(sickWater.waterBowls).toBe(2);
   });
 
-  it('uses basic materials for Main/House/Warehouse, scales Main water capacity by level, and trims starved units evenly', () => {
+  it('uses basic materials for Main/House/Warehouse, scales Cistern water capacity by level, and trims starved units evenly', () => {
     for (const id of ['main', 'house', 'warehouse']) {
-      expect(Object.keys(BUILDINGS[id].cost).every((res) => ['sticks', 'pelts', 'straw'].includes(res))).toBe(true);
+      expect(
+        Object.keys(BUILDINGS[id].cost).every((res) =>
+          ['sticks', 'pelts', 'straw', 'reeds', 'small_stones'].includes(res),
+        ),
+      ).toBe(true);
     }
     expect(BUILDINGS.firepit.cost.small_stones).toBeGreaterThan(0);
     expect(BUILDINGS.kiln.cost.small_stones).toBeGreaterThan(0);
 
-    expect(calculateWaterCapacity([{ buildingId: 'main', level: 1, status: 'active' }])).toBe(10);
-    expect(calculateWaterCapacity([{ buildingId: 'main', level: 2, status: 'active' }])).toBe(25);
-    expect(calculateWaterCapacity([{ buildingId: 'main', level: 3, status: 'active' }])).toBe(50);
+    expect(calculateWaterCapacity([{ buildingId: 'cistern', tier: 1, level: 1, status: 'active' }])).toBe(25);
+    expect(calculateWaterCapacity([{ buildingId: 'cistern', tier: 1, level: 2, status: 'active' }])).toBe(42);
+    expect(calculateWaterCapacity([{ buildingId: 'cistern', tier: 1, level: 3, status: 'active' }])).toBe(58);
 
     // Highest-pop equal casualty splitting matching exact multi-day progression and whole-unit kills.
     const seq1 = trimUnitsBalanced({ gatherer: 13, hunter: 7, builder: 2 }, 4);
@@ -898,15 +901,15 @@ describe('Storage pooling (M1), FEFO auto-eating (C1), fractional spoilage (S1),
 
 describe('Stage 4 Copper Age: Smithy tools, fractional Tier scaling, auto-production, farming, livestock & expeditions', () => {
   it('enforces fractional tier-to-level cap (< next tier base) and Tier upgrade Lv 1 reset rule', () => {
-    const mainBases = BUILDINGS.main.storageTierBases; // { 1: 250, 2: 1000, 3: 5000 }
-    expect(calculateTierLevelValue(mainBases, 1, 1, 3)).toBe(250);
-    expect(calculateTierLevelValue(mainBases, 1, 2, 3)).toBe(500);
-    expect(calculateTierLevelValue(mainBases, 1, 3, 3)).toBe(750);
-    expect(calculateTierLevelValue(mainBases, 1, 3, 3)).toBeLessThan(1000);
-    expect(calculateTierLevelValue(mainBases, 2, 1, 3)).toBe(1000);
-    expect(calculateTierLevelValue(mainBases, 2, 3, 3)).toBeLessThan(5000);
+    const whBases = BUILDINGS.warehouse.storageTierBases; // { 1: 250, 2: 1000, 3: 5000 }
+    expect(calculateTierLevelValue(whBases, 1, 1, 3)).toBe(250);
+    expect(calculateTierLevelValue(whBases, 1, 2, 3)).toBe(500);
+    expect(calculateTierLevelValue(whBases, 1, 3, 3)).toBe(750);
+    expect(calculateTierLevelValue(whBases, 1, 3, 3)).toBeLessThan(1000);
+    expect(calculateTierLevelValue(whBases, 2, 1, 3)).toBe(1000);
+    expect(calculateTierLevelValue(whBases, 2, 3, 3)).toBeLessThan(5000);
     // Even if maxLevel is raised to 10, level 10 of Tier 1 stays strictly < Tier 2 base (1000).
-    expect(calculateTierLevelValue(mainBases, 1, 10, 10)).toBeLessThan(1000);
+    expect(calculateTierLevelValue(whBases, 1, 10, 10)).toBeLessThan(1000);
 
     // Building at maxLevel (3) upgrades to Tier 2 (resetting to Lv 1) only when Main >= Tier 2.
     const lockedTier = getBuildingTierUpgradeRule({
@@ -922,13 +925,13 @@ describe('Stage 4 Copper Age: Smithy tools, fractional Tier scaling, auto-produc
     expect(readyTier.allowed).toBe(true);
     expect(readyTier.targetTier).toBe(2);
 
-    // Tier 2 House Lv 1 starts at 40 maxPop (strictly above Tier 1 Lv 3 = 30).
-    expect(calculateMaxPopulation([{ buildingId: 'house', tier: 1, level: 3, status: 'active' }])).toBe(30);
+    // Tier 2 House Lv 1 starts at 40 maxPop (strictly above Tier 1 Lv 5 = 34).
+    expect(calculateMaxPopulation([{ buildingId: 'house', tier: 1, level: 5, status: 'active' }])).toBe(34);
     expect(calculateMaxPopulation([{ buildingId: 'house', tier: 2, level: 1, status: 'active' }])).toBe(40);
   });
 
   it('provides Smithy with build cost, 6 Stone/Bone -> 6 Copper tool branches, 1-pop Scouts/Caravans, Wall bonus & Bronze trigger', () => {
-    expect(BUILDINGS.smithy.cost).toEqual({ sticks: 8, small_stones: 6, clay: 4, pelts: 2 });
+    expect(BUILDINGS.smithy.cost).toEqual({ sticks: 10, small_stones: 8, clay: 6, copper_ingot: 1 });
     expect(TECHNOLOGIES.bone_pickaxe.cost).toEqual({ bones: 2, sticks: 3 });
     expect(TECHNOLOGIES.copper_pickaxe.prerequisites).toEqual(['bone_pickaxe']);
     expect(UNITS.scout.popCost).toBe(1);
@@ -980,12 +983,12 @@ describe('Stage 4 Copper Age: Smithy tools, fractional Tier scaling, auto-produc
     };
 
     const rates = getBuildingDailyProduction({ building: bldMine, tile: richTile });
-    // copper 0.8 * 40 = 32/day; tin 0.4 * 40 = 16/day; gold < 0.05 skipped.
-    expect(rates.find((r) => r.oreId === 'copper').ratePerDay).toBe(32);
-    expect(rates.find((r) => r.oreId === 'tin').ratePerDay).toBe(16);
+    // Richness weights proportional across ores capped at sumMean = 1.0 -> copper 26.67/day, tin 13.33/day; gold < 0.05 skipped.
+    expect(rates.find((r) => r.oreId === 'copper').ratePerDay).toBeCloseTo(26.67, 1);
+    expect(rates.find((r) => r.oreId === 'tin').ratePerDay).toBeCloseTo(13.33, 1);
     expect(rates.find((r) => r.oreId === 'gold')).toBeUndefined();
 
-    // Advance 1 full in-game day with Warehouse storage -> harvests 32 copper_ore & 16 tin_ore & deducts deposits.
+    // Advance 1 full in-game day with Warehouse storage -> harvests 26 copper_ore & 13 tin_ore & deducts deposits.
     const sim = advanceContinuousProduction({
       buildings: [{ buildingId: 'warehouse', tier: 2, level: 1, status: 'active' }, bldMine],
       territory: fakeTerritory,
@@ -994,14 +997,14 @@ describe('Stage 4 Copper Age: Smithy tools, fractional Tier scaling, auto-produc
       waterCapacity: 25,
       deltaVirtualMs: REAL_MS_PER_INGAME_DAY,
     });
-    expect(sim.inventory.copper_ore).toBe(32);
-    expect(sim.inventory.tin_ore).toBe(16);
-    expect(sim.tileDetails['11,11'].oreLeft.copper).toBe(80000 - 32);
+    expect(sim.inventory.copper_ore).toBe(26);
+    expect(sim.inventory.tin_ore).toBe(13);
+    expect(sim.tileDetails['11,11'].oreLeft.copper).toBe(80000 - 26);
 
     // Placement checks: Timber Camp fails on non-forest, Clay Pit needs adjacent water.
     expect(validateBuildingPlacement({ buildingId: 'timber_camp', x: 11, y: 11, territory: fakeTerritory }).allowed).toBe(false);
     expect(validateBuildingPlacement({ buildingId: 'clay_pit', x: 11, y: 11, territory: fakeTerritory }).allowed).toBe(true);
-    expect(BUILDINGS.clay_pit.baseDepositAmount).toBe(10000);
+    expect(BUILDINGS.clay_pit.baseDepositAmount).toBe(20000);
   });
 
   it('handles Farmstead vaults, partial 42/64 Crop Fields, Nutrients A/B/C, Orchards & Livestock upkeep', () => {
@@ -1112,31 +1115,29 @@ describe('Stage 4 Copper Age: Smithy tools, fractional Tier scaling, auto-produc
   });
 
   it('computes next-level/tier upgrade previews and aggregated daily village production summaries', () => {
-    const mainPreview = getBuildingUpgradePreview({
-      building: { buildingId: 'main', tier: 1, level: 1 },
+    const whPreview = getBuildingUpgradePreview({
+      building: { buildingId: 'warehouse', tier: 1, level: 1 },
     });
-    expect(mainPreview.nextLevel.targetLevel).toBe(2);
-    expect(mainPreview.nextLevel.summary).toContain('+10 Max Pop');
-    expect(mainPreview.nextLevel.summary).toContain('+250 Storage');
-    expect(mainPreview.nextLevel.summary).toContain('+15 bowls Water Cap');
-    expect(mainPreview.nextTier.summary).toContain('+30 Max Pop');
-    expect(mainPreview.nextTier.summary).toContain('+750 Storage');
+    expect(whPreview.nextLevel.targetLevel).toBe(2);
+    expect(whPreview.nextLevel.summary).toContain('+188 Storage');
+    expect(whPreview.nextTier.summary).toContain('+750 Storage');
 
-    const houseLv3Preview = getBuildingUpgradePreview({
-      building: { buildingId: 'house', tier: 1, level: 3 },
+    const houseLv5Preview = getBuildingUpgradePreview({
+      building: { buildingId: 'house', tier: 1, level: 5 },
     });
-    expect(houseLv3Preview.nextLevel).toBeNull();
-    expect(houseLv3Preview.nextTier.summary).toContain('+10 Max Pop');
+    expect(houseLv5Preview.nextLevel).toBeNull();
+    expect(houseLv5Preview.nextTier.summary).toContain('+6 Max Pop');
 
     const wallUnbuiltPreview = getBuildingUpgradePreview({
       building: { buildingId: 'wall', tier: 2, level: 0 },
     });
-    expect(wallUnbuiltPreview.nextLevel.summary).toContain('+15% Wall Defense');
+    expect(wallUnbuiltPreview.nextLevel.summary).toContain('+15% Protection');
 
     const summary = getVillageDailyProductionSummary({
       buildings: [
         { buildingId: 'well', x: 10, y: 10, tier: 2, level: 1, status: 'active' },
         { buildingId: 'animal_pen', x: 11, y: 10, tier: 2, level: 1, status: 'active' },
+        { buildingId: 'stables', x: 12, y: 10, tier: 2, level: 1, status: 'active' },
       ],
       territory: {
         size: 25,
@@ -1182,14 +1183,14 @@ describe('Stage 4 Copper Age: Smithy tools, fractional Tier scaling, auto-produc
     expect(duringGrace.abandonedByDegradation).toBe(false);
 
     const day4NoWall = advanceDailyBuildingDegradation({ buildings: duringGrace.buildings, elapsedDays: 1 });
-    expect(day4NoWall.buildings[0].condition).toBe(98);
+    expect(day4NoWall.buildings[0].condition).toBe(99);
 
     const day4WithWall = advanceDailyBuildingDegradation({
       buildings: duringGrace.buildings,
       wall: { tier: 2, level: 1 },
       elapsedDays: 1,
     });
-    expect(day4WithWall.buildings[0].condition).toBe(98.3);
+    expect(day4WithWall.buildings[0].condition).toBe(99.15);
 
     const repairOne = calculateBuildingRepairCost(day4NoWall.buildings[0]);
     const repairAll = calculateRepairAllCost(day4NoWall.buildings);
@@ -1198,18 +1199,22 @@ describe('Stage 4 Copper Age: Smithy tools, fractional Tier scaling, auto-produc
 
     const crumbled = advanceDailyBuildingDegradation({
       buildings: duringGrace.buildings,
-      elapsedDays: 45,
+      elapsedDays: 85,
     });
     expect(crumbled.averageCondition).toBeLessThan(20);
     expect(crumbled.abandonedByDegradation).toBe(true);
 
-    // Demolish guards: blocks main, blocks last house under pop load, allows excess empty house.
+    // Demolish guards: blocks main, blocks last house, allows excess empty house.
     expect(canDemolishBuilding({ building: buildings[0], buildings, units: {} }).allowed).toBe(false);
-    expect(canDemolishBuilding({ building: buildings[1], buildings, units: { gatherer: 45 } }).allowed).toBe(false);
-    expect(canDemolishBuilding({ building: buildings[1], buildings, units: { gatherer: 5 } }).allowed).toBe(true);
+    expect(canDemolishBuilding({ building: buildings[1], buildings, units: { gatherer: 5 } }).allowed).toBe(false);
+    const twoHouses = [
+      ...buildings,
+      { instanceId: 'h2', buildingId: 'house', tier: 2, level: 1, status: 'active' },
+    ];
+    expect(canDemolishBuilding({ building: twoHouses[2], buildings: twoHouses, units: { gatherer: 5 } }).allowed).toBe(true);
   });
 
-  it('handles animal slaughter, forest predator wolf/bear encounters, unit costs, grouped crafting & vessels/baskets', () => {
+  it('handles animal slaughter, forest predator wolf/bear encounters, unit costs & grouped crafting', () => {
     const butchered = slaughterLivestock({ animals: { goat: 2, horse: 1 }, animalId: 'goat', count: 1 });
     expect(butchered.slaughtered).toBe(1);
     expect(butchered.animals.goat).toBe(1);
@@ -1217,8 +1222,8 @@ describe('Stage 4 Copper Age: Smithy tools, fractional Tier scaling, auto-produc
 
     expect(getUnitTrainingCost('gatherer', [])).toEqual({});
     expect(getUnitTrainingCost('builder', [])).toEqual({});
-    expect(getUnitTrainingCost('hunter', [])).toEqual({ sticks: 1 });
-    expect(getUnitTrainingCost('hunter', ['stone_tools'])).toEqual({ sticks: 1, small_stones: 1 });
+    expect(getUnitTrainingCost('hunter', [])).toEqual({ sticks: 2 });
+    expect(getUnitTrainingCost('hunter', ['stone_tools'])).toEqual({ sticks: 2, small_stones: 1 });
 
     // Unescorted gatherer encounters predator at <0.14 roll, while hunter slays it for bonus loot.
     const predatorSeq = [0.02, 0.1]; // bear (<0.04) then gatherer casualty (<0.7)
@@ -1237,28 +1242,27 @@ describe('Stage 4 Copper Age: Smithy tools, fractional Tier scaling, auto-produc
     expect(hunterSlay.killedPredator).toBe(true);
     expect(hunterSlay.bonusLoot).toEqual({ meat: 5, bones: 4, pelts: 3 });
 
-    // Woven Basket (+15 bulk) & Clay Vessel (+20 preserved food & +10 water bowls)
+    // Starter Warehouse (+250 bulk) & Cistern (+25 water bowls); removed vessels/baskets do not inflate caps.
     const storageCap = calculateStorageCapacity(
-      [{ buildingId: 'main', tier: 1, level: 1, status: 'active' }],
-      { woven_basket: 2, clay_vessel: 3 },
+      [{ buildingId: 'warehouse', tier: 1, level: 1, status: 'active' }],
+      {},
     );
-    expect(storageCap.generalCapacity).toBe(280);
-    expect(storageCap.preservedFoodCapacity).toBe(60);
-    expect(calculateWaterCapacity([{ buildingId: 'main', tier: 1, level: 1, status: 'active' }], { clay_vessel: 3 })).toBe(40);
+    expect(storageCap.generalCapacity).toBe(250);
+    expect(storageCap.preservedFoodCapacity).toBe(0);
+    expect(calculateWaterCapacity([{ buildingId: 'cistern', tier: 1, level: 1, status: 'active' }], {})).toBe(25);
 
-    // Output-grouped recipes combine alternative smelting variants under 1 button & favor Ore variant when craftable.
-    expect(TECHNOLOGIES.basket_weaving.unlocksRecipe).toBe('craft_woven_basket');
+    // Output-grouped recipes combine alternative smelting variants under 1 button in Foundry.
     expect(TECHNOLOGIES.copper_age.researchMode).toBe('passive');
 
-    const kilnGroups = groupBuildingRecipesByOutput({
-      recipeIds: BUILDINGS.kiln.craftsRecipes,
+    const foundryGroups = groupBuildingRecipesByOutput({
+      recipeIds: BUILDINGS.foundry.craftsRecipes,
       buildingTier: 2,
-      unlockedTechs: ['stone_tools', 'clay_vessels'],
+      unlockedTechs: ['stone_tools'],
       inventory: { copper_ore: 10, copper_nugget: 20, charcoal: 5, coal: 2, clay: 4, sticks: 4 },
     });
-    const copperGroup = kilnGroups.find((g) => g.primaryOutputId === 'copper_ingot');
+    const copperGroup = foundryGroups.find((g) => g.primaryOutputId === 'copper_ingot');
     expect(copperGroup.recipes).toHaveLength(3);
-    expect(copperGroup.activeRecipe.id).toBe('smelt_copper_ore');
+    expect(copperGroup.activeRecipe.id).toBe('smelt_copper_ore_coal');
   });
 
   it('implements multi-tier building evolution, Watchtower 3x3 aura, Option B Refits, Leather/Tools, Ships & Caravan Trade', () => {
@@ -1322,7 +1326,7 @@ describe('Stage 4 Copper Age: Smithy tools, fractional Tier scaling, auto-produc
     });
     expect(earlyTierRule.allowed).toBe(true);
     expect(earlyTierRule.targetName).toBe('Brick Kiln');
-    expect(earlyTierRule.cost.wood_logs).toBe(6);
+    expect(earlyTierRule.cost.wood_logs).toBe(10);
 
     const lockedMainTierRule = getBuildingTierUpgradeRule({
       building: { buildingId: 'kiln', tier: 1, level: 1, status: 'active' },
@@ -1331,7 +1335,7 @@ describe('Stage 4 Copper Age: Smithy tools, fractional Tier scaling, auto-produc
     expect(lockedMainTierRule.allowed).toBe(false);
     expect(lockedMainTierRule.targetName).toBe('Brick Kiln');
     expect(lockedMainTierRule.reason).toBe('Requires Main Tier 2.');
-    expect(lockedMainTierRule.cost.wood_logs).toBe(6);
+    expect(lockedMainTierRule.cost.wood_logs).toBe(10);
 
     expect(
       getBuildingTierUpgradeRule({
@@ -1377,7 +1381,7 @@ describe('Stage 4 Copper Age: Smithy tools, fractional Tier scaling, auto-produc
       water: 10,
     });
     const leatherGroup = workshopGroups.find((g) => g.primaryOutputId === 'leather');
-    expect(leatherGroup.recipes).toHaveLength(2);
+    expect(leatherGroup.recipes).toHaveLength(3);
 
     // Option B Barracks batch refit calculates delta cost * count cleanly.
     const refitLocked = getUnitRefitRule({
@@ -1395,10 +1399,10 @@ describe('Stage 4 Copper Age: Smithy tools, fractional Tier scaling, auto-produc
       currentCount: 5,
       currentUnitTier: 2,
       unlockedTechs: ['stone_spear', 'bronze_spear', 'bronze_armor'],
-      inventory: { bronze_ingot: 5 },
+      inventory: { bronze_ingot: 10, leather: 5, wool: 5 },
     });
     expect(refitReady.allowed).toBe(true);
-    expect(refitReady.cost).toEqual({ bronze_ingot: 5 });
+    expect(refitReady.cost).toEqual({ bronze_ingot: 10, leather: 5, wool: 5 });
     expect(getUnitTrainingCost('spearman', ['stone_spear', 'bronze_spear', 'bronze_armor'], { spearman: 3 })).toEqual(
       UNITS.spearman.tier3TrainingCost,
     );
@@ -1461,9 +1465,9 @@ describe('Stage 4 Copper Age: Smithy tools, fractional Tier scaling, auto-produc
       straw: harvest.secondaryQty,
     });
 
-    expect(UNITS.gatherer.trainingTimeHours).toBe(0.05);
-    expect(UNITS.hunter.trainingTimeHours).toBe(0.05);
-    expect(UNITS.builder.trainingTimeHours).toBe(0.05);
+    expect(UNITS.gatherer.trainingTimeHours).toBe(0.15);
+    expect(UNITS.hunter.trainingTimeHours).toBe(0.2);
+    expect(UNITS.builder.trainingTimeHours).toBe(0.15);
     expect(UNITS.transport_ship.trainingTimeHours).toBeGreaterThan(UNITS.spearman.trainingTimeHours);
 
     expect(
@@ -1514,14 +1518,16 @@ describe('Stage 4 Copper Age: Smithy tools, fractional Tier scaling, auto-produc
   });
 
   it('scales dynamic City footprint by Main Tier and scopes City Wall protection to active city tiles', () => {
-    expect(CITY_SIZE_BY_MAIN_TIER).toEqual({ 1: 0, 2: 1, 3: 3, 4: 5, 5: 7 });
+    expect(CITY_SIZE_BY_MAIN_TIER).toEqual({ 1: 1, 2: 5, 3: 9, 4: 13, 5: 21 });
 
-    expect(isTileInCityZone({ x: 12, y: 12, mainTier: 1 })).toBe(false);
-    expect(getCityZoneBounds({ mainTier: 1 }).size).toBe(0);
+    expect(isTileInCityZone({ x: 12, y: 12, mainTier: 1 })).toBe(true);
+    expect(isTileInCityZone({ x: 11, y: 12, mainTier: 1 })).toBe(false);
+    expect(getCityZoneBounds({ mainTier: 1 }).size).toBe(1);
 
-    expect(getCityZoneBounds({ mainTier: 2 }).size).toBe(1);
+    expect(getCityZoneBounds({ mainTier: 2 }).size).toBe(3);
     expect(isTileInCityZone({ x: 12, y: 12, mainTier: 2 })).toBe(true);
-    expect(isTileInCityZone({ x: 11, y: 12, mainTier: 2 })).toBe(false);
+    expect(isTileInCityZone({ x: 11, y: 12, mainTier: 2 })).toBe(true);
+    expect(isTileInCityZone({ x: 11, y: 11, mainTier: 2 })).toBe(false);
 
     expect(getCityZoneBounds({ mainTier: 3 })).toMatchObject({
       size: 3,
@@ -1532,6 +1538,8 @@ describe('Stage 4 Copper Age: Smithy tools, fractional Tier scaling, auto-produc
     });
     expect(isTileInCityZone({ x: 11, y: 13, mainTier: 3 })).toBe(true);
     expect(isTileInCityZone({ x: 10, y: 12, mainTier: 3 })).toBe(false);
+    expect(isTileInCityZone({ x: 9, y: 9, mainTier: 5, isCapital: false })).toBe(false);
+    expect(isTileInCityZone({ x: 9, y: 9, mainTier: 5, isCapital: true })).toBe(true);
 
     const bronzeVillage = [{ instanceId: 'm0', buildingId: 'main', x: 12, y: 12, tier: 3, level: 1, status: 'active' }];
     const insideProt = getEffectiveTileProtection({
@@ -1552,16 +1560,16 @@ describe('Stage 4 Copper Age: Smithy tools, fractional Tier scaling, auto-produc
   });
 
   it('implements Stage 6 Iron Age: evolving buildings, Coal/Steel smelting, Iron/Crossbow refits, Mills, Ruins, Colonization, Abandoned Conquest & Capital cap', () => {
-    // 1. Evolving building names & maxLevel overrides (Tent->Brick House, Firepit T1 maxLevel 1 -> T2 Hearth -> T3 Smokehouse -> T4 Bakery).
+    // 1. Evolving building names & maxLevel overrides (Tent->Brick Villa, Firepit T1 maxLevel 1 -> Drying & Smoking -> Smokehouse -> Bakery).
     expect(getBuildingTierConfig('house', 1).name).toBe('Tent');
-    expect(getBuildingTierConfig('house', 2).name).toBe('Hut');
+    expect(getBuildingTierConfig('house', 2).name).toBe('Mud Hut');
     expect(getBuildingTierConfig('house', 3).name).toBe('Wood House');
     expect(getBuildingTierConfig('house', 4).name).toBe('Stone House');
     expect(getBuildingTierConfig('house', 5).name).toBe('Brick House');
     expect(getBuildingTierConfig('firepit', 1).maxLevel).toBe(1);
     expect(getBuildingTierConfig('firepit', 2).maxLevel).toBe(3);
-    expect(getBuildingTierConfig('kiln', 3).name).toBe('Bloomery Furnace');
-    expect(getBuildingTierConfig('kiln', 4).name).toBe('Blast Furnace');
+    expect(getBuildingTierConfig('foundry', 3).name).toBe('Bronze Bloomery');
+    expect(getBuildingTierConfig('foundry', 4).name).toBe('Iron Blast Furnace');
     expect(getBuildingTierConfig('smithy', 4).name).toBe('Iron Blacksmith');
 
     // Firepit Tier 1 cannot upgrade to Lv 2, but can advance to Tier 2 (Hearth) when Main >= Tier 2.
@@ -1588,7 +1596,7 @@ describe('Stage 4 Copper Age: Smithy tools, fractional Tier scaling, auto-produc
       isTechTriggerSatisfied('steel_age', { craftedCounts: { steel_ingot: 1 } }),
     ).toBe(true);
 
-    // 3. Capital (7x7 Tier 5) limit: allowed if 0 existing Capitals, blocked if player already owns a Capital.
+    // 3. Decoupled Steel Age T5 Main vs Capital Promotion (max 1 Capital via Academy/Promotion).
     const steelTechs = ['wood_tools', 'stone_tools', 'copper_age', 'bronze_age', 'iron_age', 'steel_age'];
     expect(
       getMainTierChangeRule({
@@ -1605,21 +1613,18 @@ describe('Stage 4 Copper Age: Smithy tools, fractional Tier scaling, auto-produc
         unlockedTechs: steelTechs,
         hasExistingCapital: true,
       }).allowed,
-    ).toBe(false);
+    ).toBe(true);
 
     // 4. Multi-tier refits (Archer T2 -> T3 -> T4 Longbow -> T5 Crossbow) & Iron units (Knight, Wagon, Merchant Ship).
     expect(
-      isTechTriggerSatisfied('crossbow', { unlockedBlueprints: [] }),
+      isTechTriggerSatisfied('crossbow', { unlockedTechs: [] }),
     ).toBe(false);
-    expect(
-      isTechTriggerSatisfied('crossbow', { unlockedBlueprints: ['blueprint_crossbow'] }),
-    ).toBe(true);
     const archerToCrossbow = getUnitRefitRule({
       unitId: 'archer',
       currentCount: 4,
       currentUnitTier: 4,
       unlockedTechs: ['crossbow'],
-      inventory: { iron_ingot: 10, planks: 10, rope: 10 },
+      inventory: { iron_ingot: 20, planks: 20, rope: 20 },
     });
     expect(archerToCrossbow.allowed).toBe(true);
     expect(archerToCrossbow.targetTier).toBe(5);
@@ -1629,14 +1634,13 @@ describe('Stage 4 Copper Age: Smithy tools, fractional Tier scaling, auto-produc
     expect(UNITS.wagon.carryCapacity).toBe(400);
     expect(UNITS.merchant_ship.carryCapacity).toBe(1000);
 
-    // 5. Blueprint-gated Windmill (50%..150% elevation scaling) & Watermill (100% stable), 1 slot per level.
+    // 5. Academy-tech-gated Windmill (50%..150% elevation scaling) & Watermill (100% stable), 1 slot per level.
     expect(
       canBuildOrUpgradeBuilding({
         buildingId: 'windmill',
         currentLevel: 0,
         mainTier: 4,
         unlockedTechs: ['iron_saw'],
-        unlockedBlueprints: [],
       }).allowed,
     ).toBe(false);
     expect(
@@ -1644,8 +1648,7 @@ describe('Stage 4 Copper Age: Smithy tools, fractional Tier scaling, auto-produc
         buildingId: 'windmill',
         currentLevel: 0,
         mainTier: 4,
-        unlockedTechs: ['iron_saw'],
-        unlockedBlueprints: ['blueprint_windmill'],
+        unlockedTechs: ['iron_saw', 'tech_windmill'],
       }).allowed,
     ).toBe(true);
 
@@ -1678,10 +1681,10 @@ describe('Stage 4 Copper Age: Smithy tools, fractional Tier scaling, auto-produc
       unlockedTechs: ['iron_saw'],
       deltaVirtualMs: REAL_MS_PER_INGAME_DAY,
     });
-    // At 1.5x speed over 24h = 36h total work, Windmill crafts ONLY 1 item at a time round-robin (45 total crafts of 0.8h):
-    // 23x saw_planks (+92 planks) & 22x braid_rope_straw (+22 rope).
+    // At 1.5x speed over 24h = 36h total work, Windmill crafts ONLY 1 item at a time round-robin:
+    // 23x saw_planks (0.75h -> +92 planks) & 23x braid_rope_straw (0.80h -> +23 rope).
     expect(millSim.inventory.planks).toBe(92);
-    expect(millSim.inventory.rope).toBe(22);
+    expect(millSim.inventory.rope).toBe(23);
 
     // Upfront deduction check: half-finished 0.4h watermill craft deducts 2 wood_logs immediately and completes on next 0.4h.
     const halfMill = advanceMillAutoCrafting({
@@ -1733,7 +1736,7 @@ describe('Stage 4 Copper Age: Smithy tools, fractional Tier scaling, auto-produc
     expect(finishMill.inventory.planks).toBe(4);
     expect(finishMill.craftedBatches).toEqual([{ recipeId: 'saw_planks', count: 1 }]);
 
-    // 6. Repeatable Ruin expeditions drop up to 1 of each unique Blueprint.
+    // 6. Repeatable Ruin expeditions drop Ancient Blueprint items while Ruin Academy pool has undiscovered techs.
     const ruinTile = { x: 15, y: 15, biome: 'grassland', rockType: 'shale', isRuin: true };
     const firstRuin = resolveContinentExpedition({
       continentFog: new Uint8Array(100 * 100),
@@ -1741,11 +1744,10 @@ describe('Stage 4 Copper Age: Smithy tools, fractional Tier scaling, auto-produc
       targetTile: ruinTile,
       targetRockOres: ['iron', 'coal'],
       units: { scout: 1, caravan: 1 },
-      unlockedBlueprints: [],
+      unlockedTechs: [],
       rng: createPrng(99),
     });
-    expect(RUIN_BLUEPRINT_IDS).toContain(firstRuin.blueprintDropped);
-    expect(OBELISK_BLUEPRINT_IDS).not.toContain(firstRuin.blueprintDropped);
+    expect(firstRuin.blueprintDropped).toBe('ancient_blueprint');
     expect(Object.keys(firstRuin.itemsBroughtBack).length).toBeGreaterThan(0);
 
     const allDoneRuin = resolveContinentExpedition({
@@ -1754,7 +1756,7 @@ describe('Stage 4 Copper Age: Smithy tools, fractional Tier scaling, auto-produc
       targetTile: ruinTile,
       targetRockOres: ['iron', 'coal'],
       units: { scout: 1, caravan: 1 },
-      unlockedBlueprints: [...RUIN_BLUEPRINT_IDS],
+      unlockedTechs: ['crossbow', 'tech_windmill', 'tech_watermill'],
       rng: createPrng(99),
     });
     expect(allDoneRuin.blueprintDropped).toBeNull();
@@ -1817,7 +1819,7 @@ describe('Stage 4 Copper Age: Smithy tools, fractional Tier scaling, auto-produc
       water: 500,
     });
     expect(conqReady.allowed).toBe(true);
-    expect(BLUEPRINTS.blueprint_windmill.unlocksBuilding).toBe('windmill');
+    expect(BUILDINGS.windmill.requiredTechs).toContain('tech_windmill');
   });
 });
 
@@ -1887,7 +1889,7 @@ describe('Stage 7 Steel Age: Tier 5 evolution, Mythic Steels, 3-Depth Obelisk & 
       currentCount: 2,
       currentUnitTier: 4,
       unlockedTechs: steelCombatTechs,
-      inventory: { steel_ingot: 10, leather: 10 },
+      inventory: { steel_ingot: 10, leather: 10, wool: 10 },
     });
     expect(t5Refit.targetTier).toBe(5);
     expect(t5Refit.targetLabel).toBe('Steel');
@@ -1979,7 +1981,7 @@ describe('Stage 7 Steel Age: Tier 5 evolution, Mythic Steels, 3-Depth Obelisk & 
     expect(coreVictory.wipedOut).toBe(false);
     expect(Object.keys(coreVictory.itemsBroughtBack).length).toBeGreaterThan(0);
 
-    // Core blueprint never drops twice once unlocked.
+    // Obelisk blueprint never drops once all 3 Obelisk Mythic Alloys are unlocked.
     const repeatCore = resolveObeliskExpedition({
       continentFog: new Uint8Array(100 * 100),
       continentSize: 100,
@@ -1987,7 +1989,7 @@ describe('Stage 7 Steel Age: Tier 5 evolution, Mythic Steels, 3-Depth Obelisk & 
       depthId: 'core',
       units: { knight: 10, swordsman: 10, wagon: 2 },
       unitTiers: { knight: 5, swordsman: 5 },
-      unlockedBlueprints: [OBELISK_DEPTHS.core.blueprintId],
+      unlockedTechs: ['black_steel_alloy', 'red_steel_alloy', 'blue_steel_alloy'],
       rng: createPrng(1),
     });
     expect(repeatCore.blueprintDropped).toBeNull();
@@ -2042,8 +2044,8 @@ describe('Stage 7 Steel Age: Tier 5 evolution, Mythic Steels, 3-Depth Obelisk & 
     expect(sw2.defense).toBe(10);
 
     const sw5 = getUnitCombatStats('swordsman', 5);
-    expect(sw5.attack).toBe(50);
-    expect(sw5.defense).toBe(47);
+    expect(sw5.attack).toBe(42);
+    expect(sw5.defense).toBe(59);
 
     const tile = {
       isWater: false,
@@ -2054,7 +2056,7 @@ describe('Stage 7 Steel Age: Tier 5 evolution, Mythic Steels, 3-Depth Obelisk & 
     const full = getTileRemainingResources(tile, {});
     expect(full.woodLeft).toBe(full.woodMax);
     expect(full.stoneLeft).toBe(50000);
-    expect(full.clayLeft).toBe(10000);
+    expect(full.clayLeft).toBe(20000);
     expect(full.oreLeft.iron).toBe(50000);
     expect(full.oreLeft.coal).toBe(2000);
     expect(full.oreLeft.copper).toBe(0);

@@ -1,5 +1,5 @@
 /**
- * Universal data-driven Resource templates and starter village pools (Stone Age base).
+ * Universal data-driven Resource templates and starter village pools (Stage 8 calibrated).
  *
  * Adding new resources in later Ages only requires adding a `createResource(...)` entry;
  * dynamic player inventories store `{ [resourceId]: count }` without schema migrations.
@@ -18,19 +18,8 @@ export const SIZE_CLASSES = Object.freeze({
  * Normalizes a resource definition with strict default fields and validates sizeClass (1-5).
  *
  * @param {object} config - Resource configuration fields.
- * @param {string} config.id - Unique snake_case resource identifier.
- * @param {string} config.name - Human-readable display name.
- * @param {number} [config.sizeClass=2] - Linear bulk weight class (1=tiny .. 5=large).
- * @param {string} [config.category='material'] - Logical group ('material'|'food'|'tool'|'ore_nugget'|'ingot').
- * @param {string} [config.age='stone'] - Tech age introducing this resource.
- * @param {number} [config.tier=1] - Progression tier.
- * @param {boolean} [config.edible=false] - Whether populations can eat it directly as sustenance.
- * @param {number} [config.foodValue=0] - Daily food units restored per consumed item.
- * @param {number} [config.spoilRatePerDay=0] - Fraction of stored stock spoiled per in-game day (0..1).
- * @param {number} [config.burnTimeSec=0] - Fuel duration when burned (0 if non-combustible).
- * @param {string} [config.description=''] - Short tooltip summary.
  * @returns {Readonly<object>} Immutable normalized resource template.
- * @throws {Error} When required identifiers are missing or sizeClass is outside 1..5.
+ * @throws {Error} When required identifiers are missing or sizeClass/spoilRatePerDay are invalid.
  */
 export function createResource(config) {
   if (!config?.id || !config?.name) {
@@ -66,7 +55,7 @@ export function createResource(config) {
 
 /**
  * Ores eligible to drop as river/lake panning nuggets during Stone Age.
- * Intentionally excludes 'flux' and 'coal'.
+ * Intentionally excludes 'flux', 'coal', and 'salt'.
  */
 export const PANNABLE_ORE_IDS = Object.freeze([
   'copper',
@@ -78,8 +67,12 @@ export const PANNABLE_ORE_IDS = Object.freeze([
   'gems',
 ]);
 
-/** Registry of all Stone Age resources and the Copper Ingot milestone target. */
+/** Valid grain item IDs accepted as livestock & Stables newborn feed. */
+export const GRAIN_ITEM_IDS = Object.freeze(['grain', 'rye', 'rice', 'millet']);
+
+/** Complete Stage 8 resource registry across Stone -> Steel Ages. */
 export const RESOURCES = Object.freeze({
+  // A. Raw & Processed Materials
   sticks: createResource({
     id: 'sticks',
     name: 'Sticks',
@@ -92,19 +85,277 @@ export const RESOURCES = Object.freeze({
     name: 'Straw',
     sizeClass: 2,
     burnTimeSec: 20,
-    description: 'Dried field grasses gathered on open plains for thatching and kilns.',
+    description: 'Dried stalks gathered on fields or harvested with grains; thatching and bedding.',
   }),
-  pelts: createResource({
-    id: 'pelts',
-    name: 'Pelts',
+  reeds: createResource({
+    id: 'reeds',
+    name: 'Reeds',
     sizeClass: 2,
-    description: 'Raw animal hides hunted in forests for shelter insulation.',
+    burnTimeSec: 15,
+    description: 'Riverbank reeds gathered near water for Stone Age housing, cisterns, and apiaries.',
+  }),
+  flax: createResource({
+    id: 'flax',
+    name: 'Flax Fibers',
+    sizeClass: 2,
+    description: 'Fibrous plant stalks gathered on fields or grown on Crop Fields for Barracks & Rope.',
   }),
   small_stones: createResource({
     id: 'small_stones',
     name: 'Small Stones',
     sizeClass: 2,
-    description: 'Loose field stones used for firepits, kilns, and stone tools.',
+    description: 'Loose field stones used for firepits, kilns, quarries, and stone tools.',
+  }),
+  pelts: createResource({
+    id: 'pelts',
+    name: 'Pelts',
+    sizeClass: 2,
+    description: 'Raw animal hides hunted in forests for shelter insulation and Leather tanning.',
+  }),
+  bones: createResource({
+    id: 'bones',
+    name: 'Bones',
+    sizeClass: 2,
+    description: 'Animal bones salvaged from hunting; Bone Pickaxes and Bone Meal (P) fertilizer.',
+  }),
+  clay: createResource({
+    id: 'clay',
+    name: 'Clay',
+    sizeClass: 3,
+    description: 'Wet riverbank clay dug near water to shape kilns, bricks, and mortar.',
+  }),
+  charcoal: createResource({
+    id: 'charcoal',
+    name: 'Charcoal',
+    sizeClass: 2,
+    burnTimeSec: 300,
+    description: 'High-heat kiln fuel required to smelt copper nuggets and ores.',
+  }),
+  salt: createResource({
+    id: 'salt',
+    name: 'Salt',
+    sizeClass: 1,
+    description: 'Mineral salt harvested by boiling water or mining limestone/shale; food curing & cheese.',
+  }),
+  bone_meal: createResource({
+    id: 'bone_meal',
+    name: 'Bone Meal',
+    sizeClass: 1,
+    description: 'Crushed animal bones restoring Phosphorus (P) nutrient levels in Crop Fields.',
+  }),
+  wood_ash: createResource({
+    id: 'wood_ash',
+    name: 'Wood Ash',
+    sizeClass: 1,
+    description: 'Kiln & Foundry ash byproduct restoring Potassium (K) in Crop Fields and Glassmaking.',
+  }),
+  sapling: createResource({
+    id: 'sapling',
+    name: 'Apple Sapling',
+    sizeClass: 2,
+    description: 'Temperate forest sapling planted in Orchards for Summer/Autumn Apples.',
+  }),
+  pear_sapling: createResource({
+    id: 'pear_sapling',
+    name: 'Pear Sapling',
+    age: 'copper',
+    tier: 2,
+    sizeClass: 2,
+    description: 'Cold-hardy taiga/forest sapling planted in Orchards for Autumn Pears.',
+  }),
+  olive_sapling: createResource({
+    id: 'olive_sapling',
+    name: 'Olive Sapling',
+    age: 'copper',
+    tier: 2,
+    sizeClass: 2,
+    description: 'Warm/dry sapling planted in Orchards for Autumn Olives.',
+  }),
+  citrus_sapling: createResource({
+    id: 'citrus_sapling',
+    name: 'Citrus Sapling',
+    age: 'copper',
+    tier: 2,
+    sizeClass: 2,
+    description: 'Tropical forest sapling planted in Orchards for Autumn/Winter Oranges.',
+  }),
+  date_sapling: createResource({
+    id: 'date_sapling',
+    name: 'Date Palm Sapling',
+    age: 'copper',
+    tier: 2,
+    sizeClass: 2,
+    description: 'Arid desert/savanna palm sapling planted in Orchards for Summer/Autumn Dates.',
+  }),
+  wood_logs: createResource({
+    id: 'wood_logs',
+    name: 'Wood Logs',
+    age: 'copper',
+    tier: 2,
+    sizeClass: 3,
+    burnTimeSec: 180,
+    description: 'Heavy timber felled by Timber Camps for construction, Planks, and Charcoal.',
+  }),
+  stone_blocks: createResource({
+    id: 'stone_blocks',
+    name: 'Stone Blocks',
+    age: 'copper',
+    tier: 2,
+    sizeClass: 4,
+    description: 'Quarried cut rock used for fortified walls and advanced masonry.',
+  }),
+  bricks: createResource({
+    id: 'bricks',
+    name: 'Fired Bricks',
+    age: 'copper',
+    tier: 2,
+    sizeClass: 3,
+    description: 'Kiln-fired clay bricks required for T3–T5 construction and furnaces.',
+  }),
+  mortar: createResource({
+    id: 'mortar',
+    name: 'Lime Mortar',
+    age: 'bronze',
+    tier: 3,
+    sizeClass: 3,
+    description: 'Slaked sand, clay & flux mortar required for T4–T5 masonry.',
+  }),
+  tree_bark: createResource({
+    id: 'tree_bark',
+    name: 'Tree Bark',
+    age: 'bronze',
+    tier: 3,
+    sizeClass: 2,
+    burnTimeSec: 90,
+    description: 'Tannin-rich bark harvested by T3+ Timber Camps for fast Leather tanning.',
+  }),
+  resin: createResource({
+    id: 'resin',
+    name: 'Pine Resin',
+    age: 'bronze',
+    tier: 3,
+    sizeClass: 2,
+    burnTimeSec: 150,
+    description: 'Sticky tree resin used for Port shipbuilding and boiling Tar.',
+  }),
+  sand: createResource({
+    id: 'sand',
+    name: 'Sand',
+    age: 'bronze',
+    tier: 3,
+    sizeClass: 3,
+    description: 'Fine quarried sand used for Lime Mortar and Glassmaking.',
+  }),
+  gravel: createResource({
+    id: 'gravel',
+    name: 'Gravel',
+    age: 'bronze',
+    tier: 3,
+    sizeClass: 3,
+    description: 'Crushed quarry aggregate used for foundations, walls, and markets.',
+  }),
+  tar: createResource({
+    id: 'tar',
+    name: 'Pitch & Tar',
+    age: 'bronze',
+    tier: 3,
+    sizeClass: 3,
+    burnTimeSec: 240,
+    description: 'Waterproofing pitch boiled from Resin for Cisterns, Ports, Ships, and Watermills.',
+  }),
+  glass: createResource({
+    id: 'glass',
+    name: 'Glass',
+    age: 'iron',
+    tier: 4,
+    sizeClass: 3,
+    description: 'Clear blown glass smelted from Sand and Wood Ash for Iron/Steel Age buildings & Academy.',
+  }),
+  planks: createResource({
+    id: 'planks',
+    name: 'Planks',
+    age: 'copper',
+    tier: 2,
+    sizeClass: 2,
+    burnTimeSec: 120,
+    description: 'Sawn lumber boards crafted at a Workshop for T3–T5 buildings, ships, and shields.',
+  }),
+  leather: createResource({
+    id: 'leather',
+    name: 'Leather',
+    age: 'copper',
+    tier: 2,
+    sizeClass: 2,
+    description: 'Tanned animal hide processed at a Workshop for saddles, armor, and gear.',
+  }),
+  rope: createResource({
+    id: 'rope',
+    name: 'Rope',
+    age: 'copper',
+    tier: 2,
+    sizeClass: 2,
+    description: 'Braided cordage from Flax or Straw for Ports, Ships, Windmills, and Bows.',
+  }),
+  manure: createResource({
+    id: 'manure',
+    name: 'Manure Fertilizer',
+    age: 'copper',
+    tier: 2,
+    sizeClass: 2,
+    description: 'Animal pen & Stables fertilizer restoring Nitrogen (N) in Crop Fields.',
+  }),
+  wool: createResource({
+    id: 'wool',
+    name: 'Wool',
+    age: 'copper',
+    tier: 2,
+    sizeClass: 2,
+    description: 'Sheared fleece produced daily by Sheep; armor padding, saddles & mounted divisions.',
+  }),
+  beeswax: createResource({
+    id: 'beeswax',
+    name: 'Beeswax',
+    age: 'copper',
+    tier: 2,
+    sizeClass: 1,
+    burnTimeSec: 120,
+    description: 'Pressed from Honeycomb; seals Academy Blueprints and Waxed Cheese.',
+  }),
+  honeycomb: createResource({
+    id: 'honeycomb',
+    name: 'Honeycomb',
+    age: 'copper',
+    tier: 2,
+    sizeClass: 2,
+    description: 'Produced daily by active Apiary hives; presses into Honey and Beeswax.',
+  }),
+  ancient_blueprint: createResource({
+    id: 'ancient_blueprint',
+    name: 'Ancient Blueprint',
+    age: 'bronze',
+    tier: 3,
+    sizeClass: 1,
+    description: 'Mystery schematic looted from Continent Ruins; decrypted in an Academy (T3+).',
+  }),
+  obelisk_blueprint: createResource({
+    id: 'obelisk_blueprint',
+    name: 'Obelisk Codex',
+    age: 'steel',
+    tier: 5,
+    sizeClass: 1,
+    description: 'Sealed Mythic Steel codex looted from The Obelisk; decrypted in a T5 Citadel Library.',
+  }),
+
+  // B. Food & Sustenance Items
+  berries: createResource({
+    id: 'berries',
+    name: 'Berries',
+    category: 'food',
+    sizeClass: 2,
+    edible: true,
+    foodValue: 1,
+    spoilRatePerDay: 0.22,
+    description: 'Foraged wild forest berries; quick starter rations.',
   }),
   roots: createResource({
     id: 'roots',
@@ -116,76 +367,219 @@ export const RESOURCES = Object.freeze({
     spoilRatePerDay: 0.08,
     description: 'Edible wild tubers gathered in fields; sustains villagers or replants root crops.',
   }),
-  clay: createResource({
-    id: 'clay',
-    name: 'Clay',
-    sizeClass: 3,
-    description: 'Wet riverbank clay dug from water tiles to shape kilns.',
-  }),
-  charcoal: createResource({
-    id: 'charcoal',
-    name: 'Charcoal',
-    sizeClass: 2,
-    burnTimeSec: 300,
-    description: 'High-heat kiln fuel required to smelt copper nuggets into ingots.',
-  }),
-  salt: createResource({
-    id: 'salt',
-    name: 'Salt',
-    sizeClass: 1,
-    description: 'Mineral salt harvested by boiling water or mining limestone and shale layers.',
-  }),
-  bone_meal: createResource({
-    id: 'bone_meal',
-    name: 'Bone Meal',
-    category: 'material',
-    sizeClass: 1,
-    description: 'Crushed animal bones restoring Phosphorus (P) nutrient levels in Crop Fields.',
-  }),
-  wood_ash: createResource({
-    id: 'wood_ash',
-    name: 'Wood Ash',
-    category: 'material',
-    sizeClass: 1,
-    description: 'Kiln/Firepit ash restoring Potassium (K) nutrient levels in Crop Fields.',
-  }),
-  woven_basket: createResource({
-    id: 'woven_basket',
-    name: 'Woven Basket',
-    category: 'material',
-    sizeClass: 2,
-    description: 'Woven stick-and-straw container expanding pooled village bulk storage by +15 per basket.',
-  }),
-  clay_vessel: createResource({
-    id: 'clay_vessel',
-    name: 'Clay Vessel',
-    category: 'material',
-    age: 'stone',
-    tier: 1,
-    sizeClass: 2,
-    description: 'Fired pottery jar adding +10 water bowl storage and +20 preserved food capacity.',
-  }),
-
-  // Food & sustenance items
-  berries: createResource({
-    id: 'berries',
-    name: 'Berries',
+  rye: createResource({
+    id: 'rye',
+    name: 'Rye (Cold Grain)',
     category: 'food',
+    age: 'copper',
+    tier: 2,
     sizeClass: 2,
     edible: true,
     foodValue: 1,
-    spoilRatePerDay: 0.25,
-    description: 'Foraged wild forest berries.',
+    spoilRatePerDay: 0.03,
+    description: 'Cold-climate grain (seed, food, animal feed, and mills into Flour).',
   }),
   grain: createResource({
     id: 'grain',
-    name: 'Wild Grain',
+    name: 'Wheat (Temperate)',
     category: 'food',
     sizeClass: 2,
     edible: true,
     foodValue: 1,
     spoilRatePerDay: 0.03,
-    description: 'Field grain harvested during hunting expeditions.',
+    description: 'Temperate grain (seed, food, animal feed, and mills into Flour).',
+  }),
+  rice: createResource({
+    id: 'rice',
+    name: 'Rice (Wetland Grain)',
+    category: 'food',
+    age: 'copper',
+    tier: 2,
+    sizeClass: 2,
+    edible: true,
+    foodValue: 2,
+    spoilRatePerDay: 0.03,
+    description: 'High-yield wetland grain (seed, food, animal feed, and mills into Flour).',
+  }),
+  millet: createResource({
+    id: 'millet',
+    name: 'Millet (Arid Grain)',
+    category: 'food',
+    age: 'copper',
+    tier: 2,
+    sizeClass: 2,
+    edible: true,
+    foodValue: 1,
+    spoilRatePerDay: 0.03,
+    description: 'Drought-tolerant arid grain (seed, food, animal feed, and mills into Flour).',
+  }),
+  flour: createResource({
+    id: 'flour',
+    name: 'Flour',
+    category: 'food',
+    age: 'copper',
+    tier: 2,
+    sizeClass: 1,
+    edible: false,
+    foodValue: 0,
+    spoilRatePerDay: 0.04,
+    description: 'Milled from Rye, Wheat, Rice, or Millet; baked into Bread and Honey Bread.',
+  }),
+  cabbage: createResource({
+    id: 'cabbage',
+    name: 'Cabbage',
+    category: 'food',
+    age: 'copper',
+    tier: 2,
+    sizeClass: 2,
+    edible: true,
+    foodValue: 2,
+    spoilRatePerDay: 0.1,
+    description: 'Cool-temperate leafy vegetable; eaten fresh or cooked into Cabbage Soup.',
+  }),
+  turnip: createResource({
+    id: 'turnip',
+    name: 'Frost Turnip',
+    category: 'food',
+    age: 'copper',
+    tier: 2,
+    sizeClass: 2,
+    edible: true,
+    foodValue: 2,
+    spoilRatePerDay: 0.07,
+    description: 'Cold-hardy northern root crop.',
+  }),
+  chickpeas: createResource({
+    id: 'chickpeas',
+    name: 'Chickpeas',
+    category: 'food',
+    age: 'copper',
+    tier: 2,
+    sizeClass: 2,
+    edible: true,
+    foodValue: 2,
+    spoilRatePerDay: 0.04,
+    description: 'Arid protein legume; eaten raw or roasted with Salt.',
+  }),
+  melon: createResource({
+    id: 'melon',
+    name: 'Sweet Melon',
+    category: 'food',
+    age: 'copper',
+    tier: 2,
+    sizeClass: 2,
+    edible: true,
+    foodValue: 3,
+    spoilRatePerDay: 0.15,
+    description: 'Hydrating warm-climate orchard/field fruit.',
+  }),
+  pears: createResource({
+    id: 'pears',
+    name: 'Pears',
+    category: 'food',
+    age: 'copper',
+    tier: 2,
+    sizeClass: 2,
+    edible: true,
+    foodValue: 2,
+    spoilRatePerDay: 0.1,
+    description: 'Cold-orchard fruit harvested from Pear Trees in Autumn.',
+  }),
+  olives: createResource({
+    id: 'olives',
+    name: 'Olives',
+    category: 'food',
+    age: 'copper',
+    tier: 2,
+    sizeClass: 2,
+    edible: true,
+    foodValue: 2,
+    spoilRatePerDay: 0.06,
+    description: 'Dry-climate orchard harvest pressed into non-perishable Olive Oil.',
+  }),
+  olive_oil: createResource({
+    id: 'olive_oil',
+    name: 'Olive Oil',
+    category: 'food',
+    age: 'bronze',
+    tier: 3,
+    sizeClass: 1,
+    edible: false,
+    foodValue: 0,
+    spoilRatePerDay: 0,
+    description: 'Non-perishable cooking oil pressed from Olives; crafts Oil-Cured Preserves.',
+  }),
+  oranges: createResource({
+    id: 'oranges',
+    name: 'Oranges',
+    category: 'food',
+    age: 'copper',
+    tier: 2,
+    sizeClass: 2,
+    edible: true,
+    foodValue: 2,
+    spoilRatePerDay: 0.1,
+    description: 'Tropical citrus fruit harvested from Citrus Trees in Autumn/Winter.',
+  }),
+  dates: createResource({
+    id: 'dates',
+    name: 'Dates',
+    category: 'food',
+    age: 'copper',
+    tier: 2,
+    sizeClass: 2,
+    edible: true,
+    foodValue: 3,
+    spoilRatePerDay: 0.04,
+    description: 'Sweet arid fruit harvested from Date Palms in Summer/Autumn.',
+  }),
+  roasted_chickpeas: createResource({
+    id: 'roasted_chickpeas',
+    name: 'Roasted Chickpeas',
+    category: 'food',
+    age: 'copper',
+    tier: 2,
+    sizeClass: 1,
+    edible: true,
+    foodValue: 3,
+    spoilRatePerDay: 0.01,
+    description: 'Ultra-dry salted travel snack.',
+  }),
+  cabbage_soup: createResource({
+    id: 'cabbage_soup',
+    name: 'Cabbage Soup',
+    category: 'food',
+    age: 'copper',
+    tier: 2,
+    sizeClass: 2,
+    edible: true,
+    foodValue: 4,
+    spoilRatePerDay: 0.18,
+    description: 'Hearty salted soup restoring 4 rations.',
+  }),
+  honey_preserves: createResource({
+    id: 'honey_preserves',
+    name: 'Honey Fruit Preserves',
+    category: 'food',
+    age: 'bronze',
+    tier: 3,
+    sizeClass: 2,
+    edible: true,
+    foodValue: 5,
+    spoilRatePerDay: 0.005,
+    description: 'Fruit preserved in pure Honey (5 food, 0.5%/day spoil).',
+  }),
+  oil_preserves: createResource({
+    id: 'oil_preserves',
+    name: 'Oil-Cured Preserves',
+    category: 'food',
+    age: 'bronze',
+    tier: 3,
+    sizeClass: 2,
+    edible: true,
+    foodValue: 5,
+    spoilRatePerDay: 0.002,
+    description: 'Vegetables or fish sealed in Olive Oil and Salt (5 food, 0.2%/day spoil).',
   }),
   meat: createResource({
     id: 'meat',
@@ -194,7 +588,7 @@ export const RESOURCES = Object.freeze({
     sizeClass: 3,
     edible: false,
     spoilRatePerDay: 0.45,
-    description: 'Hunted forest game; cook at a Firepit or cure on a Drying Rack.',
+    description: 'Hunted forest game; must be cooked, dried, salted, or smoked.',
   }),
   cooked_meat: createResource({
     id: 'cooked_meat',
@@ -203,28 +597,44 @@ export const RESOURCES = Object.freeze({
     sizeClass: 3,
     edible: true,
     foodValue: 3,
-    spoilRatePerDay: 0.2,
+    spoilRatePerDay: 0.18,
     description: 'Roasted meat cooked at a Firepit.',
   }),
   dried_meat: createResource({
     id: 'dried_meat',
     name: 'Dried Meat',
     category: 'food',
+    age: 'copper',
+    tier: 2,
     sizeClass: 2,
     edible: true,
     foodValue: 3,
-    spoilRatePerDay: 0.05,
-    description: 'Air-dried game meat preserved on a Drying Rack without salt.',
+    spoilRatePerDay: 0.04,
+    description: 'Air-dried game meat cured on a Hearth without salt.',
   }),
   salted_meat: createResource({
     id: 'salted_meat',
     name: 'Salted Meat',
     category: 'food',
+    age: 'copper',
+    tier: 2,
     sizeClass: 2,
     edible: true,
     foodValue: 4,
     spoilRatePerDay: 0.01,
-    description: 'Salt-cured meat preserved on a Drying Rack for long-term storage.',
+    description: 'Salt-cured meat for long-term expedition storage.',
+  }),
+  smoked_meat: createResource({
+    id: 'smoked_meat',
+    name: 'Smoked Meat',
+    category: 'food',
+    age: 'bronze',
+    tier: 3,
+    sizeClass: 2,
+    edible: true,
+    foodValue: 5,
+    spoilRatePerDay: 0.005,
+    description: 'Slow-smoked meat with ultra-low spoilage (0.5%/day).',
   }),
   fish: createResource({
     id: 'fish',
@@ -233,7 +643,7 @@ export const RESOURCES = Object.freeze({
     sizeClass: 2,
     edible: false,
     spoilRatePerDay: 0.5,
-    description: 'Fresh river or lake fish; cook at a Firepit or cure on a Drying Rack.',
+    description: 'Fresh river or lake fish; must be cooked or cured.',
   }),
   cooked_fish: createResource({
     id: 'cooked_fish',
@@ -242,82 +652,206 @@ export const RESOURCES = Object.freeze({
     sizeClass: 2,
     edible: true,
     foodValue: 2,
-    spoilRatePerDay: 0.25,
+    spoilRatePerDay: 0.22,
     description: 'Grilled fish cooked at a Firepit.',
   }),
   dried_fish: createResource({
     id: 'dried_fish',
     name: 'Dried Fish',
     category: 'food',
+    age: 'copper',
+    tier: 2,
     sizeClass: 2,
     edible: true,
     foodValue: 2,
-    spoilRatePerDay: 0.06,
-    description: 'Air-dried fish preserved on a Drying Rack without salt.',
+    spoilRatePerDay: 0.05,
+    description: 'Air-dried fish cured without salt.',
   }),
   salted_fish: createResource({
     id: 'salted_fish',
     name: 'Salted Fish',
     category: 'food',
+    age: 'copper',
+    tier: 2,
     sizeClass: 2,
     edible: true,
     foodValue: 3,
     spoilRatePerDay: 0.01,
-    description: 'Salt-cured fish preserved on a Drying Rack for long-term storage.',
+    description: 'Salt-cured fish for long voyages.',
+  }),
+  smoked_fish: createResource({
+    id: 'smoked_fish',
+    name: 'Smoked Fish',
+    category: 'food',
+    age: 'bronze',
+    tier: 3,
+    sizeClass: 2,
+    edible: true,
+    foodValue: 4,
+    spoilRatePerDay: 0.005,
+    description: 'Slow-smoked naval ration (0.5%/day spoil).',
+  }),
+  milk: createResource({
+    id: 'milk',
+    name: 'Milk',
+    category: 'food',
+    age: 'copper',
+    tier: 2,
+    sizeClass: 2,
+    edible: true,
+    foodValue: 2,
+    spoilRatePerDay: 0.3,
+    description: 'Fresh goat milk produced daily; drinkable or pressed into Cheese.',
+  }),
+  cheese: createResource({
+    id: 'cheese',
+    name: 'Cheese',
+    category: 'food',
+    age: 'copper',
+    tier: 2,
+    sizeClass: 2,
+    edible: true,
+    foodValue: 4,
+    spoilRatePerDay: 0.03,
+    description: 'Dense, salted dairy ration made from Milk.',
+  }),
+  waxed_cheese: createResource({
+    id: 'waxed_cheese',
+    name: 'Waxed Cheese Wheel',
+    category: 'food',
+    age: 'bronze',
+    tier: 3,
+    sizeClass: 2,
+    edible: true,
+    foodValue: 4,
+    spoilRatePerDay: 0.005,
+    description: 'Beeswax-sealed Cheese aging safely for long expeditions (0.5%/day spoil).',
+  }),
+  eggs: createResource({
+    id: 'eggs',
+    name: 'Eggs',
+    category: 'food',
+    age: 'copper',
+    tier: 2,
+    sizeClass: 1,
+    edible: true,
+    foodValue: 2,
+    spoilRatePerDay: 0.15,
+    description: 'Fresh eggs collected daily from Chickens; protein & Honey Bread baking.',
+  }),
+  apples: createResource({
+    id: 'apples',
+    name: 'Apples',
+    category: 'food',
+    age: 'copper',
+    tier: 2,
+    sizeClass: 2,
+    edible: true,
+    foodValue: 2,
+    spoilRatePerDay: 0.12,
+    description: 'Orchard fruit harvested annually during Summer and Autumn.',
+  }),
+  vegetables: createResource({
+    id: 'vegetables',
+    name: 'Root Vegetables',
+    category: 'food',
+    age: 'copper',
+    tier: 2,
+    sizeClass: 2,
+    edible: true,
+    foodValue: 2,
+    spoilRatePerDay: 0.1,
+    description: 'Cultivated root crops grown on Nutrient P Crop Fields.',
+  }),
+  honey: createResource({
+    id: 'honey',
+    name: 'Honey',
+    category: 'food',
+    age: 'copper',
+    tier: 2,
+    sizeClass: 1,
+    edible: true,
+    foodValue: 3,
+    spoilRatePerDay: 0,
+    description: 'Non-perishable sweet nectar pressed from Honeycomb (0%/day spoil).',
+  }),
+  bread: createResource({
+    id: 'bread',
+    name: 'Bread',
+    category: 'food',
+    age: 'bronze',
+    tier: 3,
+    sizeClass: 2,
+    edible: true,
+    foodValue: 4,
+    spoilRatePerDay: 0.03,
+    description: 'Staple grain loaves baked from Flour and Water.',
+  }),
+  honey_bread: createResource({
+    id: 'honey_bread',
+    name: 'Honey Bread',
+    category: 'food',
+    age: 'bronze',
+    tier: 3,
+    sizeClass: 2,
+    edible: true,
+    foodValue: 6,
+    spoilRatePerDay: 0.015,
+    description: 'Rich feast & expedition loaf baked with Flour, Honey, and Eggs.',
   }),
 
-  // Copper Age evolution milestone item
+  // C. Panned Nuggets (sizeClass: 1) & Mined Ores
   copper_nugget: createResource({
     id: 'copper_nugget',
     name: 'Copper Nugget',
     category: 'ore_nugget',
-    sizeClass: 2,
+    sizeClass: 1,
     description: 'Alluvial copper nugget panned from water tiles (10 smelt into 1 ingot).',
   }),
   iron_nugget: createResource({
     id: 'iron_nugget',
     name: 'Iron Nugget',
     category: 'ore_nugget',
-    sizeClass: 2,
+    sizeClass: 1,
     description: 'Raw iron nugget panned from water tiles.',
   }),
   tin_nugget: createResource({
     id: 'tin_nugget',
     name: 'Tin Nugget',
     category: 'ore_nugget',
-    sizeClass: 2,
+    sizeClass: 1,
     description: 'Raw tin nugget panned from water tiles.',
   }),
   nickel_nugget: createResource({
     id: 'nickel_nugget',
     name: 'Nickel Nugget',
     category: 'ore_nugget',
-    sizeClass: 2,
+    sizeClass: 1,
     description: 'Raw nickel nugget panned from water tiles.',
   }),
   silver_nugget: createResource({
     id: 'silver_nugget',
     name: 'Silver Nugget',
     category: 'ore_nugget',
-    sizeClass: 2,
+    sizeClass: 1,
     description: 'Raw silver nugget panned from water tiles.',
   }),
   gold_nugget: createResource({
     id: 'gold_nugget',
     name: 'Gold Nugget',
     category: 'ore_nugget',
-    sizeClass: 2,
+    sizeClass: 1,
     description: 'Raw gold nugget panned from water tiles.',
   }),
   gems_nugget: createResource({
     id: 'gems_nugget',
     name: 'Uncut Gem Fragment',
     category: 'ore_nugget',
-    sizeClass: 2,
-    description: 'Rare rough crystal panned from riverbanks.',
+    sizeClass: 1,
+    description: 'Rare rough crystal fragment panned from riverbanks.',
   }),
 
-  // Copper Age evolution milestone item & Copper/Bronze production materials
+  // Ingots
   copper_ingot: createResource({
     id: 'copper_ingot',
     name: 'Copper Ingot',
@@ -325,7 +859,7 @@ export const RESOURCES = Object.freeze({
     age: 'copper',
     tier: 2,
     sizeClass: 2,
-    description: 'Refined copper ingot; crafting the first unlocks the Copper Age.',
+    description: 'Refined copper ingot; smelting the first unlocks the Copper Age.',
   }),
   bronze_ingot: createResource({
     id: 'bronze_ingot',
@@ -370,7 +904,7 @@ export const RESOURCES = Object.freeze({
     age: 'steel',
     tier: 5,
     sizeClass: 3,
-    description: 'Bloodfire Steel + Nickel + Gold alloy granting Destructive Fury (+60% Atk, +120% tool speed).',
+    description: 'Bloodfire Steel + Nickel + Gold alloy granting Destructive Fury (+60% Atk).',
   }),
   blue_steel_ingot: createResource({
     id: 'blue_steel_ingot',
@@ -379,180 +913,10 @@ export const RESOURCES = Object.freeze({
     age: 'steel',
     tier: 5,
     sizeClass: 3,
-    description: 'Astral-forged Steel + Nickel + Silver alloy granting Astral Celerity (+40% speed, +50% carry, +180% tool speed).',
-  }),
-  flax: createResource({
-    id: 'flax',
-    name: 'Flax Fibers',
-    category: 'material',
-    age: 'copper',
-    tier: 2,
-    sizeClass: 2,
-    description: 'Retted plant fibers harvested from Flax fields to braid strong rope.',
-  }),
-  leather: createResource({
-    id: 'leather',
-    name: 'Leather',
-    category: 'material',
-    age: 'copper',
-    tier: 2,
-    sizeClass: 2,
-    description: 'Tanned animal hide processed from Pelts at a Workshop for saddles, armor, and gear.',
-  }),
-  planks: createResource({
-    id: 'planks',
-    name: 'Planks',
-    category: 'material',
-    age: 'bronze',
-    tier: 3,
-    sizeClass: 2,
-    burnTimeSec: 120,
-    description: 'Sawn lumber boards crafted at a Workshop for shields, ships, bows, and Tier 3 buildings.',
-  }),
-  rope: createResource({
-    id: 'rope',
-    name: 'Rope',
-    category: 'material',
-    age: 'bronze',
-    tier: 3,
-    sizeClass: 2,
-    description: 'Braided cordage crafted from Flax Fibers or Straw for Ports, ships, and composite bows.',
-  }),
-  bread: createResource({
-    id: 'bread',
-    name: 'Bread',
-    category: 'food',
-    age: 'bronze',
-    tier: 3,
-    sizeClass: 2,
-    edible: true,
-    foodValue: 4,
-    spoilRatePerDay: 0.02,
-    description: 'Baked grain loaves from a Smokehouse providing filling, low-spoilage rations.',
-  }),
-  smoked_meat: createResource({
-    id: 'smoked_meat',
-    name: 'Smoked Meat',
-    category: 'food',
-    age: 'bronze',
-    tier: 3,
-    sizeClass: 2,
-    edible: true,
-    foodValue: 5,
-    spoilRatePerDay: 0.005,
-    description: 'Slow-smoked meat with ultra-low spoilage (0.5%/day) for long expeditions.',
-  }),
-  smoked_fish: createResource({
-    id: 'smoked_fish',
-    name: 'Smoked Fish',
-    category: 'food',
-    age: 'bronze',
-    tier: 3,
-    sizeClass: 2,
-    edible: true,
-    foodValue: 4,
-    spoilRatePerDay: 0.005,
-    description: 'Slow-smoked fish with ultra-low spoilage (0.5%/day) for long voyages.',
-  }),
-  bones: createResource({
-    id: 'bones',
-    name: 'Bones',
-    age: 'stone',
-    tier: 1,
-    sizeClass: 2,
-    description: 'Animal bones salvaged from hunting; shaped into early Bone Pickaxes.',
-  }),
-  wood_logs: createResource({
-    id: 'wood_logs',
-    name: 'Wood Logs',
-    age: 'copper',
-    tier: 2,
-    sizeClass: 3,
-    burnTimeSec: 180,
-    description: 'Heavy timber felled by Timber Camps for mines, construction, and fuel.',
-  }),
-  stone_blocks: createResource({
-    id: 'stone_blocks',
-    name: 'Stone Blocks',
-    age: 'copper',
-    tier: 2,
-    sizeClass: 4,
-    description: 'Quarried cut rock used for fortified walls and advanced workshops.',
-  }),
-  sapling: createResource({
-    id: 'sapling',
-    name: 'Tree Sapling',
-    age: 'stone',
-    tier: 1,
-    sizeClass: 2,
-    description: 'Young forest tree shoot planted in Orchards.',
-  }),
-  manure: createResource({
-    id: 'manure',
-    name: 'Manure Fertilizer',
-    age: 'copper',
-    tier: 2,
-    sizeClass: 2,
-    description: 'Animal pen fertilizer used to restore Crop Field soil nutrients A, B, and C.',
-  }),
-  wool: createResource({
-    id: 'wool',
-    name: 'Wool',
-    age: 'copper',
-    tier: 2,
-    sizeClass: 2,
-    description: 'Sheared fleece produced daily by Sheep in Animal Pens.',
-  }),
-  milk: createResource({
-    id: 'milk',
-    name: 'Milk',
-    category: 'food',
-    age: 'copper',
-    tier: 2,
-    sizeClass: 2,
-    edible: true,
-    foodValue: 2,
-    spoilRatePerDay: 0.3,
-    description: 'Fresh goat milk produced daily; nutritious but spoils rapidly.',
-  }),
-  eggs: createResource({
-    id: 'eggs',
-    name: 'Eggs',
-    category: 'food',
-    age: 'copper',
-    tier: 2,
-    sizeClass: 1,
-    edible: true,
-    foodValue: 2,
-    spoilRatePerDay: 0.15,
-    description: 'Fresh eggs collected daily from Chickens in Animal Pens.',
-  }),
-  apples: createResource({
-    id: 'apples',
-    name: 'Apples',
-    category: 'food',
-    age: 'copper',
-    tier: 2,
-    sizeClass: 2,
-    edible: true,
-    foodValue: 2,
-    spoilRatePerDay: 0.12,
-    description: 'Orchard fruit harvested annually during Summer and Autumn.',
-  }),
-  vegetables: createResource({
-    id: 'vegetables',
-    name: 'Root Vegetables',
-    category: 'food',
-    age: 'copper',
-    tier: 2,
-    sizeClass: 2,
-    edible: true,
-    foodValue: 2,
-    spoilRatePerDay: 0.1,
-    description: 'Cultivated root crops grown on Nutrient C Crop Fields.',
+    description: 'Astral-forged Steel + Nickel + Silver alloy granting Astral Celerity (+40% speed, +50% carry).',
   }),
 
-  // Raw underground ores mined at Mine shafts
+  // Raw Ores
   copper_ore: createResource({
     id: 'copper_ore',
     name: 'Copper Ore',
@@ -615,7 +979,7 @@ export const RESOURCES = Object.freeze({
     tier: 2,
     sizeClass: 3,
     burnTimeSec: 420,
-    description: 'High-heat mined coal used for industrial smelting.',
+    description: 'High-heat mined coal used for industrial smelting without ash.',
   }),
   flux: createResource({
     id: 'flux',
@@ -624,7 +988,7 @@ export const RESOURCES = Object.freeze({
     age: 'copper',
     tier: 2,
     sizeClass: 2,
-    description: 'Carbonate mineral flux harvested from limestone and marble veins.',
+    description: 'Carbonate mineral flux for Iron/Steel smelting and Lime Mortar.',
   }),
   gems: createResource({
     id: 'gems',
@@ -633,10 +997,10 @@ export const RESOURCES = Object.freeze({
     age: 'copper',
     tier: 2,
     sizeClass: 1,
-    description: 'Precious crystal deposit mined from rare marble pockets.',
+    description: 'Precious crystal deposit mined from marble veins or deep quarries.',
   }),
 
-  // Livestock stock items (tracked in Animal Pens & logs)
+  // Livestock stock items
   horse: createResource({
     id: 'horse',
     name: 'Horse',
@@ -644,7 +1008,7 @@ export const RESOURCES = Object.freeze({
     age: 'copper',
     tier: 2,
     sizeClass: 5,
-    description: 'Captured wild horse used to mount Scouts.',
+    description: 'Captured or bred mount housed in Stables; equips Scouts, Cavalry & Knights.',
   }),
   donkey: createResource({
     id: 'donkey',
@@ -653,7 +1017,7 @@ export const RESOURCES = Object.freeze({
     age: 'copper',
     tier: 2,
     sizeClass: 5,
-    description: 'Captured wild donkey used to equip trading Caravans.',
+    description: 'Captured or bred pack animal housed in Stables; equips Caravans & Heavy Wagons.',
   }),
   goat: createResource({
     id: 'goat',
@@ -682,6 +1046,15 @@ export const RESOURCES = Object.freeze({
     sizeClass: 2,
     description: 'Captured egg-laying fowl kept in Animal Pens.',
   }),
+  queen_bee: createResource({
+    id: 'queen_bee',
+    name: 'Queen Bee',
+    category: 'livestock',
+    age: 'copper',
+    tier: 2,
+    sizeClass: 1,
+    description: 'Wild queen bee captured by Forest Hunters to populate Apiary beehives.',
+  }),
 });
 
 /** Ordered array of resource IDs eligible to drop as panned nuggets. */
@@ -689,95 +1062,84 @@ export const PANNABLE_ORE_NUGGETS = Object.freeze(
   PANNABLE_ORE_IDS.map((oreId) => `${oreId}_nugget`),
 );
 
-/**
- * Starter inventory stored inside pooled village storage at spawn:
- * 10 sticks (20) + 10 pelts (20) + 5 small_stones (10) + 5 berries (10) = 60 / 250 bulk capacity.
- */
+/** Starter inventory stored inside pooled Underground Pit at spawn. */
 export const STARTER_INVENTORY = Object.freeze({
   sticks: 10,
   pelts: 10,
   small_stones: 5,
   berries: 5,
+  reeds: 4,
 });
 
-/** Starter Main village pools at spawn (before any units are trained). */
+/** Starter Main/Cistern/Warehouse village pools at spawn (before any units are trained). */
 export const STARTER_VILLAGE_POOLS = Object.freeze({
   mainTier: 1,
   mainLevel: 1,
   storageCapacity: 250,
   basePopCapacity: 10,
-  water: 5,
-  waterCapacity: 10,
+  water: 10,
+  waterCapacity: 25,
 });
 
 /**
- * Ancient Blueprints discoverable exclusively by exploring Continent Ruins or The Obelisk (max 1 each globally).
- * Unlock Iron/Steel technologies and automated Mill buildings.
+ * Legacy/reference blueprint metadata kept in sync with Academy decryption pools.
+ * Physical items looted from Ruins/Obelisk are `ancient_blueprint` and `obelisk_blueprint`.
  */
 export const BLUEPRINTS = Object.freeze({
-  blueprint_crossbow: Object.freeze({
-    id: 'blueprint_crossbow',
-    name: 'Crossbow Blueprint',
+  crossbow: Object.freeze({
+    id: 'crossbow',
+    name: 'Crossbow Schematic',
     source: 'ruin',
     unlocksTech: 'crossbow',
-    description: 'Ancient torsion-bow schematic enabling Iron Age Crossbow research.',
+    description: 'Ancient torsion-bow schematic decrypted in an Academy (T3+).',
   }),
-  blueprint_windmill: Object.freeze({
-    id: 'blueprint_windmill',
-    name: 'Windmill Blueprint',
+  tech_windmill: Object.freeze({
+    id: 'tech_windmill',
+    name: 'Windmill Schematic',
     source: 'ruin',
-    unlocksBuilding: 'windmill',
-    description: 'Geared wind-vane mechanism unlocking automated Windmill construction.',
+    unlocksTech: 'tech_windmill',
+    description: 'Geared wind-vane mechanism decrypted in an Academy (T3+).',
   }),
-  blueprint_watermill: Object.freeze({
-    id: 'blueprint_watermill',
-    name: 'Watermill Blueprint',
+  tech_watermill: Object.freeze({
+    id: 'tech_watermill',
+    name: 'Watermill Schematic',
     source: 'ruin',
-    unlocksBuilding: 'watermill',
-    description: 'Paddle-wheel gearwork schematic unlocking automated Watermill construction.',
+    unlocksTech: 'tech_watermill',
+    description: 'Paddle-wheel gearwork schematic decrypted in an Academy (T3+).',
   }),
-  blueprint_black_steel: Object.freeze({
-    id: 'blueprint_black_steel',
+  black_steel_alloy: Object.freeze({
+    id: 'black_steel_alloy',
     name: 'Black Steel Codex',
     source: 'obelisk',
     unlocksTech: 'black_steel_alloy',
-    description: 'Lost Obelisk metallurgical codex unlocking Void-Tempered Black Steel smelting & gear.',
+    description: 'Lost Obelisk codex decrypted in a T5 Academy unlocking Void-Tempered Black Steel.',
   }),
-  blueprint_red_steel: Object.freeze({
-    id: 'blueprint_red_steel',
+  red_steel_alloy: Object.freeze({
+    id: 'red_steel_alloy',
     name: 'Red Steel Codex',
     source: 'obelisk',
     unlocksTech: 'red_steel_alloy',
-    description: 'Lost Obelisk metallurgical codex unlocking Bloodfire Red Steel smelting & gear.',
+    description: 'Lost Obelisk codex decrypted in a T5 Academy unlocking Bloodfire Red Steel.',
   }),
-  blueprint_blue_steel: Object.freeze({
-    id: 'blueprint_blue_steel',
+  blue_steel_alloy: Object.freeze({
+    id: 'blue_steel_alloy',
     name: 'Blue Steel Codex',
     source: 'obelisk',
     unlocksTech: 'blue_steel_alloy',
-    description: 'Lost Obelisk metallurgical codex unlocking Astral-Forged Blue Steel smelting & gear.',
+    description: 'Lost Obelisk codex decrypted in a T5 Academy unlocking Astral-Forged Blue Steel.',
   }),
 });
 
-/** Ordered array of Ruin Blueprint identifiers (dropped at Continent Ruins). */
-export const RUIN_BLUEPRINT_IDS = Object.freeze([
-  'blueprint_crossbow',
-  'blueprint_windmill',
-  'blueprint_watermill',
-]);
-
-/** Ordered array of rare Obelisk Blueprint identifiers (dropped in the 3 Obelisk depths). */
+export const RUIN_BLUEPRINT_IDS = Object.freeze(['crossbow', 'tech_windmill', 'tech_watermill']);
 export const OBELISK_BLUEPRINT_IDS = Object.freeze([
-  'blueprint_black_steel',
-  'blueprint_red_steel',
-  'blueprint_blue_steel',
+  'black_steel_alloy',
+  'red_steel_alloy',
+  'blue_steel_alloy',
 ]);
-
-/** Ordered array of all Ruin + Obelisk Blueprint identifiers. */
 export const BLUEPRINT_IDS = Object.freeze(Object.keys(BLUEPRINTS));
 
 /**
- * Option A: 3 dangerous Obelisk Exploration Depths guarding rare ores & Mythic Steel Blueprints.
+ * 3 dangerous Obelisk Exploration Depths guarding rare ores & mystery `obelisk_blueprint` items.
  * Expeditions whose total Attack falls below `guardianPower` are completely wiped out.
  */
 export const OBELISK_DEPTHS = Object.freeze({
@@ -785,17 +1147,17 @@ export const OBELISK_DEPTHS = Object.freeze({
     id: 'outer_ring',
     name: 'Outer Ring',
     guardianPower: 150,
-    blueprintId: 'blueprint_black_steel',
+    blueprintItemId: 'obelisk_blueprint',
     blueprintDropChance: 0.5,
     lootScale: 1,
     lootPool: Object.freeze(['nickel_ore', 'silver_ore', 'gold_ore', 'gems', 'steel_ingot']),
-    description: 'Collapsed outer colonnades guarded by ancient constructs (150 Power). Drops Black Steel Codex.',
+    description: 'Collapsed outer colonnades guarded by ancient constructs (150 Power). Drops Obelisk Codex.',
   }),
   inner_sanctum: Object.freeze({
     id: 'inner_sanctum',
     name: 'Inner Sanctum',
     guardianPower: 300,
-    blueprintId: 'blueprint_red_steel',
+    blueprintItemId: 'obelisk_blueprint',
     blueprintDropChance: 0.45,
     lootScale: 2,
     lootPool: Object.freeze([
@@ -805,13 +1167,13 @@ export const OBELISK_DEPTHS = Object.freeze({
       'steel_ingot',
       'black_steel_ingot',
     ]),
-    description: 'Trapped subterranean vault halls (300 Power). Drops Red Steel Codex and mythic ingots.',
+    description: 'Trapped subterranean vault halls (300 Power). Drops Obelisk Codex and mythic ingots.',
   }),
   core: Object.freeze({
     id: 'core',
     name: 'Obelisk Core',
     guardianPower: 500,
-    blueprintId: 'blueprint_blue_steel',
+    blueprintItemId: 'obelisk_blueprint',
     blueprintDropChance: 0.4,
     lootScale: 3,
     lootPool: Object.freeze([
@@ -822,7 +1184,7 @@ export const OBELISK_DEPTHS = Object.freeze({
       'black_steel_ingot',
       'red_steel_ingot',
     ]),
-    description: 'Heart of the lost ancient citadel (500 Power). Drops Blue Steel Codex and massive treasure.',
+    description: 'Heart of the lost ancient citadel (500 Power). Drops Obelisk Codex and massive treasure.',
   }),
 });
 
@@ -830,8 +1192,7 @@ export const OBELISK_DEPTHS = Object.freeze({
 export const OBELISK_DEPTH_LIST = Object.freeze(Object.values(OBELISK_DEPTHS));
 
 /**
- * Parallel Tier-5 Mythic Steel alloy specializations unlocked via Obelisk Blueprints.
- * Each imbues Steel tools and Steel-tier combat units with distinct magical traits.
+ * Parallel Tier-5 Mythic Steel alloy specializations unlocked via T5 Academy Obelisk Codices.
  */
 export const MYTHIC_STEEL_SPECS = Object.freeze({
   black: Object.freeze({
@@ -900,6 +1261,7 @@ export const COLONY_STARTER_INVENTORY = Object.freeze({
   clay: 10,
   pelts: 10,
   straw: 10,
+  reeds: 8,
   copper_ingot: 4,
   bread: 10,
 });
@@ -908,5 +1270,5 @@ export const COLONY_STARTER_INVENTORY = Object.freeze({
 export const COLONY_STARTER_POOLS = Object.freeze({
   mainTier: 2,
   mainLevel: 1,
-  water: 25,
+  water: 30,
 });

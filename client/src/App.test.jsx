@@ -40,6 +40,11 @@ describe('Stage 3B: Continent Full Page Toggle, Top-Right Sidebar & Team Action 
       lineTo: vi.fn(),
       closePath: vi.fn(),
       fill: vi.fn(),
+      save: vi.fn(),
+      restore: vi.fn(),
+      arc: vi.fn(),
+      setLineDash: vi.fn(),
+      stroke: vi.fn(),
     });
 
     vi.spyOn(HTMLCanvasElement.prototype, 'getBoundingClientRect').mockImplementation(function () {
@@ -85,8 +90,8 @@ describe('Stage 3B: Continent Full Page Toggle, Top-Right Sidebar & Team Action 
     expect(screen.queryByRole('heading', { name: /How to Play/i })).not.toBeInTheDocument();
 
     expect(screen.queryByRole('button', { name: 'Dev' })).not.toBeInTheDocument();
-    expect(screen.getByText('60/250')).toBeInTheDocument();
-    expect(screen.getByText('5/10')).toBeInTheDocument();
+    expect(screen.getByText('68/250')).toBeInTheDocument();
+    expect(screen.getByText('10/25')).toBeInTheDocument();
     expect(screen.getByText('0/10')).toBeInTheDocument();
     expect(screen.getByLabelText('Village survival status')).toHaveTextContent('Healthy');
     expect(screen.queryByRole('button', { name: /Eat \+/i })).not.toBeInTheDocument();
@@ -181,8 +186,8 @@ describe('Stage 3B: Continent Full Page Toggle, Top-Right Sidebar & Team Action 
     fireEvent.change(speedSelect, { target: { value: '3600' } });
     expect(speedSelect.value).toBe('3600');
 
-    // Open Stockpile modal, test category tabs (Food vs Materials vs All), left-click Sticks card, and discard 2 Sticks -> 60/250 -> 56/250.
-    fireEvent.click(screen.getByRole('button', { name: /Stockpile \(4\)/i }));
+    // Open Stockpile modal, test category tabs (Food vs Materials vs All), left-click Sticks card, and discard 2 Sticks -> 68/250 -> 64/250.
+    fireEvent.click(screen.getByRole('button', { name: /Stockpile \(5\)/i }));
     fireEvent.click(screen.getByRole('tab', { name: 'Food' }));
     expect(screen.getByRole('button', { name: 'Berries item card' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Sticks item card' })).not.toBeInTheDocument();
@@ -196,40 +201,44 @@ describe('Stage 3B: Continent Full Page Toggle, Top-Right Sidebar & Team Action 
     fireEvent.change(screen.getByLabelText('Remove amount for Sticks'), { target: { value: '2' } });
     fireEvent.click(screen.getByRole('button', { name: 'Remove Sticks' }));
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
-    expect(screen.getByText('56/250')).toBeInTheDocument();
+    expect(screen.getByText('64/250')).toBeInTheDocument();
 
-    // Left-click Main (12, 12) -> verify upgrade preview, red missing resource (Straw), and train units.
+    // Left-click starter House (12, 11) -> verify upgrade preview & red missing Straw; then Barracks (12, 13) -> train units.
     const territoryCanvas = screen.getByLabelText('Territory Map Canvas');
-    fireEvent.mouseDown(territoryCanvas, { button: 0, clientX: 336, clientY: 336 });
-    fireEvent.mouseUp(territoryCanvas, { button: 0, clientX: 336, clientY: 336 });
+    fireEvent.mouseDown(territoryCanvas, { button: 0, clientX: 336, clientY: 264 });
+    fireEvent.mouseUp(territoryCanvas, { button: 0, clientX: 336, clientY: 264 });
 
     expect(screen.getByText('Upgrade to Level 2')).toBeInTheDocument();
-    expect(screen.getByText(/Improves:.*\+10 Max Pop/i)).toBeInTheDocument();
-    expect(screen.getByText('0/10 Straw')).toHaveClass('text-rose-400');
-    expect(screen.getByText('10/10 Pelts')).toHaveClass('text-slate-300');
+    expect(screen.getByText(/Improves:.*\+6 Max Pop/i)).toBeInTheDocument();
+    expect(screen.getByText('0/4 Straw')).toHaveClass('text-rose-400');
+    expect(screen.getByText('10/4 Pelts')).toHaveClass('text-slate-300');
     expect(screen.getByRole('button', { name: 'Upgrade' })).toBeDisabled();
-    expect(screen.getByText('8/1 Sticks')).toHaveClass('text-slate-300');
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+
+    fireEvent.mouseDown(territoryCanvas, { button: 0, clientX: 336, clientY: 408 });
+    fireEvent.mouseUp(territoryCanvas, { button: 0, clientX: 336, clientY: 408 });
+    expect(screen.getByText('8/2 Sticks')).toHaveClass('text-slate-300');
 
     const trainButtons = screen.getAllByRole('button', { name: 'Train +1' });
     fireEvent.click(trainButtons[0]); // Gatherer #1
     fireEvent.click(trainButtons[0]); // Gatherer #2
-    fireEvent.click(trainButtons[1]); // Hunter #1 (1 Stick)
+    fireEvent.click(trainButtons[1]); // Hunter #1 (2 Sticks)
     fireEvent.click(trainButtons[2]); // Builder #1
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
 
-    // Complete 0.05h Stone Age recruitment at 3600x speed (0.3s real time).
+    // Complete 0.15h/0.2h sequential Stone Age recruitment for 4 units at 3600x speed (< 1s real).
     act(() => {
-      vi.advanceTimersByTime(500);
+      vi.advanceTimersByTime(1000);
     });
 
     // Right-clicking placed Main building (12, 12) opens the Building Quick Action Menu.
     fireEvent.contextMenu(territoryCanvas, { clientX: 336, clientY: 336 });
-    expect(screen.getByRole('menuitem', { name: /Open Stone Camp Hall/i })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: /Open Chieftain’s Longhouse/i })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Close action menu' }));
 
-    // Right-click explored adjacent tile (13, 12) -> verify 0/All buttons, Build statuses & [Team >].
-    fireEvent.contextMenu(territoryCanvas, { clientX: 408, clientY: 336 });
-    expect(screen.getByRole('menu', { name: 'Actions for tile (13, 12)' })).toBeInTheDocument();
+    // Right-click explored empty adjacent tile (14, 12) -> verify 0/All buttons, Build statuses & [Team >].
+    fireEvent.contextMenu(territoryCanvas, { clientX: 480, clientY: 336 });
+    expect(screen.getByRole('menu', { name: 'Actions for tile (14, 12)' })).toBeInTheDocument();
 
     const quickGatherBtn = screen.getByRole('menuitem', { name: 'Gather' });
     expect(quickGatherBtn).toBeEnabled();
@@ -244,11 +253,11 @@ describe('Stage 3B: Continent Full Page Toggle, Top-Right Sidebar & Team Action 
     fireEvent.click(screen.getByRole('menuitem', { name: /Build/i }));
     const firepitBtn = screen.getByRole('button', { name: /^Firepit/i });
     const houseBtn = screen.getByRole('button', { name: /^Tent/i });
-    expect(firepitBtn).toHaveAttribute('data-build-status', 'ready');
+    expect(firepitBtn).toHaveAttribute('data-build-status', 'grey');
     expect(firepitBtn).not.toHaveTextContent(/\b(READY|GREY|RED)\b/i);
     expect(houseBtn).toHaveAttribute('data-build-status', 'grey');
     expect(houseBtn).not.toHaveTextContent(/\b(READY|GREY|RED)\b/i);
-    expect(screen.getByRole('button', { name: /^Storage Pit/i })).toHaveAttribute('data-build-status', 'grey');
+    expect(screen.getByRole('button', { name: /^Underground Pit/i })).toHaveAttribute('data-build-status', 'grey');
     expect(screen.getByRole('button', { name: /^Clay Kiln/i })).toHaveAttribute('data-build-status', 'red');
 
     // Missing House resources (4 Straw) highlight in red inside the inspected footer.
@@ -260,7 +269,7 @@ describe('Stage 3B: Continent Full Page Toggle, Top-Right Sidebar & Team Action 
     fireEvent.click(screen.getByRole('button', { name: 'Select all team gatherers' }));
 
     fireEvent.click(screen.getByRole('button', { name: /Send Team \(3 units · 5 km\/h\)/i }));
-    expect(screen.getByText('(13, 12)')).toBeInTheDocument();
+    expect(screen.getByText('(14, 12)')).toBeInTheDocument();
     expect(screen.getByText('Team (2G+1H)')).toBeInTheDocument();
     expect(screen.getByText(/Conclusion:\s*\d{2}:\d{2}:\d{2}/)).toBeInTheDocument();
     expect(screen.getByText(/Traveling\s+\d{2}:\d{2}:\d{2}/)).toBeInTheDocument();
@@ -293,6 +302,7 @@ describe('Stage 3B: Continent Full Page Toggle, Top-Right Sidebar & Team Action 
       buildings: [
         { instanceId: 'main-0', buildingId: 'main', x: 12, y: 12, tier: 1, level: 1, status: 'active' },
         firepit,
+        { instanceId: 'barracks-1', buildingId: 'barracks', x: 12, y: 13, tier: 1, level: 1, status: 'active' },
       ],
       tasks: [
         {
@@ -350,10 +360,10 @@ describe('Stage 3B: Continent Full Page Toggle, Top-Right Sidebar & Team Action 
     const onStartCraft = vi.fn();
     const onRepairBuilding = vi.fn();
     const onDemolishBuilding = vi.fn();
-    const kiln = {
-      instanceId: 'kiln-1',
-      buildingId: 'kiln',
-      x: 13,
+    const foundry = {
+      instanceId: 'fdy-1',
+      buildingId: 'foundry',
+      x: 14,
       y: 12,
       tier: 2,
       level: 1,
@@ -361,31 +371,46 @@ describe('Stage 3B: Continent Full Page Toggle, Top-Right Sidebar & Team Action 
       condition: 75,
       graceDaysRemaining: 0,
     };
+    const workshop = {
+      instanceId: 'ws-1',
+      buildingId: 'workshop',
+      x: 11,
+      y: 11,
+      tier: 2,
+      level: 1,
+      status: 'active',
+    };
     const state = {
       virtualTimeMs: 1000,
       inventory: {
         sticks: 20,
         small_stones: 20,
         clay: 20,
+        bricks: 10,
         straw: 20,
+        pelts: 10,
+        salt: 5,
+        copper_ingot: 5,
         copper_ore: 10,
         copper_nugget: 20,
         charcoal: 5,
       },
       water: 10,
-      unlockedTechs: ['wood_tools', 'stone_tools', 'clay_vessels'],
+      unlockedTechs: ['wood_tools', 'stone_tools', 'leather_working', 'leather_armor', 'saddle'],
       craftedCounts: {},
       buildings: [
         { instanceId: 'main-0', buildingId: 'main', x: 12, y: 12, tier: 2, level: 1, status: 'active' },
-        kiln,
+        { instanceId: 'house-0', buildingId: 'house', x: 12, y: 11, tier: 1, level: 1, status: 'active' },
+        foundry,
+        workshop,
       ],
       units: { gatherer: 0, hunter: 0, builder: 1 },
       tasks: [],
     };
 
-    render(
+    const { rerender } = render(
       <BuildingModal
-        building={kiln}
+        building={workshop}
         state={state}
         village={null}
         territory={null}
@@ -404,26 +429,46 @@ describe('Stage 3B: Continent Full Page Toggle, Top-Right Sidebar & Team Action 
       />,
     );
 
-    // clay_vessels was researched -> no Research header shown; Craft Clay Vessel is active instead.
+    // leather_working was researched -> no Leatherworking Research button; Leather crafting active instead.
     expect(screen.queryByRole('heading', { name: 'Technology Research' })).not.toBeInTheDocument();
-    expect(screen.getByText('Craft Clay Vessel')).toBeInTheDocument();
+    expect(screen.getByText('Leather')).toBeInTheDocument();
 
-    // Copper Ingot has 2 recipes (Ore + Nuggets) grouped under ONE Craft button defaulting to Ore.
+    rerender(
+      <BuildingModal
+        building={foundry}
+        state={state}
+        village={null}
+        territory={null}
+        maxPop={10}
+        popUsed={1}
+        freeUnits={{ gatherer: 0, hunter: 0, builder: 1 }}
+        onClose={vi.fn()}
+        onTrainUnit={vi.fn()}
+        onUpgradeBuilding={vi.fn()}
+        onUpgradeBuildingTier={vi.fn()}
+        onChangeMainTier={vi.fn()}
+        onStartCraft={onStartCraft}
+        onStartResearch={vi.fn()}
+        onRepairBuilding={onRepairBuilding}
+        onDemolishBuilding={onDemolishBuilding}
+      />,
+    );
+
+    // Copper Ingot has grouped variants (Ore+Charcoal vs Nuggets) under ONE Craft button defaulting to Ore.
     expect(screen.getAllByText('Copper Ingot')).toHaveLength(1);
     const viaNuggets = screen.getAllByRole('button', { name: 'via Nuggets' })[0];
     const craftBtns = screen.getAllByRole('button', { name: 'Craft' });
-    // craftBtns order: [0] charcoal, [1] clay_vessel, [2] copper_ingot, [3] bronze_ingot
-    fireEvent.click(craftBtns[2]);
+    fireEvent.click(craftBtns[0]);
     expect(onStartCraft).toHaveBeenCalledWith({
-      buildingInstanceId: 'kiln-1',
+      buildingInstanceId: 'fdy-1',
       recipeId: 'smelt_copper_ore',
       quantity: 1,
     });
 
     fireEvent.click(viaNuggets);
-    fireEvent.click(screen.getAllByRole('button', { name: 'Craft' })[2]);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Craft' })[0]);
     expect(onStartCraft).toHaveBeenCalledWith({
-      buildingInstanceId: 'kiln-1',
+      buildingInstanceId: 'fdy-1',
       recipeId: 'smelt_copper_ingot',
       quantity: 1,
     });
@@ -431,11 +476,11 @@ describe('Stage 3B: Continent Full Page Toggle, Top-Right Sidebar & Team Action 
     // Repair button restores condition 75% -> 100%, Destroy Building requires confirmation.
     expect(screen.getByText('Condition: 75%')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Repair' }));
-    expect(onRepairBuilding).toHaveBeenCalledWith('kiln-1');
+    expect(onRepairBuilding).toHaveBeenCalledWith('fdy-1');
 
     fireEvent.click(screen.getAllByRole('button', { name: 'Destroy Building' })[0]);
     fireEvent.click(screen.getByRole('button', { name: 'Confirm Destroy' }));
-    expect(onDemolishBuilding).toHaveBeenCalledWith('kiln-1');
+    expect(onDemolishBuilding).toHaveBeenCalledWith('fdy-1');
   });
 
   it('displays craft and upgrade timers in real time (HH:MM:SS) and supports dispensing idle units', () => {
@@ -468,6 +513,7 @@ describe('Stage 3B: Continent Full Page Toggle, Top-Right Sidebar & Team Action 
       buildings: [
         { instanceId: 'main-0', buildingId: 'main', x: 12, y: 12, tier: 1, level: 1, status: 'active' },
         firepit,
+        { instanceId: 'barracks-1', buildingId: 'barracks', x: 12, y: 13, tier: 1, level: 1, status: 'active' },
       ],
       units: { gatherer: 2, hunter: 1, builder: 1 },
       tasks: [
@@ -508,10 +554,10 @@ describe('Stage 3B: Continent Full Page Toggle, Top-Right Sidebar & Team Action 
     expect(screen.getAllByText(/\(\d{2}:\d{2}:\d{2}\)/).length).toBeGreaterThan(0);
     expect(screen.queryByText(/\(\d+(\.\d+)?h\)/)).not.toBeInTheDocument();
 
-    // Switch to Main to test Train Units Dispense -1 (idle gatherer enabled, busy hunter disabled).
+    // Switch to Barracks to test Train Units Dispense -1 (idle gatherer enabled, busy hunter disabled).
     rerender(
       <BuildingModal
-        building={mockState.buildings[0]}
+        building={mockState.buildings[2]}
         state={mockState}
         village={null}
         territory={null}
@@ -546,8 +592,8 @@ describe('Stage 3B: Continent Full Page Toggle, Top-Right Sidebar & Team Action 
     fireEvent.change(screen.getByLabelText('Game Speed'), { target: { value: '3600' } });
 
     const territoryCanvas = screen.getByLabelText('Territory Map Canvas');
-    fireEvent.mouseDown(territoryCanvas, { button: 0, clientX: 336, clientY: 336 });
-    fireEvent.mouseUp(territoryCanvas, { button: 0, clientX: 336, clientY: 336 });
+    fireEvent.mouseDown(territoryCanvas, { button: 0, clientX: 336, clientY: 408 });
+    fireEvent.mouseUp(territoryCanvas, { button: 0, clientX: 336, clientY: 408 });
 
     const trainButtons = screen.getAllByRole('button', { name: 'Train +1' });
     fireEvent.click(trainButtons[0]); // Gatherer -> 1/10 pop reserved while recruiting
@@ -612,6 +658,7 @@ describe('Stage 3B: Continent Full Page Toggle, Top-Right Sidebar & Team Action 
         wood_logs: 50,
         planks: 10,
         leather: 10,
+        wool: 10,
         sticks: 20,
       },
       water: 10,
@@ -728,22 +775,22 @@ describe('Stage 3B: Continent Full Page Toggle, Top-Right Sidebar & Team Action 
     expect(foodValue).toHaveClass('text-emerald-300');
 
     const territoryCanvas = screen.getByLabelText('Territory Map Canvas');
-    fireEvent.mouseDown(territoryCanvas, { button: 0, clientX: 336, clientY: 336 });
-    fireEvent.mouseUp(territoryCanvas, { button: 0, clientX: 336, clientY: 336 });
+    fireEvent.mouseDown(territoryCanvas, { button: 0, clientX: 336, clientY: 408 });
+    fireEvent.mouseUp(territoryCanvas, { button: 0, clientX: 336, clientY: 408 });
 
-    // Train Hunter (costs 1 Stick: 10 -> 9) -> queued, reserves 1/10 pop, cancellable at t=0 with full refund.
+    // Train Hunter (costs 2 Sticks: 10 -> 8) -> queued, reserves 1/10 pop, cancellable at t=0 with full refund.
     const trainButtons = screen.getAllByRole('button', { name: 'Train +1' });
     fireEvent.click(trainButtons[1]);
-    expect(screen.getByText('9/1 Sticks')).toBeInTheDocument();
+    expect(screen.getByText('8/2 Sticks')).toBeInTheDocument();
     expect(screen.getByText('1/10')).toBeInTheDocument();
     expect(screen.getAllByText('Recruit Hunter').length).toBeGreaterThanOrEqual(1);
 
     fireEvent.click(screen.getAllByRole('button', { name: 'Cancel' })[0]);
     expect(screen.queryByText('Recruit Hunter')).not.toBeInTheDocument();
-    expect(screen.getByText('10/1 Sticks')).toBeInTheDocument();
+    expect(screen.getByText('10/2 Sticks')).toBeInTheDocument();
     expect(screen.getByText('0/10')).toBeInTheDocument();
 
-    // Consecutively queue 2 Gatherers -> stacks into ONE sequential queue entry (`2x Recruit Gatherer`) & Food=5 (< 6 days) turns orange.
+    // Consecutively queue 2 Gatherers (0.15h each = 90s virtual, 9s real at 60x) -> stacks into `2x Recruit Gatherer`.
     fireEvent.click(screen.getAllByRole('button', { name: 'Train +1' })[0]);
     fireEvent.click(screen.getAllByRole('button', { name: 'Train +1' })[0]);
     const foodOrange = Array.from(statusHeader.querySelectorAll('strong')).find(
@@ -754,23 +801,23 @@ describe('Stage 3B: Continent Full Page Toggle, Top-Right Sidebar & Team Action 
     expect(screen.getByText('2x Recruit Gatherer')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
 
-    // After 500ms real (5,000ms virtual > 10% of 1st Gatherer), item #1 locks while waiting Gatherer #2 stays cancellable (`Cancel (1)`).
+    // After 1,500ms real (15,000ms virtual > 10% of 1st Gatherer), item #1 locks while waiting Gatherer #2 stays cancellable (`Cancel (1)`).
     act(() => {
-      vi.advanceTimersByTime(500);
+      vi.advanceTimersByTime(1500);
     });
     expect(screen.getByText('2x Recruit Gatherer')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Cancel (1)' })).toBeInTheDocument();
 
-    // At 3,000ms real (30,000ms virtual), Gatherer #1 delivers (1/1) while Gatherer #2 starts cleanly.
+    // At 9,000ms real (90,000ms virtual), Gatherer #1 delivers (1/1) while Gatherer #2 starts cleanly.
     act(() => {
-      vi.advanceTimersByTime(2500);
+      vi.advanceTimersByTime(7500);
     });
     expect(screen.getByText('1/1')).toHaveClass('text-emerald-400');
     expect(screen.getByText('Recruit Gatherer')).toBeInTheDocument();
 
-    // At 6,000ms real (60,000ms virtual), Gatherer #2 finishes cleanly -> 2/2.
+    // At 18,000ms real (180,000ms virtual), Gatherer #2 finishes cleanly -> 2/2.
     act(() => {
-      vi.advanceTimersByTime(3000);
+      vi.advanceTimersByTime(9000);
     });
     expect(screen.getByText('2/2')).toHaveClass('text-emerald-400');
   });
@@ -792,8 +839,8 @@ describe('Stage 3B: Continent Full Page Toggle, Top-Right Sidebar & Team Action 
     expect(screen.getAllByText('0/0')[0]).toHaveClass('text-slate-500');
 
     const territoryCanvas = screen.getByLabelText('Territory Map Canvas');
-    fireEvent.mouseDown(territoryCanvas, { button: 0, clientX: 336, clientY: 336 });
-    fireEvent.mouseUp(territoryCanvas, { button: 0, clientX: 336, clientY: 336 });
+    fireEvent.mouseDown(territoryCanvas, { button: 0, clientX: 336, clientY: 408 });
+    fireEvent.mouseUp(territoryCanvas, { button: 0, clientX: 336, clientY: 408 });
 
     const gathererRowLabel = screen.getByText((_, node) =>
       node.tagName === 'SPAN' && node.className.includes('text-white') && node.textContent.startsWith('Gatherer ('),
@@ -854,7 +901,7 @@ describe('Stage 3B: Continent Full Page Toggle, Top-Right Sidebar & Team Action 
       />,
     );
 
-    expect(screen.getByText('Automated Mill Slots (2/3)')).toBeInTheDocument();
+    expect(screen.getByText('Automated Mill Slots (2/5)')).toBeInTheDocument();
     expect(screen.getByText(/Speed: 150%/)).toBeInTheDocument();
     const slot2 = screen.getByLabelText('Auto recipe slot 2');
     fireEvent.change(slot2, { target: { value: 'cook_meat' } });
@@ -880,7 +927,7 @@ describe('Stage 3B: Continent Full Page Toggle, Top-Right Sidebar & Team Action 
       virtualTimeMs: 1000,
       speedFactor: 6,
       efficiencyPenalty: 0,
-      inventory: { sticks: 10, small_stones: 10, straw: 10 },
+      inventory: { sticks: 10, small_stones: 10, straw: 10, flax: 10 },
       water: 10,
       unlockedTechs: ['wood_tools', 'copper_age'],
       unlockedBlueprints: [],
@@ -951,11 +998,11 @@ describe('Stage 3B: Continent Full Page Toggle, Top-Right Sidebar & Team Action 
 
   it('displays sequential crafting queues with Active/Queued badges and waiting-item cancellation', () => {
     const onCancelTask = vi.fn();
-    const kiln = {
-      instanceId: 'kiln-q1',
-      buildingId: 'kiln',
+    const foundry = {
+      instanceId: 'fdy-q1',
+      buildingId: 'foundry',
       x: 11,
-      y: 12,
+      y: 11,
       tier: 3,
       level: 1,
       status: 'active',
@@ -971,14 +1018,14 @@ describe('Stage 3B: Continent Full Page Toggle, Top-Right Sidebar & Team Action 
       craftedCounts: {},
       buildings: [
         { instanceId: 'main-0', buildingId: 'main', x: 12, y: 12, tier: 3, level: 1, status: 'active' },
-        kiln,
+        foundry,
       ],
       units: { builder: 1 },
       tasks: [
         {
           id: 'craft-c1',
           kind: 'craft',
-          buildingInstanceId: 'kiln-q1',
+          buildingInstanceId: 'fdy-q1',
           recipeId: 'smelt_copper_ore',
           quantity: 2,
           startedAtMs: 0,
@@ -989,7 +1036,7 @@ describe('Stage 3B: Continent Full Page Toggle, Top-Right Sidebar & Team Action 
         {
           id: 'craft-b1',
           kind: 'craft',
-          buildingInstanceId: 'kiln-q1',
+          buildingInstanceId: 'fdy-q1',
           recipeId: 'smelt_bronze_from_ore',
           quantity: 3,
           startedAtMs: 20_000,
@@ -1002,7 +1049,7 @@ describe('Stage 3B: Continent Full Page Toggle, Top-Right Sidebar & Team Action 
 
     render(
       <BuildingModal
-        building={kiln}
+        building={foundry}
         state={state}
         village={{ effectiveSpeedFactor: 6 }}
         territory={{ size: 25, tiles: [] }}
@@ -1022,7 +1069,7 @@ describe('Stage 3B: Continent Full Page Toggle, Top-Right Sidebar & Team Action 
 
     expect(screen.getByText('Active Work Queue (Sequential)')).toBeInTheDocument();
     expect(screen.getByText('2x Smelt Copper Ore (Charcoal)')).toBeInTheDocument();
-    expect(screen.getByText('3x Alloy Bronze Ingot (Ore)')).toBeInTheDocument();
+    expect(screen.getByText('3x Alloy Bronze (Ore + Charcoal)')).toBeInTheDocument();
     expect(screen.getByText('Active')).toBeInTheDocument();
     expect(screen.getByText('Queued')).toBeInTheDocument();
 
@@ -1077,7 +1124,8 @@ describe('Stage 3B: Continent Full Page Toggle, Top-Right Sidebar & Team Action 
       />,
     );
 
-    expect(screen.getByText(/Steel Capital Citadel/)).toBeInTheDocument();
+    expect(screen.getByText(/Grand Citadel/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Promote to Capital' })).toBeInTheDocument();
     const downgradeBtn = screen.getByRole('button', { name: 'Downgrade (Free)' });
     fireEvent.click(downgradeBtn);
     expect(onChangeMainTier).toHaveBeenCalledWith(4);
@@ -1104,6 +1152,11 @@ describe('Stage 7 Steel Age UI: Smithy Mythic Infusion, Barracks Mythic Refits, 
       lineTo: vi.fn(),
       closePath: vi.fn(),
       fill: vi.fn(),
+      save: vi.fn(),
+      restore: vi.fn(),
+      arc: vi.fn(),
+      setLineDash: vi.fn(),
+      stroke: vi.fn(),
     });
     vi.spyOn(HTMLCanvasElement.prototype, 'getBoundingClientRect').mockImplementation(function () {
       const width = Number(this.getAttribute('width')) || 672;
@@ -1370,8 +1423,8 @@ describe('Stage 7 Steel Age UI: Smithy Mythic Infusion, Barracks Mythic Refits, 
         />
         <TechnologiesModal
           isOpen
-          unlockedTechs={['wood_tools']}
-          unlockedBlueprints={['blueprint_windmill', 'blueprint_black_steel']}
+          unlockedTechs={['wood_tools', 'tech_windmill', 'black_steel_alloy']}
+          inventory={{ ancient_blueprint: 2, obelisk_blueprint: 1 }}
           onClose={vi.fn()}
         />
       </>,
@@ -1384,8 +1437,8 @@ describe('Stage 7 Steel Age UI: Smithy Mythic Infusion, Barracks Mythic Refits, 
     fireEvent.click(screen.getByRole('button', { name: 'Send Back' }));
     expect(sendBackStationedSupport).toHaveBeenCalledWith('sup-2');
 
-    expect(screen.getByText('Discovered Ruin Blueprints (1/3)')).toBeInTheDocument();
-    expect(screen.getByText('Discovered Obelisk Blueprints (1/3)')).toBeInTheDocument();
+    expect(screen.getByText('Ruin Blueprints Decrypted (1/3)')).toBeInTheDocument();
+    expect(screen.getByText('Obelisk Blueprints Decrypted (1/3)')).toBeInTheDocument();
   });
 
   it('shows average degradation in header bar, sent units in Active Timers, and free repair in Test Mode', () => {
@@ -1622,15 +1675,19 @@ describe('Stage 7 Steel Age UI: Smithy Mythic Infusion, Barracks Mythic Refits, 
     fireEvent.click(testModeBtn);
     expect(screen.getByRole('button', { name: /Test Mode: ON \(Free & Instant\)/i })).toBeInTheDocument();
 
-    // Open Main (12, 12) via canvas click — with 0 Straw & 0 Builders, Test Mode makes Upgrade & Train free + instant!
+    // Open House (12, 11) via canvas click — Test Mode makes Upgrade free + instant, then Barracks (12, 13) for Train!
     const territoryCanvas = screen.getByLabelText('Territory Map Canvas');
-    fireEvent.mouseDown(territoryCanvas, { button: 0, clientX: 336, clientY: 336 });
-    fireEvent.mouseUp(territoryCanvas, { button: 0, clientX: 336, clientY: 336 });
+    fireEvent.mouseDown(territoryCanvas, { button: 0, clientX: 336, clientY: 264 });
+    fireEvent.mouseUp(territoryCanvas, { button: 0, clientX: 336, clientY: 264 });
 
     const upgradeBtn = screen.getByRole('button', { name: 'Upgrade' });
     expect(upgradeBtn).not.toBeDisabled();
     fireEvent.click(upgradeBtn);
-    expect(screen.getByText(/Level 2\/3/)).toBeInTheDocument();
+    expect(screen.getByText(/Level 2\/5/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+
+    fireEvent.mouseDown(territoryCanvas, { button: 0, clientX: 336, clientY: 408 });
+    fireEvent.mouseUp(territoryCanvas, { button: 0, clientX: 336, clientY: 408 });
 
     const trainBtns = screen.getAllByRole('button', { name: 'Train +1' });
     expect(trainBtns[0]).not.toBeDisabled();
@@ -1644,5 +1701,155 @@ describe('Stage 7 Steel Age UI: Smithy Mythic Infusion, Barracks Mythic Refits, 
     expect(screen.getByRole('button', { name: 'Rem. Stone' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Rem. Clay' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Rem. Ores' })).toBeInTheDocument();
+  });
+
+  it('renders Stage 8 Capital promotion, Academy blueprint decryption, Stables breeding & Apiary panels', () => {
+    const startAcademyBlueprintResearch = vi.fn();
+    const startStablesBreeding = vi.fn();
+    const populateApiaryHive = vi.fn();
+    const promoteToCapital = vi.fn();
+
+    const state = {
+      virtualTimeMs: 0,
+      speedFactor: 6,
+      efficiencyPenalty: 0,
+      isCapital: false,
+      inventory: {
+        steel_ingot: 32,
+        bronze_ingot: 10,
+        bricks: 1000,
+        mortar: 800,
+        planks: 1000,
+        gold_ore: 16,
+        gems: 8,
+        ancient_blueprint: 1,
+        charcoal: 20,
+        beeswax: 10,
+        glass: 80,
+        iron_ingot: 10,
+        queen_bee: 2,
+      },
+      water: 100,
+      animals: { horse: 2, donkey: 0, goat: 2, sheep: 0, chicken: 0 },
+      breedingJobs: [],
+      tileDetails: { '14,12': { apiaryHives: 0 } },
+      unlockedTechs: ['wood_tools', 'stone_tools', 'copper_age', 'bronze_age', 'iron_age', 'steel_age'],
+      buildings: [
+        { instanceId: 'main-0', buildingId: 'main', x: 12, y: 12, tier: 5, level: 1, status: 'active' },
+        { instanceId: 'acad-1', buildingId: 'academy', x: 10, y: 12, tier: 5, level: 1, status: 'active' },
+        { instanceId: 'stab-1', buildingId: 'stables', x: 11, y: 11, tier: 2, level: 1, status: 'active' },
+        { instanceId: 'api-1', buildingId: 'apiary', x: 14, y: 12, tier: 2, level: 1, status: 'active' },
+      ],
+      units: { builder: 1 },
+      tasks: [],
+    };
+    const villageMock = {
+      effectiveSpeedFactor: 6,
+      hasExistingCapital: false,
+      calendar: { season: 'summer', year: 1, monthOfSeason: 1, dayOfMonth: 1 },
+      climateModifiers: { tempOffsetC: 0, moistureOffset: 0 },
+      promoteToCapital,
+      startAcademyBlueprintResearch,
+      startStablesBreeding,
+      populateApiaryHive,
+    };
+    const territory = {
+      size: 25,
+      tiles: Array.from({ length: 625 }, () => ({
+        elevation: 0.5,
+        temperature: 0.5,
+        moisture: 0.5,
+        isWater: false,
+        buildable: true,
+      })),
+    };
+
+    const { rerender } = render(
+      <BuildingModal
+        building={state.buildings[0]}
+        state={state}
+        village={villageMock}
+        territory={territory}
+        maxPop={100}
+        popUsed={10}
+        freeUnits={{ builder: 1 }}
+        onClose={vi.fn()}
+        onTrainUnit={vi.fn()}
+        onUpgradeBuilding={vi.fn()}
+        onUpgradeBuildingTier={vi.fn()}
+        onChangeMainTier={vi.fn()}
+        onStartCraft={vi.fn()}
+        onStartResearch={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Promote to Capital' }));
+    expect(promoteToCapital).toHaveBeenCalled();
+
+    rerender(
+      <BuildingModal
+        building={state.buildings[1]}
+        state={state}
+        village={villageMock}
+        territory={territory}
+        maxPop={100}
+        popUsed={10}
+        freeUnits={{ builder: 1 }}
+        onClose={vi.fn()}
+        onTrainUnit={vi.fn()}
+        onUpgradeBuilding={vi.fn()}
+        onUpgradeBuildingTier={vi.fn()}
+        onChangeMainTier={vi.fn()}
+        onStartCraft={vi.fn()}
+        onStartResearch={vi.fn()}
+      />,
+    );
+    expect(screen.getByText('Mystery Blueprint Decryption')).toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Decrypt Blueprint' })[0]);
+    expect(startAcademyBlueprintResearch).toHaveBeenCalledWith({
+      buildingInstanceId: 'acad-1',
+      poolKey: 'ruin',
+    });
+
+    rerender(
+      <BuildingModal
+        building={state.buildings[2]}
+        state={state}
+        village={villageMock}
+        territory={territory}
+        maxPop={100}
+        popUsed={10}
+        freeUnits={{ builder: 1 }}
+        onClose={vi.fn()}
+        onTrainUnit={vi.fn()}
+        onUpgradeBuilding={vi.fn()}
+        onUpgradeBuildingTier={vi.fn()}
+        onChangeMainTier={vi.fn()}
+        onStartCraft={vi.fn()}
+        onStartResearch={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Breed Horse/i }));
+    expect(startStablesBreeding).toHaveBeenCalledWith({ speciesId: 'horse' });
+
+    rerender(
+      <BuildingModal
+        building={state.buildings[3]}
+        state={state}
+        village={villageMock}
+        territory={territory}
+        maxPop={100}
+        popUsed={10}
+        freeUnits={{ builder: 1 }}
+        onClose={vi.fn()}
+        onTrainUnit={vi.fn()}
+        onUpgradeBuilding={vi.fn()}
+        onUpgradeBuildingTier={vi.fn()}
+        onChangeMainTier={vi.fn()}
+        onStartCraft={vi.fn()}
+        onStartResearch={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Populate Hive (1 Queen Bee)' }));
+    expect(populateApiaryHive).toHaveBeenCalledWith({ x: 14, y: 12 });
   });
 });

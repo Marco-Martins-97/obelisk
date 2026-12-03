@@ -1,0 +1,569 @@
+import { describe, expect, it } from 'vitest';
+import {
+  ACADEMY_BALANCE,
+  ANIMAL_PEN_SPECIES,
+  BREEDING_BALANCE,
+  BUILDINGS,
+  CAPITAL_PROMOTION_BALANCE,
+  CROPS,
+  DAYS_PER_SEASON,
+  EXTRACTION_BALANCE,
+  FARMING_BALANCE,
+  GAME_BALANCE,
+  ORCHARD_TREES,
+  REAL_MS_PER_INGAME_DAY,
+  REAL_MS_PER_INGAME_HOUR,
+  RECIPES,
+  RESOURCES,
+  SAVE_STORAGE_VERSION,
+  STABLES_SPECIES,
+  STARTER_LAYOUT,
+  TECHNOLOGIES,
+  advanceContinuousProduction,
+  advanceCropFieldsAndOrchards,
+  advanceDailyApiaries,
+  advanceDailyBreedingJobs,
+  calculateBuildTimestamps,
+  calculateBuildingRepairCost,
+  calculateLevelUpgradeCost,
+  calculateLevelUpgradeTimeHours,
+  calculateScaledActionHours,
+  canStartStablesBreeding,
+  createBreedingJob,
+  createEmptyCropPlot,
+  createEmptyOrchardPlot,
+  createPrng,
+  getAcademyBlueprintOptions,
+  getActiveClimateEvents,
+  getAnimalHousingStatus,
+  getBuildingDailyProduction,
+  getBuildingTierConfig,
+  getBuildingTierUpgradeRule,
+  getBuildingWorkersRequired,
+  getCapitalPromotionRule,
+  getCityZoneTileCount,
+  getExtractionAoeTileCount,
+  getMainTierChangeRule,
+  getTerritoryClimateModifiers,
+  getTileMaskCoords,
+  getTileMaskOffsets,
+  getTileRemainingResources,
+  initializeAreaTileDeposits,
+  isTileInCityZone,
+  plantCropPlot,
+  plantOrchardPlot,
+  resolveAcademyBlueprintUnlock,
+  resolveOrchardHarvest,
+  rollQueenBeeCapture,
+} from '../index.js';
+
+describe('Stage 8 Economy, Balance Registry, Tile Masks & Zero Soft-Locks', () => {
+  it('exposes central GAME_BALANCE registry, v2 save version, and 5-building starter cross', () => {
+    expect(SAVE_STORAGE_VERSION).toBe('v2');
+    expect(GAME_BALANCE.SAVE_STORAGE_VERSION).toBe('v2');
+    expect(GAME_BALANCE.STARTER_LAYOUT).toEqual(STARTER_LAYOUT);
+    expect(STARTER_LAYOUT.map((s) => s.buildingId)).toEqual([
+      'main',
+      'house',
+      'barracks',
+      'warehouse',
+      'cistern',
+    ]);
+  });
+
+  it('generates exact radial tile masks (1, 5, 9, 13, 21, 49) with symmetry and grid clipping', () => {
+    for (const count of [1, 5, 9, 13, 21, 49]) {
+      const offsets = getTileMaskOffsets(count);
+      expect(offsets).toHaveLength(count);
+      const uniqueKeys = new Set(offsets.map((o) => `${o.dx},${o.dy}`));
+      expect(uniqueKeys.size).toBe(count);
+      for (const { dx, dy } of offsets) {
+        expect(uniqueKeys.has(`${-dx},${-dy}`)).toBe(true);
+      }
+    }
+
+    expect(getTileMaskCoords(0, 0, 9, 25)).toHaveLength(4);
+    expect(getTileMaskCoords(24, 24, 13, 25)).toHaveLength(6);
+    expect(getCityZoneTileCount(1, false)).toBe(1);
+    expect(getCityZoneTileCount(2, false)).toBe(5);
+    expect(getCityZoneTileCount(3, false)).toBe(9);
+    expect(getCityZoneTileCount(4, false)).toBe(13);
+    expect(getCityZoneTileCount(5, false)).toBe(21);
+    expect(getCityZoneTileCount(5, true)).toBe(49);
+    expect(getExtractionAoeTileCount(2)).toBe(1);
+    expect(getExtractionAoeTileCount(3)).toBe(5);
+    expect(getExtractionAoeTileCount(4)).toBe(9);
+    expect(getExtractionAoeTileCount(5)).toBe(13);
+  });
+
+  it('eliminates Stage 8 circular soft-locks and removed legacy entries', () => {
+    expect(getBuildingTierConfig('kiln', 2).cost.bricks).toBeUndefined();
+    expect(BUILDINGS.main.tierUpgrades[3].cost.gravel).toBeUndefined();
+    expect(BUILDINGS.main.tierUpgrades[4].cost.glass).toBeUndefined();
+    expect(BUILDINGS.port.cost.tar).toBeGreaterThan(0);
+    expect(BUILDINGS.watermill.cost.tar).toBeGreaterThan(0);
+
+    expect(RESOURCES.woven_basket).toBeUndefined();
+    expect(RESOURCES.clay_vessel).toBeUndefined();
+    expect(RESOURCES.gems_trace).toBeUndefined();
+    expect(TECHNOLOGIES.basket_weaving).toBeUndefined();
+    expect(TECHNOLOGIES.clay_vessels).toBeUndefined();
+    expect(BUILDINGS.drying_rack).toBeUndefined();
+    expect(RECIPES.burn_wood_ash).toBeUndefined();
+
+    for (const r of Object.values(RECIPES)) {
+      expect(r.inputs.gems_trace).toBeUndefined();
+      expect(r.outputs.gems_trace).toBeUndefined();
+    }
+  });
+
+  it('enforces 0 workers at T1 and exact dynamic/flat worker counts T2..T5', () => {
+    for (const def of Object.values(BUILDINGS)) {
+      if (def.tier === 1) {
+        expect(getBuildingWorkersRequired(def.id, 1, 1)).toBe(0);
+      }
+    }
+
+    expect(getBuildingWorkersRequired('barracks', 2, 1)).toBe(1);
+    expect(getBuildingWorkersRequired('barracks', 3, 1)).toBe(2);
+    expect(getBuildingWorkersRequired('firepit', 3, 2)).toBe(1);
+    expect(getBuildingWorkersRequired('kiln', 4, 1)).toBe(1);
+    expect(getBuildingWorkersRequired('foundry', 5, 1)).toBe(1);
+    expect(getBuildingWorkersRequired('farm', 4, 2)).toBe(4);
+    expect(getBuildingWorkersRequired('market', 3, 2)).toBe(3);
+    expect(getBuildingWorkersRequired('watchtower', 3, 1)).toBe(9);
+    expect(getBuildingWorkersRequired('watchtower', 4, 1)).toBe(13);
+    expect(getBuildingWorkersRequired('watchtower', 5, 1)).toBe(21);
+    expect(getBuildingWorkersRequired('windmill', 4, 5)).toBe(4);
+    expect(getBuildingWorkersRequired('watermill', 5, 3)).toBe(4);
+
+    for (const [id, expected] of [
+      ['smithy', 1],
+      ['timber_camp', 1],
+      ['mine', 2],
+      ['quarry', 1],
+      ['clay_pit', 1],
+      ['stables', 1],
+      ['expedition_outpost', 1],
+      ['workshop', 1],
+      ['academy', 1],
+      ['port', 2],
+    ]) {
+      expect(getBuildingWorkersRequired(id, 3, 2)).toBe(expected);
+    }
+  });
+
+  it('applies multiplicative speed scaling (Hammer + Capital) and non-double-scaled upgrades/repairs', () => {
+    const baseH = calculateScaledActionHours({
+      baseHours: 10,
+      buildingTier: 2,
+      minTier: 2,
+      buildingLevel: 1,
+      isCapital: false,
+    });
+    const scaledH = calculateScaledActionHours({
+      baseHours: 10,
+      buildingTier: 4,
+      minTier: 2,
+      buildingLevel: 3,
+      isCapital: true,
+    });
+    const expectedFactor = 0.85 ** 2 * 0.9 ** 2 / 1.15;
+    expect(baseH).toBe(10);
+    expect(scaledH).toBeCloseTo(10 * expectedFactor, 3);
+
+    const floorClamp = calculateScaledActionHours({
+      baseHours: 10,
+      buildingTier: 10,
+      minTier: 1,
+      buildingLevel: 10,
+      isCapital: true,
+    });
+    expect(floorClamp).toBe(1.5);
+
+    const buildNoHammer = calculateBuildTimestamps({
+      from: { x: 12, y: 12 },
+      to: { x: 12, y: 12 },
+      buildingId: 'house',
+      tier: 2,
+      unlockedTechs: ['wood_tools'],
+      isCapital: false,
+    });
+    const buildSteelHammerCap = calculateBuildTimestamps({
+      from: { x: 12, y: 12 },
+      to: { x: 12, y: 12 },
+      buildingId: 'house',
+      tier: 2,
+      unlockedTechs: ['wood_tools', 'steel_hammer'],
+      isCapital: true,
+    });
+    expect(buildSteelHammerCap.buildMs).toBeLessThan(buildNoHammer.buildMs);
+
+    // No double tier*level multiplication on upgrades or repairs.
+    const t3Cfg = getBuildingTierConfig('house', 3);
+    const lv2Cost = calculateLevelUpgradeCost('house', 3, 2);
+    for (const [resId, q] of Object.entries(t3Cfg.cost)) {
+      expect(lv2Cost[resId]).toBe(Math.max(1, Math.round(q * 0.5 * 2)));
+    }
+    expect(calculateLevelUpgradeTimeHours('house', 3, 2)).toBeCloseTo(t3Cfg.buildTimeHours * 0.5 * 2, 4);
+
+    const tierRule = getBuildingTierUpgradeRule({
+      building: { buildingId: 'house', tier: 2, level: 3, status: 'active' },
+      mainTier: 3,
+    });
+    expect(tierRule.buildTimeHours).toBe(t3Cfg.buildTimeHours);
+
+    const repairT3 = calculateBuildingRepairCost({
+      buildingId: 'house',
+      tier: 3,
+      level: 2,
+      condition: 50,
+    });
+    for (const [resId, q] of Object.entries(t3Cfg.cost)) {
+      expect(repairT3[resId]).toBe(Math.max(1, Math.round(q * 2 * 0.5 * 0.5)));
+    }
+  });
+});
+
+describe('Stage 8 Extraction AoE, Farming, Apiary, Stables Breeding, Academy & Climate', () => {
+  it('pools extraction across AoE tiles until 0, respects 20k clay cap, and weights Mines by richness', () => {
+    expect(EXTRACTION_BALANCE.depositCaps.clay).toBe(20000);
+
+    const tiles = Array.from({ length: 25 * 25 }, () => ({
+      isWater: false,
+      buildable: true,
+      forestDensity: 0.7,
+      ores: { iron: 0.25, coal: 0.25 },
+    }));
+    const territory = { size: 25, tiles };
+
+    // Richness weighting: sumMean = 0.25 + 0.25 = 0.50 -> 50% of T3 base rate (120 -> 60/day split 30 + 30)
+    const mineT3 = { instanceId: 'mn-3', buildingId: 'mine', x: 10, y: 10, tier: 3, level: 1, status: 'active' };
+    const prod = getBuildingDailyProduction({ building: mineT3, tile: tiles[10 * 25 + 10], territory });
+    expect(prod.find((p) => p.oreId === 'iron').ratePerDay).toBeCloseTo(30, 2);
+    expect(prod.find((p) => p.oreId === 'coal').ratePerDay).toBeCloseTo(30, 2);
+
+    // Timber T3 covers 5 tiles; depleting center tile to 0 still pulls from remaining 4 AoE tiles!
+    const timberT3 = { instanceId: 'tc-3', buildingId: 'timber_camp', x: 10, y: 10, tier: 3, level: 1, status: 'active' };
+    let details = initializeAreaTileDeposits(timberT3, territory, {});
+    details['10,10'] = { ...details['10,10'], forestLeft: 0 };
+    const sim = advanceContinuousProduction({
+      buildings: [{ buildingId: 'warehouse', tier: 3, level: 1, status: 'active' }, timberT3],
+      territory,
+      tileDetails: details,
+      inventory: {},
+      water: 0,
+      waterCapacity: 25,
+      deltaVirtualMs: REAL_MS_PER_INGAME_DAY,
+    });
+    expect(sim.inventory.wood_logs).toBeGreaterThan(0);
+    expect(getTileRemainingResources(tiles[10 * 25 + 9], sim.tileDetails['10,9']).woodLeft).toBeLessThan(
+      getTileRemainingResources(tiles[10 * 25 + 9], details['10,9']).woodLeft,
+    );
+  });
+
+  it('supports 10 year-round crops, nutrient pause at 0, moisture/temp loss, and 5 climate orchards', () => {
+    expect(Object.keys(CROPS)).toHaveLength(10);
+    expect(Object.keys(ORCHARD_TREES)).toHaveLength(5);
+
+    const planted = plantCropPlot({
+      plot: { ...createEmptyCropPlot(), nutrients: { N: 0, P: 100, K: 100 } },
+      cropId: 'grain',
+      availableSeedQty: 100,
+      buildingTier: 3,
+    });
+    expect(planted.planted).toBe(100);
+    expect(planted.plot.plantedSlots).toBe(100);
+
+    const territory = {
+      size: 25,
+      tiles: Array.from({ length: 625 }, () => ({
+        isWater: false,
+        buildable: true,
+        moisture: 0.5,
+        temperature: 0.5,
+      })),
+    };
+
+    // Nutrient N = 0 pauses growth without destroying slots.
+    const pausedDetails = advanceCropFieldsAndOrchards({
+      buildings: [{ buildingId: 'crop_field', x: 10, y: 10, tier: 3, level: 1, status: 'active' }],
+      territory,
+      tileDetails: { '10,10': { cropPlot: planted.plot } },
+      ambientTempC: 18,
+      elapsedDays: 5,
+    });
+    expect(pausedDetails['10,10'].cropPlot.grownDays).toBe(0);
+    expect(pausedDetails['10,10'].cropPlot.survivingSlots).toBe(100);
+    expect(pausedDetails['10,10'].cropPlot.pausedByNutrient).toBe(true);
+
+    // Dry moisture (0.05) damages Rice (requires minMoisture 0.65).
+    const ricePlanted = plantCropPlot({
+      plot: createEmptyCropPlot(),
+      cropId: 'rice',
+      availableSeedQty: 50,
+      buildingTier: 2,
+    });
+    const dryTerritory = {
+      size: 25,
+      tiles: Array.from({ length: 625 }, () => ({ isWater: false, buildable: true, moisture: 0.05 })),
+    };
+    const riceDamaged = advanceCropFieldsAndOrchards({
+      buildings: [{ buildingId: 'crop_field', x: 10, y: 10, tier: 2, level: 1, status: 'active' }],
+      territory: dryTerritory,
+      tileDetails: { '10,10': { cropPlot: ricePlanted.plot } },
+      ambientTempC: 24,
+      elapsedDays: 2,
+    });
+    expect(riceDamaged['10,10'].cropPlot.survivingSlots).toBeLessThan(50);
+
+    // Orchard stress (-50%) vs deep-freeze (< minTempC - 6°C -> 0%), never dies.
+    const olivePlanted = plantOrchardPlot({
+      plot: createEmptyOrchardPlot(),
+      treeId: 'olive_tree',
+      availableSaplings: 9,
+      buildingTier: 2,
+    });
+    olivePlanted.plot.grownDays = ORCHARD_TREES.olive_tree.matureDays;
+
+    const healthyHarvest = resolveOrchardHarvest({
+      plot: { ...olivePlanted.plot },
+      season: 'autumn',
+      year: 2,
+    });
+    expect(healthyHarvest.harvestedQty).toBeGreaterThan(0);
+
+    const stressed = advanceCropFieldsAndOrchards({
+      buildings: [{ buildingId: 'orchard', x: 11, y: 11, tier: 2, level: 1, status: 'active' }],
+      territory,
+      tileDetails: { '11,11': { orchardPlot: { ...olivePlanted.plot } } },
+      ambientTempC: ORCHARD_TREES.olive_tree.minTempC - 2,
+      elapsedDays: 20,
+    });
+    expect(stressed['11,11'].orchardPlot.survivingSlots).toBe(9);
+    const stressedHarvest = resolveOrchardHarvest({
+      plot: stressed['11,11'].orchardPlot,
+      season: 'autumn',
+      year: 2,
+    });
+    expect(stressedHarvest.harvestedQty).toBe(Math.round(healthyHarvest.harvestedQty * 0.5));
+
+    const frozen = advanceCropFieldsAndOrchards({
+      buildings: [{ buildingId: 'orchard', x: 11, y: 11, tier: 2, level: 1, status: 'active' }],
+      territory,
+      tileDetails: { '11,11': { orchardPlot: { ...olivePlanted.plot } } },
+      ambientTempC: ORCHARD_TREES.olive_tree.minTempC - 8,
+      elapsedDays: 12,
+    });
+    expect(frozen['11,11'].orchardPlot.survivingSlots).toBe(9);
+    expect(frozen['11,11'].orchardPlot.deepFreezeDays).toBe(12);
+    const frozenHarvest = resolveOrchardHarvest({
+      plot: frozen['11,11'].orchardPlot,
+      season: 'autumn',
+      year: 2,
+    });
+    expect(frozenHarvest.harvestedQty).toBe(0);
+  });
+
+  it('pauses Apiaries below 5°C and isolates Stables (mounts + breeding) vs Animal Pen', () => {
+    const apiaryBlds = [{ buildingId: 'apiary', x: 10, y: 10, tier: 2, level: 2, status: 'active' }];
+    const coldTick = advanceDailyApiaries({
+      buildings: apiaryBlds,
+      tileDetails: { '10,10': { apiaryHives: 1 } },
+      ambientTempC: FARMING_BALANCE.apiaryMinTempC - 1,
+    });
+    expect(coldTick.pausedByCold).toBe(true);
+    expect(coldTick.honeycombProduced).toBe(0);
+
+    const warmTick = advanceDailyApiaries({
+      buildings: apiaryBlds,
+      tileDetails: { '10,10': { apiaryHives: 1 } },
+      ambientTempC: FARMING_BALANCE.apiaryMinTempC + 10,
+    });
+    expect(warmTick.pausedByCold).toBe(false);
+    expect(warmTick.honeycombProduced).toBeGreaterThanOrEqual(1);
+    expect(typeof rollQueenBeeCapture({ unlockedTechs: ['stone_hoe'], rng: () => 0.001 })).toBe('boolean');
+
+    // Housing separation & Stables breeding nursery
+    const buildings = [
+      { buildingId: 'farm', tier: 2, level: 1, status: 'active' },
+      { buildingId: 'animal_pen', tier: 2, level: 1, status: 'active' },
+      { buildingId: 'stables', tier: 2, level: 1, status: 'active' },
+    ];
+    const animals = { goat: 2, horse: 2, donkey: 0, sheep: 0, chicken: 0 };
+    const status = getAnimalHousingStatus(animals, buildings);
+    expect(ANIMAL_PEN_SPECIES).toContain('goat');
+    expect(STABLES_SPECIES).toContain('horse');
+    expect(status.penUsed).toBe(2);
+    expect(status.stablesUsed).toBe(2);
+
+    const check = canStartStablesBreeding({
+      species: 'chicken',
+      animals,
+      buildings,
+      breedingJobs: [],
+    });
+    expect(check.allowed).toBe(false);
+
+    const horseCheck = canStartStablesBreeding({
+      species: 'horse',
+      animals,
+      buildings,
+      breedingJobs: [],
+    });
+    expect(horseCheck.allowed).toBe(true);
+
+    const job = createBreedingJob({
+      id: 'b1',
+      stablesBuilding: { instanceId: 'st-1', tier: 2, level: 1 },
+      species: 'chicken',
+    });
+    const timers = BREEDING_BALANCE.speciesTimers.chicken;
+    const afterGestation = advanceDailyBreedingJobs({
+      breedingJobs: [job],
+      animals: { goat: 6, chicken: 2, horse: 0, donkey: 0, sheep: 0 },
+      buildings,
+      inventory: { grain: 50 },
+      water: 50,
+      elapsedDays: timers.gestationDays,
+    });
+    expect(afterGestation.breedingJobs[0].phase).toBe('growth');
+
+    // Hunger pauses growth
+    const hungerTick = advanceDailyBreedingJobs({
+      breedingJobs: afterGestation.breedingJobs,
+      animals: { goat: 6, chicken: 0 },
+      buildings,
+      inventory: {},
+      water: 0,
+      elapsedDays: 2,
+    });
+    expect(hungerTick.breedingJobs[0].pausedByHunger).toBe(true);
+    expect(hungerTick.breedingJobs[0].growthProgressDays).toBe(0);
+
+    // Mature animal waits in 'ready' when Pen is full, then graduates when space opens
+    const fullFinish = advanceDailyBreedingJobs({
+      breedingJobs: hungerTick.breedingJobs,
+      animals: { goat: 6, chicken: 0 },
+      buildings,
+      inventory: { rye: 50 },
+      water: 50,
+      elapsedDays: timers.growthDays,
+    });
+    expect(fullFinish.breedingJobs).toHaveLength(1);
+    expect(fullFinish.breedingJobs[0].phase).toBe('ready');
+
+    const spaceOpened = advanceDailyBreedingJobs({
+      breedingJobs: fullFinish.breedingJobs,
+      animals: { goat: 2, chicken: 0 },
+      buildings,
+      inventory: {},
+      water: 0,
+      elapsedDays: 1,
+    });
+    expect(spaceOpened.breedingJobs).toHaveLength(0);
+    expect(spaceOpened.animals.chicken).toBe(1);
+  });
+
+  it('unlocks mystery blueprints via Academy and decouples Steel Age from Capital Promotion', () => {
+    const ruinPool = ACADEMY_BALANCE.ruin.pool;
+    const obeliskPool = ACADEMY_BALANCE.obelisk.pool;
+    const inv = {
+      ancient_blueprint: 1,
+      obelisk_blueprint: 1,
+      bronze_ingot: 10,
+      planks: 20,
+      charcoal: 20,
+      beeswax: 20,
+      iron_ingot: 10,
+      glass: 20,
+      steel_ingot: 10,
+      gold_ore: 10,
+      gems: 10,
+    };
+
+    const t3Opts = getAcademyBlueprintOptions({
+      academyBuilding: { buildingId: 'academy', tier: 3, level: 1, status: 'active' },
+      inventory: inv,
+      unlockedTechs: ['steel_age'],
+    });
+    expect(t3Opts.find((o) => o.poolKey === 'ruin').canResearch).toBe(true);
+    expect(t3Opts.find((o) => o.poolKey === 'obelisk').canResearch).toBe(false);
+
+    const unlocked = [];
+    const rng = createPrng(99);
+    for (let i = 0; i < ruinPool.length; i += 1) {
+      const pick = resolveAcademyBlueprintUnlock({ poolKey: 'ruin', unlockedTechs: unlocked, rng });
+      expect(ruinPool).toContain(pick);
+      expect(unlocked).not.toContain(pick);
+      unlocked.push(pick);
+    }
+    expect(resolveAcademyBlueprintUnlock({ poolKey: 'ruin', unlockedTechs: unlocked, rng })).toBeNull();
+    expect(obeliskPool).toHaveLength(3);
+
+    // Colony T5 allowed even when another Capital already exists; Capital Promotion strictly max 1.
+    expect(
+      getMainTierChangeRule({
+        currentMainTier: 4,
+        targetMainTier: 5,
+        unlockedTechs: ['steel_age'],
+        hasExistingCapital: true,
+      }).allowed,
+    ).toBe(true);
+
+    const capBlocked = getCapitalPromotionRule({
+      mainTier: 5,
+      isCapital: false,
+      unlockedTechs: ['steel_age'],
+      hasExistingCapital: true,
+      inventory: CAPITAL_PROMOTION_BALANCE.cost,
+    });
+    expect(capBlocked.allowed).toBe(false);
+
+    const capReady = getCapitalPromotionRule({
+      mainTier: 5,
+      isCapital: false,
+      unlockedTechs: ['steel_age'],
+      hasExistingCapital: false,
+      inventory: CAPITAL_PROMOTION_BALANCE.cost,
+    });
+    expect(capReady.allowed).toBe(true);
+    expect(isTileInCityZone({ x: 9, y: 15, mainTier: 5, isCapital: false })).toBe(false);
+    expect(isTileInCityZone({ x: 9, y: 15, mainTier: 5, isCapital: true })).toBe(true);
+  });
+
+  it('produces deterministic, rare, bounded seasonal Climate Events', () => {
+    const daySamples = [];
+    let eventSeasons = 0;
+    const totalSeasonsChecked = 200;
+
+    for (let s = 0; s < totalSeasonsChecked; s += 1) {
+      let sawInSeason = false;
+      for (let d = 0; d < DAYS_PER_SEASON; d += 14) {
+        const dayIndex = s * DAYS_PER_SEASON + d;
+        const a = getActiveClimateEvents({ seed: 'climate-test', dayIndex, continentSize: 100 });
+        const b = getActiveClimateEvents({ seed: 'climate-test', dayIndex, continentSize: 100 });
+        expect(a).toEqual(b);
+        if (a.length > 0) {
+          sawInSeason = true;
+          daySamples.push(...a);
+        }
+      }
+      if (sawInSeason) eventSeasons += 1;
+    }
+
+    // Events are occasional, not every season
+    expect(eventSeasons).toBeGreaterThan(0);
+    expect(eventSeasons).toBeLessThan(totalSeasonsChecked * 0.25);
+
+    const mod = getTerritoryClimateModifiers({
+      seed: 'climate-test',
+      dayIndex: 10,
+      coords: { x: 50, y: 50 },
+      continentSize: 100,
+    });
+    expect(mod.travelSpeedMult).toBeGreaterThan(0);
+    expect(mod.waterConsumptionMult).toBeGreaterThan(0);
+    expect(REAL_MS_PER_INGAME_HOUR).toBeGreaterThan(0);
+  });
+});

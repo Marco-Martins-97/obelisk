@@ -3,6 +3,7 @@ import {
   BUILDINGS,
   ORCHARD_TREES,
   calculateBuildingRepairCost,
+  calculateLevelUpgradeCost,
   calculateRepairAllCost,
   canBuildOrUpgradeBuilding,
   canDemolishBuilding,
@@ -294,12 +295,7 @@ export default function TileActionMenu({
               })
             : { allowed: false };
           const upgCost = bDef
-            ? Object.fromEntries(
-                Object.entries(bTierCfg.cost ?? {}).map(([id, q]) => [
-                  id,
-                  q * bTier * nextLv,
-                ]),
-              )
+            ? calculateLevelUpgradeCost(buildingOnTile.buildingId, bTier, nextLv)
             : {};
           const canQuickUpgrade =
             buildingOnTile.status === 'active' &&

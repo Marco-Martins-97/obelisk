@@ -70,6 +70,7 @@ function getInitialViewport(gridSize, focusCoords, continentFog, showFog) {
  * @param {{ x: number, y: number } | null} [props.villageCoords=null]
  * @param {Array<{ x: number, y: number }>} [props.ownedTerritories=[]]
  * @param {Array<{ x: number, y: number }>} [props.abandonedCoords=[]]
+ * @param {Array<object>} [props.activeClimateEvents=[]]
  * @param {{ x: number, y: number }} props.selectedCoords
  * @param {(coords: { x: number, y: number }) => void} [props.onSelectTile]
  * @param {(payload: { x: number, y: number, tile: object, clientX: number, clientY: number }) => void} [props.onOpenTileMenu]
@@ -88,6 +89,7 @@ export default function ContinentCanvas({
   villageCoords = null,
   ownedTerritories = [],
   abandonedCoords = [],
+  activeClimateEvents = [],
   selectedCoords,
   onSelectTile,
   onOpenTileMenu,
@@ -252,6 +254,50 @@ export default function ContinentCanvas({
       }
     }
 
+    for (const ev of activeClimateEvents ?? []) {
+      if (ev?.scope !== 'regional' || !ev.epicenter || !ev.radiusTiles) continue;
+      const cx = offsetX + (ev.epicenter.x + 0.5) * tileSize;
+      const cy = offsetY + (ev.epicenter.y + 0.5) * tileSize;
+      const rPx = ev.radiusTiles * tileSize;
+      if (
+        cx + rPx < 0 ||
+        cy + rPx < 0 ||
+        cx - rPx > CANVAS_SIZE ||
+        cy - rPx > CANVAS_SIZE
+      ) {
+        continue;
+      }
+      const fx = ev.effects ?? {};
+      const isCold = (fx.tempOffsetC ?? 0) < 0;
+      const isHeat = (fx.tempOffsetC ?? 0) > 0 || (fx.moistureOffset ?? 0) < 0;
+      const isLush = (fx.cropGrowthMult ?? 1) > 1;
+      const fill = isCold
+        ? 'rgba(56, 189, 248, 0.14)'
+        : isHeat
+          ? 'rgba(249, 115, 22, 0.14)'
+          : isLush
+            ? 'rgba(16, 185, 129, 0.14)'
+            : 'rgba(148, 163, 184, 0.14)';
+      const stroke = isCold
+        ? 'rgba(56, 189, 248, 0.7)'
+        : isHeat
+          ? 'rgba(249, 115, 22, 0.7)'
+          : isLush
+            ? 'rgba(16, 185, 129, 0.7)'
+            : 'rgba(148, 163, 184, 0.7)';
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(cx, cy, rPx, 0, Math.PI * 2);
+      ctx.fillStyle = fill;
+      ctx.fill();
+      ctx.setLineDash([6, 4]);
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.restore();
+    }
+
     if (
       selectedCoords &&
       selectedCoords.x >= startX &&
@@ -278,6 +324,7 @@ export default function ContinentCanvas({
     villageCoords,
     ownedTerritories,
     abandonedCoords,
+    activeClimateEvents,
     selectedCoords,
     viewport,
   ]);

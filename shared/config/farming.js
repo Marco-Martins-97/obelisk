@@ -1,29 +1,14 @@
 /**
- * Copper Age agriculture, orchard cultivation, livestock husbandry, and ore prospecting templates.
+ * Stage 8 agriculture, biome-specific crops, orchard trees, livestock husbandry, and ore prospecting templates.
  *
- * All definitions are immutable and data-driven so additional crops, trees, and animals
- * can be added cleanly in Bronze/Iron Ages without schema changes.
+ * Uses valid land biomes from `worldGeology.js`:
+ * `tundra`, `taiga`, `temperate_forest`, `grassland`, `desert`, `savanna`, `tropical_forest`.
  */
 
 /**
- * Normalizes a seasonal annual crop template for Crop Fields (8x8 = 64 slots).
+ * Normalizes an annual crop template for Crop Fields (64 / 100 / 144 / 256 slots).
  *
  * @param {object} config - Crop parameters.
- * @param {string} config.id - Resource ID harvested & planted (`grain`, `flax`, `vegetables`).
- * @param {string} config.name - Human-readable display name.
- * @param {string} config.seedItemId - Inventory/reserve item ID consumed to plant 1 slot.
- * @param {string} config.harvestItemId - Inventory item ID produced on harvest.
- * @param {string | null} [config.secondaryHarvestItemId=null] - Optional secondary byproduct item ID on harvest (e.g., straw).
- * @param {number} [config.secondaryYieldRatio=0] - Fraction of primary harvest dropped as secondary byproduct.
- * @param {'A' | 'B' | 'C'} config.nutrientType - TFC-inspired soil nutrient consumed per cycle.
- * @param {number} [config.nutrientCost=30] - Nutrient points (out of 100) consumed across growth.
- * @param {number} [config.growthDays=60] - In-game days to mature when planted in Spring.
- * @param {number} [config.harvestWindowDays=30] - Days remaining mature before crops wither & die.
- * @param {number} config.minTempC - Minimum safe ambient temperature (°C).
- * @param {number} config.maxTempC - Maximum safe ambient temperature (°C).
- * @param {number} [config.yieldMin=3] - Minimum harvest yield per surviving slot.
- * @param {number} [config.yieldMax=10] - Maximum harvest yield per surviving slot.
- * @param {string} [config.description=''] - Short tooltip summary.
  * @returns {Readonly<object>} Immutable crop template.
  */
 export function createCrop(config) {
@@ -38,12 +23,15 @@ export function createCrop(config) {
     harvestItemId: config.harvestItemId,
     secondaryHarvestItemId: config.secondaryHarvestItemId ?? null,
     secondaryYieldRatio: config.secondaryYieldRatio ?? 0,
-    nutrientType: config.nutrientType ?? 'A',
+    biomes: Object.freeze([...(config.biomes ?? ['grassland'])]),
+    nutrientType: config.nutrientType ?? 'N',
     nutrientCost: config.nutrientCost ?? 30,
     growthDays: config.growthDays ?? 60,
     harvestWindowDays: config.harvestWindowDays ?? 30,
     minTempC: config.minTempC ?? 4,
     maxTempC: config.maxTempC ?? 32,
+    minMoisture: config.minMoisture ?? 0.2,
+    maxMoisture: config.maxMoisture ?? 0.9,
     yieldMin: config.yieldMin ?? 3,
     yieldMax: config.yieldMax ?? 10,
     slotsPerField: config.slotsPerField ?? 64,
@@ -52,20 +40,9 @@ export function createCrop(config) {
 }
 
 /**
- * Normalizes a perennial tree template for Orchards (9 tree slots, annual harvest).
+ * Normalizes a perennial tree template for Orchards (9 / 16 / 25 / 36 tree slots).
  *
  * @param {object} config - Orchard tree configuration.
- * @param {string} config.id - Tree template ID.
- * @param {string} config.name - Display name.
- * @param {string} [config.saplingItemId='sapling'] - Planting item ID.
- * @param {string} config.outputItemId - Harvested fruit/produce item ID.
- * @param {number} [config.matureDays=336] - In-game days before first annual harvest (1 year).
- * @param {string[]} [config.harvestSeasons=['summer', 'autumn']] - Seasons when mature trees produce.
- * @param {number} [config.minTempC=-5] - Frost death threshold (°C).
- * @param {number} [config.maxTempC=35] - Heat damage threshold (°C).
- * @param {number} [config.yieldPerTree=8] - Harvest units per healthy mature tree.
- * @param {number} [config.slotsPerOrchard=9] - Tree slots per Orchard plot.
- * @param {string} [config.description=''] - Short summary.
  * @returns {Readonly<object>} Immutable orchard tree template.
  */
 export function createOrchardTree(config) {
@@ -78,10 +55,13 @@ export function createOrchardTree(config) {
     name: config.name,
     saplingItemId: config.saplingItemId ?? 'sapling',
     outputItemId: config.outputItemId,
+    biomes: Object.freeze([...(config.biomes ?? ['temperate_forest', 'grassland'])]),
     matureDays: config.matureDays ?? 336,
     harvestSeasons: Object.freeze([...(config.harvestSeasons ?? ['summer', 'autumn'])]),
     minTempC: config.minTempC ?? -5,
     maxTempC: config.maxTempC ?? 35,
+    minMoisture: config.minMoisture ?? 0.25,
+    maxMoisture: config.maxMoisture ?? 0.9,
     yieldPerTree: config.yieldPerTree ?? 8,
     slotsPerOrchard: config.slotsPerOrchard ?? 9,
     description: config.description ?? '',
@@ -89,19 +69,9 @@ export function createOrchardTree(config) {
 }
 
 /**
- * Normalizes a domesticated livestock species captured by Hunters and kept in Animal Pens.
+ * Normalizes a domesticated livestock species captured by Hunters and housed in Animal Pens / Stables.
  *
  * @param {object} config - Livestock parameters.
- * @param {string} config.id - Animal species ID (`horse`, `donkey`, `goat`, `sheep`, `chicken`).
- * @param {string} config.name - Display name.
- * @param {string | null} [config.dailyOutputId=null] - Daily resource produced (`milk`, `wool`, `eggs`).
- * @param {number} [config.dailyOutputQty=0] - Units produced per animal per fed day.
- * @param {number} [config.dailyManure=1] - Manure fertilizer produced per fed day.
- * @param {string} [config.feedItemId='grain'] - Daily food item consumed.
- * @param {number} [config.dailyFeedQty=1] - Daily food quantity consumed per animal.
- * @param {number} [config.dailyWaterBowls=1] - Daily water bowls consumed per animal.
- * @param {number} [config.captureWeight=20] - Relative forest encounter capture weight.
- * @param {string} [config.description=''] - Short tooltip summary.
  * @returns {Readonly<object>} Immutable livestock template.
  */
 export function createLivestock(config) {
@@ -112,6 +82,7 @@ export function createLivestock(config) {
   return Object.freeze({
     id: config.id,
     name: config.name,
+    housingBuilding: config.housingBuilding ?? 'animal_pen',
     dailyOutputId: config.dailyOutputId ?? null,
     dailyOutputQty: config.dailyOutputQty ?? 0,
     dailyManure: config.dailyManure ?? 1,
@@ -124,119 +95,328 @@ export function createLivestock(config) {
   });
 }
 
-/** Registered seasonal crops across soil nutrients N (Nitrogen), P (Phosphorus), and K (Potassium). */
+/** 10 Stage 8 biome-matched crops across N (Nitrogen), P (Phosphorus), and K (Potassium). */
 export const CROPS = Object.freeze({
+  rye: createCrop({
+    id: 'rye',
+    name: 'Rye (Cold Grain)',
+    seedItemId: 'rye',
+    harvestItemId: 'rye',
+    secondaryHarvestItemId: 'straw',
+    secondaryYieldRatio: 0.6,
+    biomes: ['tundra', 'taiga'],
+    nutrientType: 'N',
+    nutrientCost: 30,
+    growthDays: 80,
+    harvestWindowDays: 35,
+    minTempC: -2,
+    maxTempC: 22,
+    minMoisture: 0.3,
+    maxMoisture: 0.8,
+    yieldMin: 3,
+    yieldMax: 9,
+    description: 'Cold-climate grain (N); yields Rye & Straw.',
+  }),
   grain: createCrop({
     id: 'grain',
-    name: 'Wheat / Grain',
+    name: 'Wheat (Temperate)',
     seedItemId: 'grain',
     harvestItemId: 'grain',
     secondaryHarvestItemId: 'straw',
     secondaryYieldRatio: 0.6,
+    biomes: ['grassland', 'temperate_forest'],
     nutrientType: 'N',
     nutrientCost: 30,
-    growthDays: 60,
-    harvestWindowDays: 30,
+    growthDays: 85,
+    harvestWindowDays: 35,
     minTempC: 4,
-    maxTempC: 32,
+    maxTempC: 30,
+    minMoisture: 0.35,
+    maxMoisture: 0.8,
     yieldMin: 3,
     yieldMax: 10,
-    description: 'Staple grain seeded in Spring (Nutrient N - Nitrogen); harvests both Grain and Straw stalks.',
+    description: 'Temperate grain (N); harvests Wheat and Straw stalks.',
   }),
-  flax: createCrop({
-    id: 'flax',
-    name: 'Wild Flax / Hemp',
-    seedItemId: 'roots',
-    harvestItemId: 'flax',
-    nutrientType: 'K',
+  rice: createCrop({
+    id: 'rice',
+    name: 'Rice (Wetland Grain)',
+    seedItemId: 'rice',
+    harvestItemId: 'rice',
+    secondaryHarvestItemId: 'straw',
+    secondaryYieldRatio: 0.6,
+    biomes: ['tropical_forest'],
+    nutrientType: 'N',
+    nutrientCost: 35,
+    growthDays: 100,
+    harvestWindowDays: 35,
+    minTempC: 14,
+    maxTempC: 38,
+    minMoisture: 0.65,
+    maxMoisture: 1.0,
+    yieldMin: 4,
+    yieldMax: 11,
+    description: 'High-yield wetland grain (N); thrives on humid/riverbank tiles.',
+  }),
+  millet: createCrop({
+    id: 'millet',
+    name: 'Millet (Arid Grain)',
+    seedItemId: 'millet',
+    harvestItemId: 'millet',
+    secondaryHarvestItemId: 'straw',
+    secondaryYieldRatio: 0.5,
+    biomes: ['savanna', 'desert'],
+    nutrientType: 'P',
     nutrientCost: 25,
     growthDays: 60,
-    harvestWindowDays: 30,
-    minTempC: 6,
-    maxTempC: 28,
+    harvestWindowDays: 35,
+    minTempC: 15,
+    maxTempC: 42,
+    minMoisture: 0.12,
+    maxMoisture: 0.55,
     yieldMin: 3,
-    yieldMax: 10,
-    description: 'Fibrous crop cultivated using Wild Roots stalks (Nutrient K - Potassium); harvests Flax Fibers.',
+    yieldMax: 8,
+    description: 'Heat & drought-tolerant grain (P); yields Millet & Straw.',
+  }),
+  cabbage: createCrop({
+    id: 'cabbage',
+    name: 'Cabbage',
+    seedItemId: 'cabbage',
+    harvestItemId: 'cabbage',
+    biomes: ['temperate_forest', 'grassland'],
+    nutrientType: 'N',
+    nutrientCost: 25,
+    growthDays: 70,
+    harvestWindowDays: 30,
+    minTempC: 2,
+    maxTempC: 25,
+    minMoisture: 0.45,
+    maxMoisture: 0.9,
+    yieldMin: 3,
+    yieldMax: 8,
+    description: 'Cool-temperate leafy vegetable (N); cooks into Cabbage Soup.',
   }),
   vegetables: createCrop({
     id: 'vegetables',
     name: 'Root Vegetables',
     seedItemId: 'roots',
     harvestItemId: 'vegetables',
+    biomes: ['taiga', 'temperate_forest', 'grassland'],
     nutrientType: 'P',
     nutrientCost: 25,
-    growthDays: 60,
+    growthDays: 55,
     harvestWindowDays: 30,
-    minTempC: 2,
+    minTempC: 0,
     maxTempC: 26,
+    minMoisture: 0.3,
+    maxMoisture: 0.85,
     yieldMin: 3,
     yieldMax: 8,
-    description: 'Hardy cold-tolerant vegetables propagated from Wild Roots (Nutrient P - Phosphorus).',
+    description: 'Hardy cold-tolerant root vegetables propagated from Wild Roots (P).',
+  }),
+  turnip: createCrop({
+    id: 'turnip',
+    name: 'Frost Turnip',
+    seedItemId: 'turnip',
+    harvestItemId: 'turnip',
+    biomes: ['tundra', 'taiga'],
+    nutrientType: 'P',
+    nutrientCost: 20,
+    growthDays: 45,
+    harvestWindowDays: 30,
+    minTempC: -4,
+    maxTempC: 20,
+    minMoisture: 0.25,
+    maxMoisture: 0.8,
+    yieldMin: 3,
+    yieldMax: 7,
+    description: 'Fast winter-edge frost root (P).',
+  }),
+  flax: createCrop({
+    id: 'flax',
+    name: 'Flax / Hemp',
+    seedItemId: 'flax',
+    harvestItemId: 'flax',
+    biomes: ['grassland', 'temperate_forest'],
+    nutrientType: 'K',
+    nutrientCost: 25,
+    growthDays: 65,
+    harvestWindowDays: 30,
+    minTempC: 5,
+    maxTempC: 28,
+    minMoisture: 0.4,
+    maxMoisture: 0.85,
+    yieldMin: 3,
+    yieldMax: 10,
+    description: 'Fibrous crop (K) yielding Flax Fibers for Rope and Barracks.',
+  }),
+  chickpeas: createCrop({
+    id: 'chickpeas',
+    name: 'Chickpeas',
+    seedItemId: 'chickpeas',
+    harvestItemId: 'chickpeas',
+    biomes: ['savanna', 'desert'],
+    nutrientType: 'K',
+    nutrientCost: 20,
+    growthDays: 70,
+    harvestWindowDays: 35,
+    minTempC: 12,
+    maxTempC: 38,
+    minMoisture: 0.15,
+    maxMoisture: 0.55,
+    yieldMin: 3,
+    yieldMax: 8,
+    description: 'Arid protein legume (K); roasts into ultra-dry travel rations.',
+  }),
+  melon: createCrop({
+    id: 'melon',
+    name: 'Sweet Melon',
+    seedItemId: 'melon',
+    harvestItemId: 'melon',
+    biomes: ['tropical_forest', 'savanna'],
+    nutrientType: 'K',
+    nutrientCost: 30,
+    growthDays: 75,
+    harvestWindowDays: 25,
+    minTempC: 14,
+    maxTempC: 38,
+    minMoisture: 0.4,
+    maxMoisture: 0.9,
+    yieldMin: 2,
+    yieldMax: 6,
+    description: 'Hydrating warm-climate fruit (K; 3 food value).',
   }),
 });
 
-/** Registered Orchard tree templates. */
+/** 5 Stage 8 climate-matched Orchard tree templates. */
 export const ORCHARD_TREES = Object.freeze({
+  pear_tree: createOrchardTree({
+    id: 'pear_tree',
+    name: 'Frost Pear Tree',
+    saplingItemId: 'pear_sapling',
+    outputItemId: 'pears',
+    biomes: ['taiga', 'temperate_forest'],
+    matureDays: 336,
+    harvestSeasons: ['autumn'],
+    minTempC: -10,
+    maxTempC: 28,
+    minMoisture: 0.3,
+    maxMoisture: 0.85,
+    yieldPerTree: 8,
+    description: 'Cold-hardy Pear orchard maturing in 1 year (Autumn harvest).',
+  }),
   apple_tree: createOrchardTree({
     id: 'apple_tree',
     name: 'Apple Tree',
     saplingItemId: 'sapling',
     outputItemId: 'apples',
+    biomes: ['grassland', 'temperate_forest'],
     matureDays: 336,
     harvestSeasons: ['summer', 'autumn'],
     minTempC: -5,
-    maxTempC: 35,
+    maxTempC: 34,
+    minMoisture: 0.35,
+    maxMoisture: 0.85,
     yieldPerTree: 8,
-    description: 'Takes 1 full year (336 days) to mature, then bears apples each Summer or Autumn.',
+    description: 'Temperate Apple orchard bearing fruit each Summer and Autumn.',
+  }),
+  olive_tree: createOrchardTree({
+    id: 'olive_tree',
+    name: 'Olive Tree',
+    saplingItemId: 'olive_sapling',
+    outputItemId: 'olives',
+    biomes: ['savanna', 'grassland'],
+    matureDays: 336,
+    harvestSeasons: ['autumn'],
+    minTempC: 0,
+    maxTempC: 38,
+    minMoisture: 0.2,
+    maxMoisture: 0.6,
+    yieldPerTree: 8,
+    description: 'Mediterranean Olive orchard harvested in Autumn for Olive Oil.',
+  }),
+  citrus_tree: createOrchardTree({
+    id: 'citrus_tree',
+    name: 'Citrus / Orange Tree',
+    saplingItemId: 'citrus_sapling',
+    outputItemId: 'oranges',
+    biomes: ['tropical_forest'],
+    matureDays: 336,
+    harvestSeasons: ['autumn', 'winter'],
+    minTempC: 2,
+    maxTempC: 40,
+    minMoisture: 0.45,
+    maxMoisture: 0.95,
+    yieldPerTree: 8,
+    description: 'Warm-climate Citrus orchard yielding Oranges in Autumn & Winter.',
+  }),
+  date_palm: createOrchardTree({
+    id: 'date_palm',
+    name: 'Date Palm',
+    saplingItemId: 'date_sapling',
+    outputItemId: 'dates',
+    biomes: ['desert', 'savanna'],
+    matureDays: 336,
+    harvestSeasons: ['summer', 'autumn'],
+    minTempC: 8,
+    maxTempC: 42,
+    minMoisture: 0.1,
+    maxMoisture: 0.55,
+    yieldPerTree: 9,
+    description: 'Arid oasis Date Palm yielding high-energy Dates (3 food).',
   }),
 });
 
-/** Registered livestock species capturable by Hunters with Farm + Animal Pen + Spear. */
+/** Registered livestock species capturable by Hunters & bred in Stables. */
 export const LIVESTOCK = Object.freeze({
   horse: createLivestock({
     id: 'horse',
     name: 'Horse',
+    housingBuilding: 'stables',
     dailyOutputId: null,
     dailyOutputQty: 0,
     captureWeight: 18,
     slaughterYield: { meat: 4, bones: 3, pelts: 2 },
-    description: 'Mount required to train Scouts (1 Horse + 1 Pop); produces 1 Manure/day.',
+    description: 'Housed in Stables; mounts Scouts, Cavalry & Knights; produces 1 Manure/day.',
   }),
   donkey: createLivestock({
     id: 'donkey',
     name: 'Donkey',
+    housingBuilding: 'stables',
     dailyOutputId: null,
     dailyOutputQty: 0,
     captureWeight: 18,
     slaughterYield: { meat: 4, bones: 3, pelts: 2 },
-    description: 'Pack animal required to craft Caravans (1 Donkey + 1 Pop); produces 1 Manure/day.',
+    description: 'Housed in Stables; equips Caravans & Heavy Wagons; produces 1 Manure/day.',
   }),
   goat: createLivestock({
     id: 'goat',
     name: 'Goat',
+    housingBuilding: 'animal_pen',
     dailyOutputId: 'milk',
     dailyOutputQty: 1,
     captureWeight: 22,
     slaughterYield: { meat: 3, bones: 2, pelts: 1 },
-    description: 'Produces 1 Milk and 1 Manure per fed day.',
+    description: 'Housed in Animal Pen; produces 1 Milk and 1 Manure per fed day.',
   }),
   sheep: createLivestock({
     id: 'sheep',
     name: 'Sheep',
+    housingBuilding: 'animal_pen',
     dailyOutputId: 'wool',
     dailyOutputQty: 1,
     captureWeight: 20,
     slaughterYield: { meat: 3, bones: 2, pelts: 1 },
-    description: 'Produces 1 Wool and 1 Manure per fed day.',
+    description: 'Housed in Animal Pen; produces 1 Wool and 1 Manure per fed day.',
   }),
   chicken: createLivestock({
     id: 'chicken',
     name: 'Chicken',
+    housingBuilding: 'animal_pen',
     dailyOutputId: 'eggs',
     dailyOutputQty: 1,
     captureWeight: 22,
     slaughterYield: { meat: 1, bones: 1 },
-    description: 'Produces 1 Egg and 1 Manure per fed day.',
+    description: 'Housed in Animal Pen; produces 1 Egg and 1 Manure per fed day.',
   }),
 });
 

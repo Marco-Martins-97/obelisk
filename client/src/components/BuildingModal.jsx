@@ -11,11 +11,19 @@ import {
   canBuildOrUpgradeBuilding,
   canCancelTask,
   calculateBuildingRepairCost,
+  calculateLevelUpgradeCost,
+  calculateLevelUpgradeTimeHours,
+  calculateMarketTransportCap,
   calculateRepairAllCost,
+  calculateScaledActionHours,
   canDemolishBuilding,
+  getAcademyBlueprintOptions,
+  getActiveTransportUnitCount,
   getBuildingTierConfig,
   getBuildingTierUpgradeRule,
   getBuildingUpgradePreview,
+  getBuildingWorkersRequired,
+  getCapitalPromotionRule,
   getEffectiveTileProtection,
   getMainTierChangeRule,
   getTaskCancelInfo,
@@ -125,6 +133,7 @@ export default function BuildingModal({
   const tierConfig = building ? getBuildingTierConfig(building.buildingId, activeTier) : null;
   const isAbandoned = Boolean(state.isAbandoned);
   const main = state.buildings.find((b) => b.buildingId === 'main') ?? building;
+  const isCapital = Boolean(state.isCapital);
   const ageLabel = building ? (AGES[activeTier - 1] ?? 'stone') : 'stone';
   const activeSpeed = village?.effectiveSpeedFactor ?? state.speedFactor ?? 6;
   const effPenalty = state.efficiencyPenalty ?? 0;
@@ -151,7 +160,10 @@ export default function BuildingModal({
     ? state.tasks
         .filter(
           (t) =>
-            (t.kind === 'craft' || t.kind === 'research' || t.kind === 'train_unit') &&
+            (t.kind === 'craft' ||
+              t.kind === 'research' ||
+              t.kind === 'train_unit' ||
+              t.kind === 'academy_blueprint') &&
             t.buildingInstanceId === building.instanceId,
         )
         .sort((a, b) => (a.startedAtMs ?? 0) - (b.startedAtMs ?? 0))
@@ -169,18 +181,21 @@ export default function BuildingModal({
         unlockedBlueprints: state.unlockedBlueprints ?? [],
       })
     : null;
-  const levelUpgradeCost = def
-    ? Object.fromEntries(
-        Object.entries(tierConfig?.cost ?? def.cost).map(([id, q]) => [
-          id,
-          q * activeTier * nextLevel,
-        ]),
-      )
+  const levelUpgradeCost = building
+    ? calculateLevelUpgradeCost(building.buildingId, activeTier, nextLevel)
     : {};
+  const levelUpgradeHours = building
+    ? calculateLevelUpgradeTimeHours(building.buildingId, activeTier, nextLevel)
+    : 0;
+  const levelUpgradeWorkerDelta = building
+    ? getBuildingWorkersRequired(building.buildingId, activeTier, nextLevel) -
+      getBuildingWorkersRequired(building.buildingId, activeTier, building.level ?? 1)
+    : 0;
   const isTestMode = Boolean(state.testMode);
   const canAffordLevelUpgrade =
     isTestMode ||
     Object.entries(levelUpgradeCost).every(([id, q]) => (state.inventory[id] ?? 0) >= q);
+  const canCoverLevelWorkers = isTestMode || popUsed + levelUpgradeWorkerDelta <= maxPop;
   const tierResetRule =
     building && building.buildingId !== 'main' && activeTier < (def?.maxTier ?? 3)
       ? getBuildingTierUpgradeRule({ building, mainTier: main.tier })
@@ -312,6 +327,7 @@ export default function BuildingModal({
             const tileProt = getEffectiveTileProtection({
               buildings: state.buildings,
               wall: state.wall,
+              isCapital,
               x: building.x,
               y: building.y,
             });
@@ -545,11 +561,23 @@ export default function BuildingModal({
                               : curUnitTier === 3
                                 ? 'Bronze Tier'
                                 : 'Copper Tier';
+                        const isTransportUnit = unitId === 'caravan' || unitId === 'wagon';
+                        const transportCap = calculateMarketTransportCap(state.buildings);
+                        const transportUsed = getActiveTransportUnitCount(state.units, state.tasks);
+                        const transportOk = !isTransportUnit || transportUsed < transportCap;
+                        const scaledTrainHours = calculateScaledActionHours({
+                          baseHours: u.trainingTimeHours ?? 0,
+                          buildingTier: activeTier,
+                          minTier: u.tier ?? 1,
+                          buildingLevel: building.level ?? 1,
+                          isCapital,
+                        });
                         const canTrain =
                           !isAbandoned &&
                           prosOk &&
                           techsOk &&
-                          (isTestMode || (hasAnimals && canAffordUnit && popUsed + u.popCost <= maxPop));
+                          (isTestMode ||
+                            (transportOk && hasAnimals && canAffordUnit && popUsed + u.popCost <= maxPop));
                         return (
                           <div
                             key={unitId}
@@ -601,11 +629,11 @@ export default function BuildingModal({
                                 </div>
                                 <div className="text-[11px] text-slate-400">
                                   Pop: {u.popCost}
-                                  {u.trainingTimeHours > 0 && (
+                                  {scaledTrainHours > 0 && (
                                     <>
                                       {' · '}
                                       Time:{' '}
-                                      {formatRealHoursHMS(u.trainingTimeHours, activeSpeed, effPenalty)}
+                                      {formatRealHoursHMS(scaledTrainHours, activeSpeed, effPenalty)}
                                     </>
                                   )}
                                   {u.attack > 0 && (
@@ -856,6 +884,14 @@ export default function BuildingModal({
                       const atkBonus = tech.combatStats?.attackBonus ?? 0;
                       const defBonus = tech.combatStats?.defenseBonus ?? 0;
 
+                      const scaledResearchHours = calculateScaledActionHours({
+                        baseHours: tech.researchTimeHours,
+                        buildingTier: activeTier,
+                        minTier: AGE_TIERS[tech.age] ?? 1,
+                        buildingLevel: building.level ?? 1,
+                        isCapital,
+                      });
+
                       return (
                         <div
                           key={techId}
@@ -879,7 +915,7 @@ export default function BuildingModal({
                             </div>
                             <div className="mt-0.5 text-[11px] text-slate-300">
                               Cost: <CostInline cost={tech.cost} inventory={state.inventory} /> ·{' '}
-                              {formatRealHoursHMS(tech.researchTimeHours, activeSpeed, effPenalty)}
+                              {formatRealHoursHMS(scaledResearchHours, activeSpeed, effPenalty)}
                             </div>
                           </div>
                           {isResearching ? (
@@ -902,6 +938,64 @@ export default function BuildingModal({
                               Research
                             </button>
                           )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
+
+              {/* Academy Mystery Blueprint Decryption */}
+              {building.buildingId === 'academy' && village && (
+                <section className="space-y-2 rounded-lg border border-indigo-700/60 bg-indigo-950/25 p-3">
+                  <h3 className="font-semibold text-indigo-300">Mystery Blueprint Decryption</h3>
+                  <div className="space-y-2">
+                    {getAcademyBlueprintOptions({
+                      academyBuilding: building,
+                      inventory: state.inventory,
+                      unlockedTechs: state.unlockedTechs,
+                      tasks: state.tasks,
+                      isCapital,
+                    }).map((opt) => {
+                      const canStart =
+                        !isAbandoned &&
+                        building.status === 'active' &&
+                        (opt.canResearch || (isTestMode && opt.remainingCount > 0));
+                      return (
+                        <div
+                          key={opt.poolKey}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded border border-slate-800 bg-slate-900 px-2.5 py-2"
+                        >
+                          <div>
+                            <div className="font-medium text-indigo-200">
+                              {opt.label} ({opt.remainingCount} undiscovered · {opt.ownedCount} Blueprint owned)
+                            </div>
+                            <div className="text-[11px] text-slate-300">
+                              Cost: 1 {RESOURCES[opt.itemId]?.name ?? opt.itemId} +{' '}
+                              <CostInline cost={opt.cost} inventory={state.inventory} /> ·{' '}
+                              {formatRealHoursHMS(opt.researchTimeHours, activeSpeed, effPenalty)}
+                            </div>
+                            {opt.reason && (
+                              <div className="text-[10px] text-amber-300">{opt.reason}</div>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            disabled={!canStart}
+                            onClick={() =>
+                              village.startAcademyBlueprintResearch?.({
+                                buildingInstanceId: building.instanceId,
+                                poolKey: opt.poolKey,
+                              })
+                            }
+                            className={`rounded px-2.5 py-1 font-semibold ${
+                              canStart
+                                ? 'bg-indigo-500 text-white hover:bg-indigo-400'
+                                : 'cursor-not-allowed bg-slate-800 text-slate-500'
+                            }`}
+                          >
+                            Decrypt Blueprint
+                          </button>
                         </div>
                       );
                     })}
@@ -1010,7 +1104,19 @@ export default function BuildingModal({
                               {Object.entries(chosenRecipe.outputs)
                                 .map(([id, q]) => `${q * selectedQty} ${RESOURCES[id]?.name ?? id}`)
                                 .join(', ')}{' '}
-                              ({formatRealHoursHMS(chosenRecipe.craftTimeHours * selectedQty, activeSpeed, effPenalty)})
+                              (
+                              {formatRealHoursHMS(
+                                calculateScaledActionHours({
+                                  baseHours: chosenRecipe.craftTimeHours ?? 0.5,
+                                  buildingTier: activeTier,
+                                  minTier: chosenRecipe.minBuildingTier ?? def?.tier ?? 1,
+                                  buildingLevel: building.level ?? 1,
+                                  isCapital,
+                                }) * selectedQty,
+                                activeSpeed,
+                                effPenalty,
+                              )}
+                              )
                             </div>
                           </div>
 
@@ -1117,9 +1223,13 @@ export default function BuildingModal({
                     const taskLabel =
                       t.kind === 'train_unit'
                         ? `${qtyPrefix}Recruit ${UNITS[t.unitId]?.name ?? t.unitId}`
-                        : t.recipeId
-                          ? `${qtyPrefix}${RECIPES[t.recipeId].name}`
-                          : TECHNOLOGIES[t.techId].name;
+                        : t.kind === 'academy_blueprint'
+                          ? t.poolKey === 'obelisk'
+                            ? 'Decrypt Obelisk Blueprint'
+                            : 'Decrypt Ancient Blueprint'
+                          : t.recipeId
+                            ? `${qtyPrefix}${RECIPES[t.recipeId].name}`
+                            : TECHNOLOGIES[t.techId]?.name ?? t.techId;
                     const cancelInfo =
                       !isAbandoned && cancelTaskFn
                         ? getTaskCancelInfo(t, state.virtualTimeMs)
@@ -1252,13 +1362,19 @@ export default function BuildingModal({
                     <div className="text-[11px] text-slate-400">
                       Cost: <CostInline cost={levelUpgradeCost} inventory={state.inventory} /> ·{' '}
                       {formatRealHoursHMS(
-                        levelUpgradeRule.buildTimeHours ?? def.buildTimeHours,
+                        levelUpgradeHours || (levelUpgradeRule.buildTimeHours ?? def.buildTimeHours),
                         activeSpeed,
                         effPenalty,
                       )}
+                      {levelUpgradeWorkerDelta > 0 ? ` · +${levelUpgradeWorkerDelta} Worker Pop` : ''}
                     </div>
                     {!levelUpgradeRule.allowed && (
                       <div className="text-[11px] text-rose-400">{levelUpgradeRule.reason}</div>
+                    )}
+                    {!canCoverLevelWorkers && (
+                      <div className="text-[11px] text-rose-400">
+                        Needs +{levelUpgradeWorkerDelta} free population slot(s).
+                      </div>
                     )}
                   </div>
                   <button
@@ -1267,6 +1383,7 @@ export default function BuildingModal({
                       isAbandoned ||
                       isUpgrading ||
                       !levelUpgradeRule.allowed ||
+                      !canCoverLevelWorkers ||
                       (!isTestMode && (!canAffordLevelUpgrade || freeUnits.builder < 1))
                     }
                     onClick={() => onUpgradeBuilding(building.instanceId)}
@@ -1274,6 +1391,7 @@ export default function BuildingModal({
                       !isAbandoned &&
                       !isUpgrading &&
                       levelUpgradeRule.allowed &&
+                      canCoverLevelWorkers &&
                       (isTestMode || (canAffordLevelUpgrade && freeUnits.builder >= 1))
                         ? 'bg-emerald-600 text-white hover:bg-emerald-500'
                         : 'cursor-not-allowed bg-slate-800 text-slate-500'
@@ -1358,6 +1476,62 @@ export default function BuildingModal({
                       >
                         Downgrade (Free)
                       </button>
+                    </div>
+                  )}
+
+                  {building.tier >= 5 && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 pt-2">
+                      {isCapital ? (
+                        <div className="text-[11px] font-semibold text-amber-300">
+                          Imperial Capital Active — 7×7 (49-tile) City Zone &amp; +15% Build/Craft/Recruit/Research Speed
+                        </div>
+                      ) : (
+                        (() => {
+                          const hasOtherCapital = Boolean(village?.hasExistingCapital);
+                          const capRule = getCapitalPromotionRule({
+                            mainTier: building.tier,
+                            isCapital: false,
+                            unlockedTechs: state.unlockedTechs,
+                            hasExistingCapital: hasOtherCapital,
+                            inventory: state.inventory,
+                          });
+                          const pendingCap = state.tasks.some(
+                            (t) => t.kind === 'promote_capital' && !t.resolvedCapital,
+                          );
+                          const canPromote =
+                            !isAbandoned &&
+                            !pendingCap &&
+                            (capRule.allowed || (isTestMode && !hasOtherCapital));
+                          return (
+                            <>
+                              <div>
+                                <div className="font-medium text-amber-200">
+                                  Promote Settlement to Imperial Capital (Max 1)
+                                </div>
+                                <div className="text-[11px] text-slate-300">
+                                  Cost: <CostInline cost={capRule.cost} inventory={state.inventory} /> ·{' '}
+                                  {formatRealHoursHMS(capRule.buildTimeHours, activeSpeed, effPenalty)} · Expands City Zone to 7×7 &amp; +15% Village Speed
+                                </div>
+                                {capRule.reason && !pendingCap && (
+                                  <div className="text-[11px] text-rose-400">{capRule.reason}</div>
+                                )}
+                              </div>
+                              <button
+                                type="button"
+                                disabled={!canPromote || (!isTestMode && freeUnits.builder < 1)}
+                                onClick={() => village?.promoteToCapital?.()}
+                                className={`rounded px-2.5 py-1 font-semibold ${
+                                  canPromote && (isTestMode || freeUnits.builder >= 1)
+                                    ? 'bg-amber-400 text-slate-950 hover:bg-amber-300'
+                                    : 'cursor-not-allowed bg-slate-800 text-slate-500'
+                                }`}
+                              >
+                                {pendingCap ? 'Promoting...' : 'Promote to Capital'}
+                              </button>
+                            </>
+                          );
+                        })()
+                      )}
                     </div>
                   )}
                 </section>

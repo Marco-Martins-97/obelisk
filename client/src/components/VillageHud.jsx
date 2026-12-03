@@ -1,13 +1,11 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import {
+  ACADEMY_BALANCE,
   AGES,
-  BLUEPRINTS,
   BUILDINGS,
-  OBELISK_BLUEPRINT_IDS,
   OBELISK_DEPTHS,
   RECIPES,
   RESOURCES,
-  RUIN_BLUEPRINT_IDS,
   TECHNOLOGIES,
   UNITS,
   canCancelTask,
@@ -161,6 +159,35 @@ export function VillageHeaderBar({
           <span className="rounded bg-amber-500/20 px-2 py-0.5 font-semibold capitalize text-amber-300">
             {currentAgeName} Age · Main Tier {mainBuilding?.tier ?? 1} Lv {mainBuilding?.level ?? 1}
           </span>
+          {village.isCapital && (
+            <span
+              title="7×7 (49-tile) City Zone & +15% Village Build/Craft/Recruit/Research Speed"
+              className="rounded border border-amber-400/70 bg-amber-400/20 px-2 py-0.5 font-semibold text-amber-200"
+            >
+              Imperial Capital (+15% Speed)
+            </span>
+          )}
+          {(village.climateModifiers?.activeEvents?.length ?? 0) > 0 && (() => {
+            const evs = village.climateModifiers.activeEvents;
+            const mod = village.climateModifiers;
+            const summaryParts = [
+              mod.tempOffsetC ? `${mod.tempOffsetC > 0 ? '+' : ''}${mod.tempOffsetC}°C` : null,
+              mod.travelSpeedMult !== 1 ? `Travel ${Math.round(mod.travelSpeedMult * 100)}%` : null,
+              mod.waterConsumptionMult !== 1
+                ? `Water Drain ${Math.round(mod.waterConsumptionMult * 100)}%`
+                : null,
+              mod.cropGrowthMult !== 1 ? `Crops ${Math.round(mod.cropGrowthMult * 100)}%` : null,
+              mod.extraDecayPerDay > 0 ? `+${mod.extraDecayPerDay}%/d Decay` : null,
+            ].filter(Boolean);
+            return (
+              <span
+                title={`${evs.map((e) => `${e.name}: ${e.description}`).join('\n')}${summaryParts.length > 0 ? `\nEffects: ${summaryParts.join(', ')}` : ''}`}
+                className="rounded border border-cyan-600/70 bg-cyan-950/70 px-2 py-0.5 font-mono text-[11px] text-cyan-200"
+              >
+                {evs.map((e) => e.name).join(' · ')}
+              </span>
+            );
+          })()}
           {spawnTile && (
             ownedTerritories.length > 1 && onSelectTerritory ? (
               <select
@@ -855,10 +882,15 @@ export function StockpileModal({ isOpen, village, onClose }) {
  * @param {() => void} props.onClose
  * @returns {import('react').JSX.Element}
  */
-export function TechnologiesModal({ isOpen, unlockedTechs, unlockedBlueprints = [], onClose }) {
+export function TechnologiesModal({ isOpen, unlockedTechs, inventory = {}, onClose }) {
   const dialogRef = useRef(null);
   const titleId = useId();
   useNativeDialogSync(dialogRef, isOpen, onClose);
+  const unlockedSet = new Set(unlockedTechs ?? []);
+  const ruinUnlocked = ACADEMY_BALANCE.ruin.pool.filter((id) => unlockedSet.has(id));
+  const obeliskUnlocked = ACADEMY_BALANCE.obelisk.pool.filter((id) => unlockedSet.has(id));
+  const ancientBpStock = inventory?.ancient_blueprint ?? 0;
+  const obeliskBpStock = inventory?.obelisk_blueprint ?? 0;
 
   return (
     <dialog
@@ -884,56 +916,39 @@ export function TechnologiesModal({ isOpen, unlockedTechs, unlockedBlueprints = 
           </div>
 
           <div className="mt-4 max-h-80 space-y-2 overflow-y-auto pr-1 text-xs">
-            {unlockedBlueprints.length > 0 && (() => {
-              const ruinBps = unlockedBlueprints.filter((id) => RUIN_BLUEPRINT_IDS.includes(id));
-              const obeliskBps = unlockedBlueprints.filter((id) => OBELISK_BLUEPRINT_IDS.includes(id));
-              return (
-                <div className="space-y-2 border-b border-slate-800 pb-2.5">
-                  {ruinBps.length > 0 && (
-                    <div className="space-y-1.5">
-                      <div className="text-[11px] font-semibold uppercase tracking-wider text-purple-300">
-                        Discovered Ruin Blueprints ({ruinBps.length}/{RUIN_BLUEPRINT_IDS.length})
-                      </div>
-                      {ruinBps.map((bpId) => {
-                        const bp = BLUEPRINTS[bpId];
-                        return (
-                          <div
-                            key={bpId}
-                            className="rounded-lg border border-purple-500/40 bg-purple-950/30 p-2.5"
-                          >
-                            <div className="font-semibold text-purple-200">{bp?.name ?? bpId}</div>
-                            {bp?.description && (
-                              <p className="mt-0.5 text-[11px] text-slate-300">{bp.description}</p>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                  {obeliskBps.length > 0 && (
-                    <div className="space-y-1.5">
-                      <div className="text-[11px] font-semibold uppercase tracking-wider text-amber-300">
-                        Discovered Obelisk Blueprints ({obeliskBps.length}/{OBELISK_BLUEPRINT_IDS.length})
-                      </div>
-                      {obeliskBps.map((bpId) => {
-                        const bp = BLUEPRINTS[bpId];
-                        return (
-                          <div
-                            key={bpId}
-                            className="rounded-lg border border-amber-500/40 bg-amber-950/30 p-2.5"
-                          >
-                            <div className="font-semibold text-amber-200">{bp?.name ?? bpId}</div>
-                            {bp?.description && (
-                              <p className="mt-0.5 text-[11px] text-slate-300">{bp.description}</p>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
+            <div className="space-y-1.5 border-b border-slate-800 pb-2.5">
+              <div className="rounded-lg border border-purple-500/40 bg-purple-950/30 p-2.5">
+                <div className="flex items-center justify-between font-semibold text-purple-200">
+                  <span>
+                    Ruin Blueprints Decrypted ({ruinUnlocked.length}/{ACADEMY_BALANCE.ruin.pool.length})
+                  </span>
+                  <span className="font-mono text-[11px] text-purple-300">
+                    In Stock: {ancientBpStock} Ancient Blueprint(s)
+                  </span>
                 </div>
-              );
-            })()}
+                {ruinUnlocked.length > 0 && (
+                  <p className="mt-0.5 text-[11px] text-slate-300">
+                    Unlocked: {ruinUnlocked.map((id) => TECHNOLOGIES[id]?.name ?? id).join(', ')}
+                  </p>
+                )}
+              </div>
+              <div className="rounded-lg border border-amber-500/40 bg-amber-950/30 p-2.5">
+                <div className="flex items-center justify-between font-semibold text-amber-200">
+                  <span>
+                    Obelisk Blueprints Decrypted ({obeliskUnlocked.length}/
+                    {ACADEMY_BALANCE.obelisk.pool.length})
+                  </span>
+                  <span className="font-mono text-[11px] text-amber-300">
+                    In Stock: {obeliskBpStock} Obelisk Blueprint(s)
+                  </span>
+                </div>
+                {obeliskUnlocked.length > 0 && (
+                  <p className="mt-0.5 text-[11px] text-slate-300">
+                    Unlocked: {obeliskUnlocked.map((id) => TECHNOLOGIES[id]?.name ?? id).join(', ')}
+                  </p>
+                )}
+              </div>
+            </div>
             {unlockedTechs.length === 0 ? (
               <p className="text-slate-500">No technologies unlocked yet.</p>
             ) : (

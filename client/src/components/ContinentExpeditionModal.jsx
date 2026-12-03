@@ -1,11 +1,10 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import {
+  ACADEMY_BALANCE,
   COLONY_STARTER_COST,
-  OBELISK_BLUEPRINT_IDS,
   OBELISK_DEPTH_LIST,
   OBELISK_DEPTHS,
   RESOURCES,
-  RUIN_BLUEPRINT_IDS,
   calculateColonizationPlan,
   calculateConquerAbandonedPlan,
   calculateContinentExpeditionPlan,
@@ -133,6 +132,7 @@ export default function ContinentExpeditionModal({
     .filter(([resId, qty]) => qty > 0 && RESOURCES[resId] && RESOURCES[resId].category !== 'livestock')
     .sort(([a], [b]) => a.localeCompare(b));
 
+  const travelSpeedMult = village.climateModifiers?.travelSpeedMult ?? 1;
   let plan = null;
   let missionCheck = null;
   if (selectedTotal > 0) {
@@ -148,6 +148,7 @@ export default function ContinentExpeditionModal({
         water: state.water ?? 0,
         nowMs: state.virtualTimeMs,
         efficiencyPenalty: state.efficiencyPenalty ?? 0,
+        travelSpeedMult,
       });
       plan = missionCheck.plan;
     } else if (activeMission === 'support') {
@@ -160,6 +161,7 @@ export default function ContinentExpeditionModal({
         water: state.water ?? 0,
         nowMs: state.virtualTimeMs,
         efficiencyPenalty: state.efficiencyPenalty ?? 0,
+        travelSpeedMult,
       });
       plan = missionCheck.plan;
     } else if (activeMission === 'send_resources') {
@@ -174,6 +176,7 @@ export default function ContinentExpeditionModal({
         water: state.water ?? 0,
         nowMs: state.virtualTimeMs,
         efficiencyPenalty: state.efficiencyPenalty ?? 0,
+        travelSpeedMult,
       });
       plan = missionCheck.plan;
     } else if (activeMission === 'colonize') {
@@ -189,6 +192,7 @@ export default function ContinentExpeditionModal({
         abandonedCoords,
         nowMs: state.virtualTimeMs,
         efficiencyPenalty: state.efficiencyPenalty ?? 0,
+        travelSpeedMult,
       });
       plan = missionCheck.plan;
     } else if (activeMission === 'conquer_abandoned') {
@@ -202,6 +206,7 @@ export default function ContinentExpeditionModal({
         water: state.water ?? 0,
         nowMs: state.virtualTimeMs,
         efficiencyPenalty: state.efficiencyPenalty ?? 0,
+        travelSpeedMult,
       });
       plan = missionCheck.plan;
     } else {
@@ -212,6 +217,7 @@ export default function ContinentExpeditionModal({
         unitMythicSteels,
         nowMs: state.virtualTimeMs,
         efficiencyPenalty: state.efficiencyPenalty ?? 0,
+        travelSpeedMult,
       });
     }
   }
@@ -224,12 +230,13 @@ export default function ContinentExpeditionModal({
     (state.water ?? 0) >= plan.waterNeeded &&
     (activeMission === 'explore' || Boolean(missionCheck?.allowed));
 
-  const ruinBpsFound = (state.unlockedBlueprints ?? []).filter((id) =>
-    RUIN_BLUEPRINT_IDS.includes(id),
+  const ruinBpsFound = (state.unlockedTechs ?? []).filter((id) =>
+    ACADEMY_BALANCE.ruin.pool.includes(id),
   ).length;
-  const obeliskBpsFound = (state.unlockedBlueprints ?? []).filter((id) =>
-    OBELISK_BLUEPRINT_IDS.includes(id),
+  const obeliskBpsFound = (state.unlockedTechs ?? []).filter((id) =>
+    ACADEMY_BALANCE.obelisk.pool.includes(id),
   ).length;
+  const allObeliskUnlocked = obeliskBpsFound >= ACADEMY_BALANCE.obelisk.pool.length;
 
   return (
     <dialog
@@ -265,19 +272,18 @@ export default function ContinentExpeditionModal({
       <div className="mt-3 space-y-3">
         {targetTile.isRuin && (
           <div className="rounded border border-purple-700/70 bg-purple-950/40 p-2 text-[11px] text-purple-200">
-            <strong>Ancient Ruins:</strong> Repeatable treasure raids + chance to recover undiscovered Blueprints ({ruinBpsFound}/{RUIN_BLUEPRINT_IDS.length} found).
+            <strong>Ancient Ruins:</strong> Repeatable treasure raids + drops Ancient Blueprints for the Academy ({ruinBpsFound}/{ACADEMY_BALANCE.ruin.pool.length} decrypted · {state.inventory?.ancient_blueprint ?? 0} in stock).
           </div>
         )}
 
         {targetTile.isObelisk && (
           <div className="space-y-2 rounded border border-amber-600/70 bg-amber-950/30 p-2.5 text-[11px] text-amber-100">
             <div>
-              <strong>The Obelisk:</strong> Lost ancient citadel guarded by lethal automatons ({obeliskBpsFound}/{OBELISK_BLUEPRINT_IDS.length} Mythic Blueprints found).
+              <strong>The Obelisk:</strong> Lost ancient citadel guarded by lethal automatons ({obeliskBpsFound}/{ACADEMY_BALANCE.obelisk.pool.length} Mythic Alloys unlocked · {state.inventory?.obelisk_blueprint ?? 0} Blueprint in stock).
             </div>
             <div className="grid grid-cols-3 gap-1.5">
               {OBELISK_DEPTH_LIST.map((depth) => {
                 const selected = depthId === depth.id;
-                const bpUnlocked = (state.unlockedBlueprints ?? []).includes(depth.blueprintId);
                 return (
                   <button
                     key={depth.id}
@@ -293,8 +299,8 @@ export default function ContinentExpeditionModal({
                     <div className="text-[10px] text-slate-300">
                       Power: {depth.guardianPower} · {Math.round(depth.blueprintDropChance * 100)}% BP
                     </div>
-                    {bpUnlocked && (
-                      <div className="text-[10px] font-semibold text-emerald-300">BP Found</div>
+                    {allObeliskUnlocked && (
+                      <div className="text-[10px] font-semibold text-emerald-300">Pool Complete</div>
                     )}
                   </button>
                 );

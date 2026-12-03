@@ -5,7 +5,13 @@
  * All probabilistic helpers accept an explicit seeded `rng()` callback.
  */
 
-import { BUILDINGS, getBuildingTierConfig } from '../config/buildings.js';
+import { BUILDINGS, getBuildingTierConfig, getBuildingWorkersRequired } from '../config/buildings.js';
+import {
+  BUILDING_SCALING_BALANCE,
+  CAPITAL_PROMOTION_BALANCE,
+  SEASONS_GATHER_BALANCE,
+  SPEED_BALANCE,
+} from '../config/gameBalance.js';
 import { MYTHIC_STEEL_SPECS, PANNABLE_ORE_IDS, RESOURCES } from '../config/resources.js';
 import { AGES, AGE_TIERS, STARTER_UNLOCKED_TECHS, TECHNOLOGIES } from '../config/technologies.js';
 import { UNITS } from '../config/units.js';
@@ -83,26 +89,29 @@ export const LOCAL_ROCK_ORE_MULTIPLIER = 2;
 export const TILE_ACTION_TABLES = Object.freeze({
   gather: Object.freeze({
     fields: Object.freeze([
-      { itemId: 'small_stones', min: 1, max: 2, weight: 28 },
-      { itemId: 'roots', min: 1, max: 2, weight: 26 },
-      { itemId: 'straw', min: 1, max: 2, weight: 28 },
-      { itemId: null, min: 0, max: 0, weight: 18 },
+      { itemId: 'small_stones', min: 1, max: 2, weight: 24 },
+      { itemId: 'roots', min: 1, max: 2, weight: 20 },
+      { itemId: 'straw', min: 1, max: 2, weight: 20 },
+      { itemId: 'flax', min: 1, max: 2, weight: 10 },
+      { itemId: 'biome_seed', min: 1, max: 2, weight: 10 },
+      { itemId: null, min: 0, max: 0, weight: 16 },
     ]),
     forest: Object.freeze([
-      { itemId: 'sticks', min: 1, max: 3, weight: 40 },
-      { itemId: 'berries', min: 1, max: 3, weight: 32 },
-      { itemId: 'sapling', min: 1, max: 1, weight: 10 },
+      { itemId: 'sticks', min: 1, max: 3, weight: 38 },
+      { itemId: 'berries', min: 1, max: 3, weight: 30 },
+      { itemId: 'biome_sapling', min: 1, max: 1, weight: 14 },
       { itemId: null, min: 0, max: 0, weight: 18 },
     ]),
     water: Object.freeze([
-      { itemId: 'clay', min: 1, max: 2, weight: 42 },
-      { itemId: 'ore_nugget', min: 1, max: 1, weight: 42 },
-      { itemId: null, min: 0, max: 0, weight: 16 },
+      { itemId: 'reeds', min: 1, max: 2, weight: 24 },
+      { itemId: 'clay', min: 1, max: 2, weight: 30 },
+      { itemId: 'ore_nugget', min: 1, max: 1, weight: 32 },
+      { itemId: null, min: 0, max: 0, weight: 14 },
     ]),
   }),
   hunt: Object.freeze({
     fields: Object.freeze([
-      { itemId: 'grain', min: 1, max: 2, weight: 75 },
+      { itemId: 'biome_grain', min: 1, max: 2, weight: 75 },
       { itemId: null, min: 0, max: 0, weight: 25 },
     ]),
     forest: Object.freeze([
@@ -117,6 +126,48 @@ export const TILE_ACTION_TABLES = Object.freeze({
     ]),
   }),
 });
+
+/** Picks a biome-matched crop seed ID for Field Gather (using real BIOMES IDs). */
+function pickBiomeSeedId(rng, biome = 'grassland', tileMoisture = 0.5) {
+  let pool;
+  if (biome === 'tundra' || biome === 'taiga') {
+    pool = ['rye', 'turnip', 'roots'];
+  } else if (biome === 'tropical_forest' || tileMoisture >= 0.68) {
+    pool = ['rice', 'melon', 'cabbage'];
+  } else if (biome === 'savanna' || biome === 'desert') {
+    pool = ['millet', 'chickpeas', 'melon'];
+  } else {
+    pool = ['grain', 'cabbage', 'flax', 'roots'];
+  }
+  return pool[Math.floor(rng() * pool.length)];
+}
+
+/** Picks a biome-matched wild grain ID for Field Hunt. */
+function pickBiomeGrainId(rng, biome = 'grassland', tileMoisture = 0.5) {
+  if (biome === 'tundra' || biome === 'taiga') return 'rye';
+  if (biome === 'tropical_forest' || tileMoisture >= 0.68) return 'rice';
+  if (biome === 'savanna' || biome === 'desert') return 'millet';
+  return 'grain';
+}
+
+/** Picks a biome-matched Orchard sapling ID for Forest Gather. */
+function pickBiomeSaplingId(rng, biome = 'grassland') {
+  let pool;
+  if (biome === 'tundra' || biome === 'taiga') {
+    pool = ['pear_sapling'];
+  } else if (biome === 'temperate_forest') {
+    pool = ['sapling', 'pear_sapling'];
+  } else if (biome === 'tropical_forest') {
+    pool = ['citrus_sapling', 'sapling'];
+  } else if (biome === 'desert') {
+    pool = ['date_sapling'];
+  } else if (biome === 'savanna') {
+    pool = ['olive_sapling', 'date_sapling'];
+  } else {
+    pool = ['sapling', 'olive_sapling'];
+  }
+  return pool[Math.floor(rng() * pool.length)];
+}
 
 /**
  * Computes the in-game calendar date and continuous day/night phase from elapsed real ms.
@@ -233,13 +284,11 @@ export function calculateTierLevelValue(tierBases, tier = 1, level = 1, maxLevel
 }
 
 /**
- * Calculates pooled village storage capacity across all active buildings plus portable containers
- * (`woven_basket`: +15 general bulk each; `clay_vessel`: +20 preserved food capacity each at 0.7x spoil).
+ * Calculates pooled village storage capacity across all active buildings (Warehouses).
  * Excludes specialized Farmstead seed vaults (`calculateFarmSeedCapacity`) and separates
- * general capacity (Main + Warehouses + Baskets) from preserved food capacity (Granaries + Vessels).
+ * general capacity from preserved food capacity (Granaries).
  *
  * @param {Array<{ buildingId: string, tier?: number, level?: number, status?: string }>} buildings - Placed buildings.
- * @param {Record<string, number> | Map<string, number>} [inventory={}] - Optional item map for container bonuses.
  * @returns {{
  *   generalCapacity: number,
  *   preservedFoodCapacity: number,
@@ -247,7 +296,7 @@ export function calculateTierLevelValue(tierBases, tier = 1, level = 1, maxLevel
  *   preservedSpoilageMultiplier: number,
  * }} Pooled storage capacities and preservation modifier.
  */
-export function calculateStorageCapacity(buildings, inventory = {}) {
+export function calculateStorageCapacity(buildings) {
   let generalCapacity = 0;
   let preservedFoodCapacity = 0;
   let bestSpoilageMultiplier = 1;
@@ -282,16 +331,6 @@ export function calculateStorageCapacity(buildings, inventory = {}) {
         bestSpoilageMultiplier = def.spoilageMultiplier;
       }
     }
-  }
-
-  const getQty = (id) =>
-    inventory instanceof Map ? (inventory.get(id) ?? 0) : (inventory?.[id] ?? 0);
-  const basketQty = Math.max(0, Math.floor(getQty('woven_basket')));
-  const vesselQty = Math.max(0, Math.floor(getQty('clay_vessel')));
-  generalCapacity += basketQty * 15;
-  if (vesselQty > 0) {
-    preservedFoodCapacity += vesselQty * 20;
-    bestSpoilageMultiplier = Math.min(bestSpoilageMultiplier, 0.7);
   }
 
   return {
@@ -632,14 +671,12 @@ export function advanceStarvationState({
 }
 
 /**
- * Calculates total village water bowl storage across all active buildings and crafted Clay Vessels
- * (Main provides 10 / 25 / 50 bowls across Lv 1 / 2 / 3 via `waterCapacityByLevel`; each `clay_vessel` adds +10).
+ * Calculates total village water bowl storage across all active Cistern and Well buildings.
  *
- * @param {Array<{ buildingId: string, level?: number, status?: string }>} buildings - Placed buildings.
- * @param {Record<string, number> | Map<string, number>} [inventory={}] - Optional inventory map for Clay Vessel bonuses.
+ * @param {Array<{ buildingId: string, tier?: number, level?: number, status?: string }>} buildings - Placed buildings.
  * @returns {number} Total water bowl storage capacity.
  */
-export function calculateWaterCapacity(buildings, inventory = {}) {
+export function calculateWaterCapacity(buildings) {
   let total = 0;
 
   for (const instance of buildings ?? []) {
@@ -661,10 +698,6 @@ export function calculateWaterCapacity(buildings, inventory = {}) {
     }
   }
 
-  const vesselQty =
-    inventory instanceof Map ? (inventory.get('clay_vessel') ?? 0) : (inventory?.clay_vessel ?? 0);
-  total += Math.max(0, Math.floor(vesselQty)) * 10;
-
   return total;
 }
 
@@ -685,8 +718,8 @@ export function getUnitTrainingCost(unitId, unlockedTechs = [], unitTiers = {}) 
 
   if (unitId === 'hunter') {
     return unlocked.has('stone_tools')
-      ? { sticks: 1, small_stones: 1 }
-      : { sticks: 1 };
+      ? { sticks: 2, small_stones: 1 }
+      : { sticks: 2 };
   }
 
   const explicitTier = unitTiers?.[unitId];
@@ -798,6 +831,46 @@ export function calculateMaxPopulation(buildings) {
 }
 
 /**
+ * Calculates combined Market transport unit capacity (`caravan` + `wagon`) across active Markets.
+ *
+ * @param {Array<{ buildingId: string, tier?: number, level?: number, status?: string }>} buildings
+ * @returns {number} Maximum transport units supported.
+ */
+export function calculateMarketTransportCap(buildings = []) {
+  let cap = 0;
+  for (const instance of buildings ?? []) {
+    if (instance.status && instance.status !== 'active') continue;
+    if (instance.buildingId !== 'market') continue;
+    const def = BUILDINGS.market;
+    const tier = instance.tier ?? def.tier;
+    const maxLv = getBuildingTierConfig('market', tier).maxLevel;
+    cap += calculateTierLevelValue(def.transportCapTierBases, tier, instance.level ?? 1, maxLv);
+  }
+  return cap;
+}
+
+/**
+ * Counts owned plus currently recruiting `caravan` and `wagon` transport units.
+ *
+ * @param {Record<string, number>} [units={}]
+ * @param {Array<object>} [tasks=[]]
+ * @returns {number}
+ */
+export function getActiveTransportUnitCount(units = {}, tasks = []) {
+  let total = Math.max(0, Math.floor(units?.caravan ?? 0)) + Math.max(0, Math.floor(units?.wagon ?? 0));
+  for (const task of tasks ?? []) {
+    if (
+      task?.kind === 'train_unit' &&
+      !task.resolvedTrain &&
+      (task.unitId === 'caravan' || task.unitId === 'wagon')
+    ) {
+      total += Math.max(1, Math.floor(task.quantity ?? 1));
+    }
+  }
+  return total;
+}
+
+/**
  * Calculates active used population across trained units, building workers, and in-progress recruits.
  * Daily survival scales with `popUsed`, not unused `popCapacity`.
  *
@@ -823,7 +896,11 @@ export function calculatePopUsed({ units = {}, buildings = [], tasks = [] } = {}
     if (instance.status && instance.status !== 'active') continue;
     const def = BUILDINGS[instance.buildingId];
     if (!def) continue;
-    total += def.workersRequired;
+    total += getBuildingWorkersRequired(
+      instance.buildingId,
+      instance.tier ?? def.tier,
+      instance.level ?? 1,
+    );
   }
 
   for (const task of tasks ?? []) {
@@ -895,17 +972,81 @@ export function calculateTileDistanceKm(from, to, tileDistanceKm = TERRITORY_TIL
 }
 
 /**
+ * Computes multiplicative duration scaling for crafting, recruiting, research, and breeding:
+ * `baseHours * (0.85 ** tierDelta) * (0.90 ** levelDelta) * (isCapital ? 1 / 1.15 : 1)`,
+ * clamped safely above `minDurationFactor * baseHours`.
+ *
+ * @param {object} params
+ * @param {number} params.baseHours - Base duration in in-game hours.
+ * @param {number} [params.buildingTier=1] - Active building tier.
+ * @param {number} [params.minTier=1] - Minimum tier unlocking this action.
+ * @param {number} [params.buildingLevel=1] - Active building level within tier.
+ * @param {boolean} [params.isCapital=false] - Whether village has Capital promotion speed bonus.
+ * @returns {number} Scaled duration in in-game hours.
+ */
+export function calculateScaledActionHours({
+  baseHours,
+  buildingTier = 1,
+  minTier = 1,
+  buildingLevel = 1,
+  isCapital = false,
+}) {
+  if (!Number.isFinite(baseHours) || baseHours <= 0) return 0;
+  const tierDelta = Math.max(0, Math.floor((buildingTier ?? 1) - (minTier ?? 1)));
+  const levelDelta = Math.max(0, Math.floor((buildingLevel ?? 1) - 1));
+  const tierFactor = SPEED_BALANCE.tierDurationStep ** tierDelta;
+  const levelFactor = SPEED_BALANCE.levelDurationStep ** levelDelta;
+  const capitalFactor = isCapital ? 1 / SPEED_BALANCE.capitalSpeedMultiplier : 1;
+  const rawFactor = tierFactor * levelFactor * capitalFactor;
+  const clampedFactor = Math.max(SPEED_BALANCE.minDurationFactor, rawFactor);
+  return Math.round(baseHours * clampedFactor * 10000) / 10000;
+}
+
+/**
+ * Computes deterministic material cost for upgrading an active building from `level` to `nextLevel`
+ * within its current Tier (`round(tierCfg.cost * 0.5 * nextLevel)`, min 1, no double-tier scaling).
+ *
+ * @param {string} buildingId
+ * @param {number} [tier]
+ * @param {number} [nextLevel=2]
+ * @returns {Record<string, number>} Required upgrade resources.
+ */
+export function calculateLevelUpgradeCost(buildingId, tier, nextLevel = 2) {
+  const def = BUILDINGS[buildingId];
+  if (!def) return {};
+  const t = Number(tier ?? def.tier) || def.tier;
+  const tierCfg = getBuildingTierConfig(buildingId, t);
+  const baseCost = tierCfg?.cost ?? def.cost ?? {};
+  const mult = BUILDING_SCALING_BALANCE.levelCostFactor * Math.max(1, nextLevel);
+  return Object.fromEntries(
+    Object.entries(baseCost).map(([id, q]) => [id, Math.max(1, Math.round(q * mult))]),
+  );
+}
+
+/**
+ * Computes deterministic build duration (in-game hours) for upgrading an active building to `nextLevel`
+ * within its current Tier (`tierCfg.buildTimeHours * 0.5 * nextLevel`).
+ *
+ * @param {string} buildingId
+ * @param {number} [tier]
+ * @param {number} [nextLevel=2]
+ * @returns {number} Upgrade duration in in-game hours.
+ */
+export function calculateLevelUpgradeTimeHours(buildingId, tier, nextLevel = 2) {
+  const def = BUILDINGS[buildingId];
+  if (!def) return 1;
+  const t = Number(tier ?? def.tier) || def.tier;
+  const tierCfg = getBuildingTierConfig(buildingId, t);
+  const baseHours = tierCfg?.buildTimeHours ?? def.buildTimeHours ?? 1;
+  return Math.round(baseHours * BUILDING_SCALING_BALANCE.levelTimeFactor * Math.max(1, nextLevel) * 1000) / 1000;
+}
+
+/**
  * Computes deterministic round-trip construction timestamps for a building.
- * Builders travel MAIN -> tile, construct for `buildTimeHours`, then stay locked
- * on the return trip tile -> MAIN before becoming available again.
+ * Builders travel MAIN -> tile, construct for tier/Hammer/Capital-scaled `buildTimeHours`,
+ * then stay locked on the return trip tile -> MAIN before becoming available again.
  *
  * @param {object} params - Build timing parameters.
- * @param {{ x: number, y: number }} [params.from={ x: 12, y: 12 }] - Main village tile.
- * @param {{ x: number, y: number }} params.to - Target construction tile.
- * @param {string} params.buildingId - Building template ID.
- * @param {number} [params.nowMs=0] - Real-time epoch timestamp when ordered.
- * @param {number} [params.speedKmPerHour=UNITS.builder.speedKmPerHour] - Builder travel speed.
- * @param {number} [params.efficiencyPenalty=0] - Active village hunger/sickness penalty fraction (0..0.8).
  * @returns {{
  *   distanceKm: number,
  *   oneWayTravelMs: number,
@@ -919,21 +1060,37 @@ export function calculateBuildTimestamps({
   from = { x: 12, y: 12 },
   to,
   buildingId,
+  tier,
+  buildTimeHours,
   nowMs = 0,
   speedKmPerHour = UNITS.builder.speedKmPerHour,
+  unlockedTechs = STARTER_UNLOCKED_TECHS,
+  activeMythicSteel = null,
+  isCapital = false,
   efficiencyPenalty = 0,
+  travelSpeedMult = 1,
 }) {
   const def = BUILDINGS[buildingId];
   if (!def) {
     throw new Error(`Unknown buildingId "${buildingId}".`);
   }
 
+  const tierCfg = getBuildingTierConfig(buildingId, tier ?? def.tier);
+  const rawHours = buildTimeHours ?? tierCfg.buildTimeHours ?? def.buildTimeHours;
+  const hammerMult = SPEED_BALANCE.hammerBuildSpeedEnabled
+    ? (getBestUnlockedTool(unlockedTechs, 'hammer', activeMythicSteel)?.modifiers?.workSpeedMultiplier ?? 1)
+    : 1;
+  const capitalMult = isCapital ? SPEED_BALANCE.capitalSpeedMultiplier : 1;
   const efficiencyMult = Math.max(0.2, 1 - efficiencyPenalty);
+  const safeTravelMult = Math.max(0.2, Number(travelSpeedMult) || 1);
+
   const distanceKm = calculateTileDistanceKm(from, to);
   const oneWayTravelMs = Math.round(
-    (distanceKm / (speedKmPerHour * efficiencyMult)) * REAL_MS_PER_INGAME_HOUR,
+    (distanceKm / (speedKmPerHour * efficiencyMult * safeTravelMult)) * REAL_MS_PER_INGAME_HOUR,
   );
-  const buildMs = Math.round((def.buildTimeHours / efficiencyMult) * REAL_MS_PER_INGAME_HOUR);
+  const buildMs = Math.round(
+    (rawHours / (efficiencyMult * hammerMult * capitalMult)) * REAL_MS_PER_INGAME_HOUR,
+  );
   const arrivesAtMs = nowMs + oneWayTravelMs;
   const completedAtMs = arrivesAtMs + buildMs;
 
@@ -1167,7 +1324,6 @@ export function getMainTierChangeRule({
   currentMainTier,
   targetMainTier,
   unlockedTechs = STARTER_UNLOCKED_TECHS,
-  hasExistingCapital = false,
 }) {
   if (
     !Number.isInteger(currentMainTier) ||
@@ -1250,19 +1406,6 @@ export function getMainTierChangeRule({
     };
   }
 
-  if (targetMainTier === 5 && hasExistingCapital) {
-    return {
-      allowed: false,
-      direction: 'upgrade',
-      isFree: false,
-      cost: upgradeDef.cost,
-      buildTimeHours: upgradeDef.buildTimeHours,
-      buildersRequired: upgradeDef.buildersRequired,
-      targetAge: upgradeDef.targetAge,
-      reason: 'You already own a Capital (7x7). Conquer an existing Capital to hold more than one.',
-    };
-  }
-
   return {
     allowed: true,
     direction: 'upgrade',
@@ -1272,6 +1415,60 @@ export function getMainTierChangeRule({
     buildersRequired: upgradeDef.buildersRequired,
     targetAge: upgradeDef.targetAge,
     reason: null,
+  };
+}
+
+/**
+ * Evaluates whether a Tier 5 (Steel Age) settlement can be promoted to the player's
+ * Capital (`7x7` / `49`-tile City Zone + `+15%` global build/craft/recruit/research speed).
+ * Steel Age (`Main` Tier 5) is available to every settlement; manual Capital Promotion is capped at 1.
+ *
+ * @param {object} params
+ * @returns {{
+ *   allowed: boolean,
+ *   canAfford: boolean,
+ *   cost: Record<string, number>,
+ *   buildTimeHours: number,
+ *   cityZoneTiles: number,
+ *   speedMultiplier: number,
+ *   reason: string | null,
+ * }}
+ */
+export function getCapitalPromotionRule({
+  mainTier = 1,
+  isCapital = false,
+  unlockedTechs = STARTER_UNLOCKED_TECHS,
+  hasExistingCapital = false,
+  inventory = {},
+}) {
+  const cfg = CAPITAL_PROMOTION_BALANCE;
+  const unlockedSet = new Set(unlockedTechs ?? []);
+  const canAfford = Object.entries(cfg.cost).every(([id, q]) => (inventory?.[id] ?? 0) >= q);
+
+  let reason = null;
+  if (isCapital) {
+    reason = 'Settlement is already your Capital.';
+  } else if (hasExistingCapital) {
+    reason = 'You already own a promoted Capital (max 1).';
+  } else if (mainTier < cfg.requiredMainTier) {
+    reason = `Requires Main Tier ${cfg.requiredMainTier} (Steel Age) first.`;
+  } else {
+    const missingTech = cfg.requiredTechs.find((t) => !unlockedSet.has(t));
+    if (missingTech) {
+      reason = `Requires technology: ${missingTech}.`;
+    } else if (!canAfford) {
+      reason = 'Insufficient resources for Capital promotion.';
+    }
+  }
+
+  return {
+    allowed: reason === null,
+    canAfford,
+    cost: cfg.cost,
+    buildTimeHours: cfg.buildTimeHours,
+    cityZoneTiles: cfg.cityZoneTiles,
+    speedMultiplier: cfg.speedMultiplier,
+    reason,
   };
 }
 
@@ -1305,6 +1502,7 @@ export function calculateUnitActionTimestamps({
   activeMythicSteel = null,
   nowMs = 0,
   efficiencyPenalty = 0,
+  travelSpeedMult = 1,
 }) {
   const unitDef = UNITS[unitId];
   if (!unitDef) {
@@ -1312,6 +1510,7 @@ export function calculateUnitActionTimestamps({
   }
 
   const efficiencyMult = Math.max(0.2, 1 - efficiencyPenalty);
+  const safeTravelMult = Math.max(0.2, Number(travelSpeedMult) || 1);
   const bestTool = getBestUnlockedTool(unlockedTechs, 'general', activeMythicSteel);
   const speedMult = bestTool?.modifiers?.workSpeedMultiplier ?? 1.0;
   const hours =
@@ -1321,7 +1520,7 @@ export function calculateUnitActionTimestamps({
 
   const distanceKm = calculateTileDistanceKm(from, to);
   const oneWayTravelMs = Math.round(
-    (distanceKm / (unitDef.speedKmPerHour * efficiencyMult)) * REAL_MS_PER_INGAME_HOUR,
+    (distanceKm / (unitDef.speedKmPerHour * efficiencyMult * safeTravelMult)) * REAL_MS_PER_INGAME_HOUR,
   );
   const workMs = Math.round(hours * REAL_MS_PER_INGAME_HOUR);
   const arrivesAtMs = nowMs + oneWayTravelMs;
@@ -1369,6 +1568,7 @@ export function calculateTeamActionTimestamps({
   activeMythicSteel = null,
   nowMs = 0,
   efficiencyPenalty = 0,
+  travelSpeedMult = 1,
 }) {
   const activeEntries = Object.entries(units ?? {}).filter(
     ([unitId, count]) => UNITS[unitId] && Number(count) > 0,
@@ -1385,6 +1585,7 @@ export function calculateTeamActionTimestamps({
   );
 
   const efficiencyMult = Math.max(0.2, 1 - efficiencyPenalty);
+  const safeTravelMult = Math.max(0.2, Number(travelSpeedMult) || 1);
   const bestTool = getBestUnlockedTool(unlockedTechs, 'general', activeMythicSteel);
   const speedMult = bestTool?.modifiers?.workSpeedMultiplier ?? 1.0;
   const hours =
@@ -1393,7 +1594,7 @@ export function calculateTeamActionTimestamps({
 
   const distanceKm = calculateTileDistanceKm(from, to);
   const oneWayTravelMs = Math.round(
-    (distanceKm / (teamSpeedKmPerHour * efficiencyMult)) * REAL_MS_PER_INGAME_HOUR,
+    (distanceKm / (teamSpeedKmPerHour * efficiencyMult * safeTravelMult)) * REAL_MS_PER_INGAME_HOUR,
   );
   const workMs = Math.round(hours * REAL_MS_PER_INGAME_HOUR);
   const arrivesAtMs = nowMs + oneWayTravelMs;
@@ -1626,6 +1827,9 @@ export function rollTileActionYield({
   unitId,
   action,
   tile,
+  biome = 'grassland',
+  season = 'spring',
+  climateYieldMult = 1,
   availableOres = [],
   unlockedTechs = STARTER_UNLOCKED_TECHS,
   activeMythicSteel = null,
@@ -1665,7 +1869,9 @@ export function rollTileActionYield({
   }
 
   const bestTool = getBestUnlockedTool(unlockedTechs, 'general', activeMythicSteel);
-  const nothingMult = bestTool?.modifiers?.nothingWeightMultiplier ?? 1.0;
+  const seasonMods = SEASONS_GATHER_BALANCE[season] ?? SEASONS_GATHER_BALANCE.spring;
+  const nothingMult =
+    (bestTool?.modifiers?.nothingWeightMultiplier ?? 1.0) * (seasonMods.nothingMult ?? 1.0);
   const yieldBonus = bestTool?.modifiers?.yieldBonus ?? 0;
 
   const adjustedEntries = table.map((entry) => ({
@@ -1690,10 +1896,25 @@ export function rollTileActionYield({
     return { terrain, items: {}, waterBowls: 0, foundNothing: true };
   }
 
+  let itemId = picked.itemId;
+  if (itemId === 'ore_nugget') {
+    itemId = pickPannableNuggetId(rng, availableOres);
+  } else if (itemId === 'biome_seed') {
+    itemId = pickBiomeSeedId(rng, biome, tile?.moisture ?? 0.5);
+  } else if (itemId === 'biome_grain') {
+    itemId = pickBiomeGrainId(rng, biome, tile?.moisture ?? 0.5);
+  } else if (itemId === 'biome_sapling') {
+    itemId = pickBiomeSaplingId(rng, biome);
+  }
+
+  const isWinterExempt =
+    season === 'winter' && SEASONS_GATHER_BALANCE.winterExemptItems.includes(itemId);
+  const effectiveSeasonYield = isWinterExempt ? 1.0 : (seasonMods.yieldMult ?? 1.0);
   const rawQty = rollInt(rng, picked.min, picked.max + yieldBonus);
-  const qty = efficiencyPenalty > 0 ? Math.max(1, Math.round(rawQty * efficiencyMult)) : rawQty;
-  const itemId =
-    picked.itemId === 'ore_nugget' ? pickPannableNuggetId(rng, availableOres) : picked.itemId;
+  const qty = Math.max(
+    1,
+    Math.round(rawQty * efficiencyMult * effectiveSeasonYield * (Number(climateYieldMult) || 1)),
+  );
 
   return {
     terrain,
@@ -1820,6 +2041,9 @@ export function resolveTeamActionYield({
   units = {},
   action,
   tile,
+  biome = 'grassland',
+  season = 'spring',
+  climateYieldMult = 1,
   availableOres = [],
   unlockedTechs = STARTER_UNLOCKED_TECHS,
   activeMythicSteel = null,
@@ -1862,6 +2086,9 @@ export function resolveTeamActionYield({
         unitId,
         action: rollAction,
         tile,
+        biome,
+        season,
+        climateYieldMult,
         availableOres,
         unlockedTechs,
         activeMythicSteel,

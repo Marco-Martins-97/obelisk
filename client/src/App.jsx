@@ -6,6 +6,7 @@ import {
   DEFAULT_TERRITORY_SIZE,
   RESOURCES,
   ROCK_TYPES,
+  SAVE_STORAGE_VERSION,
   buildProspectionReport,
   generateContinent,
   generateTerritory,
@@ -41,7 +42,7 @@ const DEFAULT_SANDBOX_CONFIG = {
   showFog: true,
 };
 
-const SANDBOX_CONFIG_STORAGE_KEY = 'obelisk_sandbox_config_v1';
+const SANDBOX_CONFIG_STORAGE_KEY = `obelisk_sandbox_config_${SAVE_STORAGE_VERSION}`;
 
 /**
  * Patches an existing territory snapshot in `localStorage` atomically and returns whether it succeeded.
@@ -100,7 +101,7 @@ function saveAbandonedVillages(key, list) {
   }
 }
 
-/** Reads whether any owned territory (other than `activeCoords`) already has a Tier 5 Capital. */
+/** Reads whether any owned territory (other than `activeCoords`) is already a promoted Capital. */
 function checkExistingCapitalInStorage(ownedTerritories, activeCoords, getStorageKey) {
   for (const t of ownedTerritories ?? []) {
     if (t.x === activeCoords.x && t.y === activeCoords.y) continue;
@@ -108,8 +109,7 @@ function checkExistingCapitalInStorage(ownedTerritories, activeCoords, getStorag
       const raw = window.localStorage.getItem(getStorageKey(t.x, t.y));
       if (!raw) continue;
       const parsed = JSON.parse(raw);
-      const main = parsed?.buildings?.find((b) => b.buildingId === 'main');
-      if ((main?.tier ?? 1) >= 5) return true;
+      if (parsed?.isCapital) return true;
     } catch {
       // Ignore malformed saves cleanly.
     }
@@ -341,7 +341,10 @@ function PlayableVillageWorkspace({
           onSpeedChange={village.setSpeedFactor}
           showSpeedSelect={!isOnline}
           calendar={village.calendar}
-          temperatureC={getAmbientTemperatureCelsius(selectedTile.temperature, village.calendar)}
+          temperatureC={
+            getAmbientTemperatureCelsius(selectedTile.temperature, village.calendar) +
+            (village.climateModifiers?.tempOffsetC ?? 0)
+          }
           onResetVillage={() => {
             setSelectedBuildingId(null);
             setTileMenu(null);
@@ -385,6 +388,7 @@ function PlayableVillageWorkspace({
               showFog={isOnline || showFog}
               coordsOnlyTooltip={isOnline}
               buildings={village.state.buildings}
+              isCapital={village.isCapital}
               wall={village.state.wall}
               tileDetails={village.state.tileDetails}
               activeTasks={village.state.tasks.filter((t) => typeof t.x === 'number')}
@@ -411,6 +415,7 @@ function PlayableVillageWorkspace({
               villageCoords={spawnTile}
               ownedTerritories={ownedTerritories}
               abandonedCoords={abandonedCoords}
+              activeClimateEvents={village.activeClimateEvents}
               selectedCoords={{ x: selectedTile.x, y: selectedTile.y }}
               onSelectTile={onSelectContinentTile}
               onOpenTileMenu={(payload) => setContinentMenuTile(payload.tile)}
@@ -518,7 +523,7 @@ function PlayableVillageWorkspace({
       <TechnologiesModal
         isOpen={activeHudModal === 'techs'}
         unlockedTechs={village.state.unlockedTechs}
-        unlockedBlueprints={village.state.unlockedBlueprints ?? []}
+        inventory={village.state.inventory}
         onClose={() => setActiveHudModal(null)}
       />
 
@@ -539,8 +544,8 @@ function PlayableVillageWorkspace({
  */
 function OnlinePage() {
   const seed = 'obelisk-alpha';
-  const abandonedKey = `obelisk_abandoned_online_${seed}_v1`;
-  const coloniesKey = `obelisk_colonies_online_${seed}_v1`;
+  const abandonedKey = `obelisk_abandoned_online_${seed}_${SAVE_STORAGE_VERSION}`;
+  const coloniesKey = `obelisk_colonies_online_${seed}_${SAVE_STORAGE_VERSION}`;
   const [abandonedVillages, setAbandonedVillages] = useState(() =>
     loadAbandonedVillages(abandonedKey),
   );
@@ -574,8 +579,8 @@ function OnlinePage() {
   const activeTile = continent.tiles[activeCoords.y * continent.size + activeCoords.x];
   const getStorageKey = (x, y) =>
     x === spawnTile.x && y === spawnTile.y
-      ? 'obelisk_online_village_v1'
-      : `obelisk_online_village_v1_${seed}_${x}_${y}`;
+      ? `obelisk_online_village_${SAVE_STORAGE_VERSION}`
+      : `obelisk_online_village_${SAVE_STORAGE_VERSION}_${seed}_${x}_${y}`;
   const territory = useMemo(() => {
     const context = getWorldTileContext(continent, activeCoords.x, activeCoords.y);
     return generateTerritory(activeTile.tileSeed, context, { size: DEFAULT_TERRITORY_SIZE });
@@ -585,8 +590,8 @@ function OnlinePage() {
     const targetKey = getStorageKey(x, y);
     try {
       if (!window.localStorage.getItem(targetKey)) {
-        const techsRaw = window.localStorage.getItem(`obelisk_online_market_${seed}_v1:techs`);
-        const bpsRaw = window.localStorage.getItem(`obelisk_online_market_${seed}_v1:blueprints`);
+        const techsRaw = window.localStorage.getItem(`obelisk_online_market_${seed}_${SAVE_STORAGE_VERSION}:techs`);
+        const bpsRaw = window.localStorage.getItem(`obelisk_online_market_${seed}_${SAVE_STORAGE_VERSION}:blueprints`);
         const colonyState = createInitialVillageState({
           sessionKey: `${targetKey}|${seed}|${x},${y}|${continent.size}|${DEFAULT_TERRITORY_SIZE}`,
           seed,
@@ -665,7 +670,7 @@ function OnlinePage() {
       key={`online-${seed}-${activeCoords.x}-${activeCoords.y}`}
       mode="online"
       storageKey={getStorageKey(activeCoords.x, activeCoords.y)}
-      marketStorageKey={`obelisk_online_market_${seed}_v1`}
+      marketStorageKey={`obelisk_online_market_${seed}_${SAVE_STORAGE_VERSION}`}
       seed={seed}
       continent={continent}
       spawnTile={activeCoords}
@@ -705,8 +710,8 @@ function SandboxPage() {
   const [config, setConfig] = useState(loadSandboxConfig);
   const [selectedCoords, setSelectedCoords] = useState(null);
   const [hoveredSubTile, setHoveredSubTile] = useState(null);
-  const sandboxAbandonedKey = `obelisk_abandoned_sandbox_${config.seed}_v1`;
-  const sandboxColoniesKey = `obelisk_sandbox_colonies_${config.seed}_v1`;
+  const sandboxAbandonedKey = `obelisk_abandoned_sandbox_${config.seed}_${SAVE_STORAGE_VERSION}`;
+  const sandboxColoniesKey = `obelisk_sandbox_colonies_${config.seed}_${SAVE_STORAGE_VERSION}`;
   const [abandonedMap, setAbandonedMap] = useState({});
   const [coloniesMap, setColoniesMap] = useState({});
   const abandonedVillages = abandonedMap[sandboxAbandonedKey] ?? loadAbandonedVillages(sandboxAbandonedKey);
@@ -769,8 +774,8 @@ function SandboxPage() {
   };
 
   const getSandboxStorageKey = (x, y) =>
-    `obelisk_sandbox_village_v1_${config.seed}_${x}_${y}`;
-  const sandboxMarketKey = `obelisk_sandbox_market_${config.seed}_v1`;
+    `obelisk_sandbox_village_${SAVE_STORAGE_VERSION}_${config.seed}_${x}_${y}`;
+  const sandboxMarketKey = `obelisk_sandbox_market_${config.seed}_${SAVE_STORAGE_VERSION}`;
 
   const handleColonizeComplete = ({ x, y }) => {
     const targetKey = getSandboxStorageKey(x, y);
@@ -912,8 +917,8 @@ function SandboxPage() {
     <PlayableVillageWorkspace
       key="sandbox"
       mode="sandbox"
-      storageKey={`obelisk_sandbox_village_v1_${config.seed}_${activeCoords.x}_${activeCoords.y}`}
-      marketStorageKey={`obelisk_sandbox_market_${config.seed}_v1`}
+      storageKey={`obelisk_sandbox_village_${SAVE_STORAGE_VERSION}_${config.seed}_${activeCoords.x}_${activeCoords.y}`}
+      marketStorageKey={`obelisk_sandbox_market_${config.seed}_${SAVE_STORAGE_VERSION}`}
       seed={config.seed}
       continent={continent}
       spawnTile={activeCoords}

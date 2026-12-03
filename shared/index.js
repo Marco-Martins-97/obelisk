@@ -1,5 +1,6 @@
 export * from './config/worldConstants.js';
 export * from './config/worldGeology.js';
+export * from './config/gameBalance.js';
 export * from './config/resources.js';
 export * from './config/units.js';
 export * from './config/buildings.js';
@@ -10,5 +11,9 @@ export * from './generators/prng.js';
 export * from './generators/noise.js';
 export * from './generators/continentGenerator.js';
 export * from './generators/territoryGenerator.js';
+export * from './utils/tileMasks.js';
 export * from './utils/stoneAgeMath.js';
+export * from './utils/extractionMath.js';
+export * from './utils/farmingAndBreedingMath.js';
+export * from './utils/climateEvents.js';
 export * from './utils/copperAgeMath.js';
