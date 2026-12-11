@@ -3,7 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { MemoryRouter } from 'react-router';
-import { BUILDINGS, REAL_MS_PER_INGAME_HOUR } from '@obelisk/shared';
+import {
+  BUILDINGS,
+  REAL_MS_PER_INGAME_HOUR,
+  getBuildingTierConfig,
+} from '@obelisk/shared';
 import BuildingModal from './components/BuildingModal.jsx';
 import ContinentExpeditionModal from './components/ContinentExpeditionModal.jsx';
 import TileActionMenu from './components/TileActionMenu.jsx';
@@ -1851,5 +1855,183 @@ describe('Stage 7 Steel Age UI: Smithy Mythic Infusion, Barracks Mythic Refits, 
     );
     fireEvent.click(screen.getByRole('button', { name: 'Populate Hive (1 Queen Bee)' }));
     expect(populateApiaryHive).toHaveBeenCalledWith({ x: 14, y: 12 });
+  });
+
+  it('supports previous-tier selection in TileActionMenu Build view (Workshop T2 soft-lock fix) and Regional Caravan live animal trading', () => {
+    const onSelectBuildTier = vi.fn();
+    const onBuildBuilding = vi.fn();
+    const onHoverBuildPreview = vi.fn();
+    const onClose = vi.fn();
+    const t2Cfg = getBuildingTierConfig('workshop', 2);
+    const t3Cfg = getBuildingTierConfig('workshop', 3);
+
+    const makeWorkshopOption = (tier, cfg, hasPlanks) => ({
+      building: {
+        ...BUILDINGS.workshop,
+        name: cfg.name,
+        cost: cfg.cost,
+        maxLevel: cfg.maxLevel,
+        buildTimeHours: cfg.buildTimeHours,
+        displayTier: cfg.displayTier,
+        selectedTier: tier,
+        minTier: 2,
+        maxAllowedTier: 3,
+        aoeTiles: null,
+      },
+      status: tier === 2 || hasPlanks ? 'ready' : 'grey',
+      reason: tier === 2 || hasPlanks ? null : 'Insufficient resources.',
+    });
+
+    const menuState = {
+      x: 13,
+      y: 12,
+      tile: { x: 13, y: 12, isWater: false, buildable: true, forestDensity: 0.2 },
+      clientX: 300,
+      clientY: 760, // Near bottom edge to exercise flip/clamp positioning
+    };
+    const villageState = {
+      buildings: [{ instanceId: 'main-0', buildingId: 'main', x: 12, y: 12, tier: 3, level: 1, status: 'active' }],
+      unlockedTechs: ['wood_tools', 'stone_tools', 'copper_age', 'bronze_age'],
+      speedFactor: 6,
+      efficiencyPenalty: 0,
+    };
+
+    const { rerender, unmount } = render(
+      <TileActionMenu
+        menuState={menuState}
+        buildingOptions={[makeWorkshopOption(3, t3Cfg, false)]}
+        villageState={villageState}
+        speedFactor={6}
+        inventory={{ wood_logs: 40, stone_blocks: 20, clay: 10 }}
+        freeUnits={{ gatherer: 2, hunter: 1, builder: 1 }}
+        isExplored
+        selectedBuildTier={null}
+        onSelectBuildTier={onSelectBuildTier}
+        onHoverBuildPreview={onHoverBuildPreview}
+        onClose={onClose}
+        onDispatchAction={vi.fn()}
+        onBuildBuilding={onBuildBuilding}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('menuitem', { name: /Build/i }));
+    expect(screen.getByRole('button', { name: /Joiner Workshop/i })).toHaveAttribute('data-build-status', 'grey');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Select Tier 2' }));
+    expect(onSelectBuildTier).toHaveBeenCalledWith(2);
+
+    rerender(
+      <TileActionMenu
+        menuState={menuState}
+        buildingOptions={[makeWorkshopOption(2, t2Cfg, false)]}
+        villageState={villageState}
+        speedFactor={6}
+        inventory={{ wood_logs: 40, stone_blocks: 20, clay: 10 }}
+        freeUnits={{ gatherer: 2, hunter: 1, builder: 1 }}
+        isExplored
+        selectedBuildTier={2}
+        onSelectBuildTier={onSelectBuildTier}
+        onHoverBuildPreview={onHoverBuildPreview}
+        onClose={onClose}
+        onDispatchAction={vi.fn()}
+        onBuildBuilding={onBuildBuilding}
+      />,
+    );
+
+    const t2WorkshopBtn = screen.getByRole('button', { name: /Carpenter Bench/i });
+    expect(t2WorkshopBtn).toHaveAttribute('data-build-status', 'ready');
+    fireEvent.click(t2WorkshopBtn);
+    expect(onBuildBuilding).toHaveBeenCalledWith('workshop', 2);
+    unmount();
+
+    // Market: Local Barter excludes live animals, while Regional Caravan Trade includes them with housing checks
+    const createMarketOffer = vi.fn();
+    const acceptMarketOffer = vi.fn();
+    const market = {
+      instanceId: 'mkt-2',
+      buildingId: 'market',
+      x: 13,
+      y: 12,
+      tier: 3,
+      level: 1,
+      status: 'active',
+    };
+    const stablesFullState = {
+      virtualTimeMs: 1000,
+      speedFactor: 6,
+      efficiencyPenalty: 0,
+      spawnKey: '10,10',
+      inventory: { bronze_ingot: 20, wood_logs: 50 },
+      animals: { horse: 16, donkey: 0, goat: 0, sheep: 0, chicken: 0 },
+      water: 10,
+      unlockedTechs: ['copper_age', 'bronze_age'],
+      craftedCounts: {},
+      buildings: [
+        { instanceId: 'main-0', buildingId: 'main', x: 12, y: 12, tier: 3, level: 1, status: 'active' },
+        { instanceId: 'stb-1', buildingId: 'stables', x: 11, y: 12, tier: 3, level: 1, status: 'active' },
+        market,
+      ],
+      units: { caravan: 2, builder: 1 },
+      tasks: [],
+    };
+
+    render(
+      <BuildingModal
+        building={market}
+        state={stablesFullState}
+        village={{
+          effectiveSpeedFactor: 6,
+          marketOffers: [
+            {
+              id: 'offer-horse-1',
+              sellerCoords: { x: 20, y: 20 },
+              sellerStorageKey: 'other',
+              offerId: 'horse',
+              offerQty: 1,
+              requestId: 'bronze_ingot',
+              requestQty: 5,
+              status: 'open',
+            },
+          ],
+          createMarketOffer,
+          acceptMarketOffer,
+          cancelMarketOffer: vi.fn(),
+          tradeMarketResources: vi.fn(),
+        }}
+        territory={null}
+        maxPop={40}
+        popUsed={8}
+        freeUnits={{ caravan: 2, builder: 1 }}
+        onClose={vi.fn()}
+        onTrainUnit={vi.fn()}
+        onUpgradeBuilding={vi.fn()}
+        onUpgradeBuildingTier={vi.fn()}
+        onChangeMainTier={vi.fn()}
+        onStartCraft={vi.fn()}
+        onStartResearch={vi.fn()}
+      />,
+    );
+
+    // Local Barter options do not expose Horse
+    expect(screen.queryByRole('option', { name: /Give Horse/i })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Regional Caravan Trade' }));
+    const offerSelect = screen.getByLabelText('Offer resource');
+    expect(offerSelect).toContainElement(screen.getByRole('option', { name: 'Offer Horse (16)' }));
+
+    fireEvent.change(offerSelect, { target: { value: 'horse' } });
+    fireEvent.change(screen.getByLabelText('Offer quantity'), { target: { value: '1' } });
+    fireEvent.change(screen.getByLabelText('Request resource'), { target: { value: 'bronze_ingot' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create Offer' }));
+    expect(createMarketOffer).toHaveBeenCalledWith({
+      offerId: 'horse',
+      offerQty: 1,
+      requestId: 'bronze_ingot',
+      requestQty: 10,
+    });
+
+    // Stables capacity (2/2 full) prevents accepting incoming Horse offer
+    expect(screen.getByRole('button', { name: 'Accept Offer' })).toBeDisabled();
+    expect(screen.getByText('Needs Pen/Stables space')).toBeInTheDocument();
   });
 });

@@ -135,6 +135,37 @@ export function getTotalStablesBreedingSlots(buildings = []) {
   return slots;
 }
 
+/**
+ * Checks whether an ID represents a live herd/mount animal stored in `state.animals`
+ * (excludes `queen_bee`, which is stored in normal inventory).
+ *
+ * @param {string} itemId - Resource or livestock identifier.
+ * @returns {boolean} True when `itemId` is stored in `animals`.
+ */
+export function isLiveAnimalResourceId(itemId) {
+  return Boolean(itemId && LIVESTOCK[itemId] && itemId !== 'queen_bee');
+}
+
+/**
+ * Computes remaining free Animal Pen or Stables housing slots for a specific livestock species.
+ *
+ * @param {string} speciesId - Target animal species (`horse`, `donkey`, `goat`, `sheep`, `chicken`).
+ * @param {Record<string, number>} [animals={}] - Current animal herd counts.
+ * @param {Array<object>} [buildings=[]] - Active village buildings.
+ * @returns {number} Free housing slots available for `speciesId`.
+ */
+export function getAnimalHousingRemainingForSpecies(speciesId, animals = {}, buildings = []) {
+  if (!isLiveAnimalResourceId(speciesId)) return 0;
+  const status = getAnimalHousingStatus(animals, buildings);
+  if (STABLES_SPECIES.includes(speciesId)) {
+    return Math.max(0, status.stablesCap - status.stablesUsed);
+  }
+  if (ANIMAL_PEN_SPECIES.includes(speciesId)) {
+    return Math.max(0, status.penCap - status.penUsed);
+  }
+  return 0;
+}
+
 /** Counts breeding parents currently locked in gestation per species. */
 export function getLockedBreedingParents(breedingJobs = []) {
   const locked = {};

@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BUILDINGS,
+  getBuildingAoePreview,
   getCityZoneTileCount,
   getExploredBounds,
   getTileRemainingResources,
@@ -24,6 +26,14 @@ const TEAM_MARKER_COLORS = {
   gatherer: '#38bdf8', // Blue
   hunter: '#ef4444',   // Red
   mixed: '#f97316',    // Orange
+};
+
+const AOE_OVERLAY_STYLES = {
+  timber_camp: { fill: 'rgba(16, 185, 129, 0.24)', stroke: '#34d399' },
+  quarry: { fill: 'rgba(148, 163, 184, 0.26)', stroke: '#e2e8f0' },
+  mine: { fill: 'rgba(245, 158, 11, 0.24)', stroke: '#fbbf24' },
+  clay_pit: { fill: 'rgba(249, 115, 22, 0.24)', stroke: '#fb923c' },
+  watchtower: { fill: 'rgba(56, 189, 248, 0.22)', stroke: '#38bdf8' },
 };
 
 /**
@@ -67,6 +77,7 @@ function getInitialViewport(gridSize, territoryFog, showFog) {
  * @param {{ tier?: number, level?: number } | null} [props.wall=null]
  * @param {Array<object>} [props.activeTasks=[]]
  * @param {{ x: number, y: number } | null} [props.selectedTileCoords=null]
+ * @param {{ buildingId: string, tier?: number, x: number, y: number, mode?: 'existing' | 'preview' } | null} [props.aoePreview=null]
  * @param {(tile: object | null) => void} props.onHoverSubTile
  * @param {(building: object) => void} [props.onSelectBuilding]
  * @param {(payload: { x: number, y: number, tile: object, clientX: number, clientY: number }) => void} [props.onOpenTileMenu]
@@ -87,6 +98,7 @@ export default function TerritoryCanvas({
   tileDetails = {},
   activeTasks = [],
   selectedTileCoords = null,
+  aoePreview = null,
   onHoverSubTile,
   onSelectBuilding,
   onOpenTileMenu,
@@ -124,6 +136,40 @@ export default function TerritoryCanvas({
     }
     return map;
   }, [buildings]);
+
+  const activeAoeTarget = useMemo(() => {
+    if (aoePreview?.mode === 'preview') {
+      return aoePreview;
+    }
+    if (hoveredTile) {
+      const idx = hoveredTile.y * territory.size + hoveredTile.x;
+      const shrouded = showFog && territoryFog && territoryFog[idx] !== 1;
+      if (!shrouded) {
+        const hoveredBld = buildingByCoord.get(`${hoveredTile.x},${hoveredTile.y}`);
+        if (hoveredBld && BUILDINGS[hoveredBld.buildingId]?.aoeByTier) {
+          return {
+            buildingId: hoveredBld.buildingId,
+            tier: hoveredBld.tier ?? BUILDINGS[hoveredBld.buildingId].tier,
+            x: hoveredBld.x,
+            y: hoveredBld.y,
+            mode: 'existing',
+          };
+        }
+      }
+    }
+    return aoePreview;
+  }, [aoePreview, hoveredTile, territory.size, showFog, territoryFog, buildingByCoord]);
+
+  const activeAoe = useMemo(() => {
+    if (!activeAoeTarget) return null;
+    return getBuildingAoePreview({
+      buildingId: activeAoeTarget.buildingId,
+      tier: activeAoeTarget.tier,
+      x: activeAoeTarget.x,
+      y: activeAoeTarget.y,
+      territory,
+    });
+  }, [activeAoeTarget, territory]);
 
   const territoryBaseline = useMemo(() => {
     const count = territory.tiles.length || 1;
@@ -329,6 +375,36 @@ export default function TerritoryCanvas({
         }
       }
     }
+
+    // Draw contextual AoE overlay (hovering/selected AoE building or Build menu hover preview)
+    if (activeAoe && activeAoe.coords.length > 0) {
+      const style = AOE_OVERLAY_STYLES[activeAoe.buildingId] ?? {
+        fill: 'rgba(56, 189, 248, 0.22)',
+        stroke: '#38bdf8',
+      };
+      const maskSet = new Set(activeAoe.coords.map((pt) => `${pt.x},${pt.y}`));
+      const borderWidth = Math.max(2, Math.floor(Math.min(tileSize, tileSize) * 0.1));
+
+      for (const pt of activeAoe.coords) {
+        if (pt.x < startX || pt.x > endX || pt.y < startY || pt.y > endY) continue;
+        const dx = Math.floor(offsetX + pt.x * tileSize);
+        const dy = Math.floor(offsetY + pt.y * tileSize);
+        const nextDx = Math.floor(offsetX + (pt.x + 1) * tileSize);
+        const nextDy = Math.floor(offsetY + (pt.y + 1) * tileSize);
+        const w = Math.max(1, nextDx - dx);
+        const h = Math.max(1, nextDy - dy);
+
+        const isEligible = activeAoe.eligibleKeys.has(`${pt.x},${pt.y}`);
+        ctx.fillStyle = isEligible ? style.fill : 'rgba(239, 68, 68, 0.14)';
+        ctx.fillRect(dx, dy, w, h);
+
+        ctx.fillStyle = style.stroke;
+        if (!maskSet.has(`${pt.x},${pt.y - 1}`)) ctx.fillRect(dx, dy, w, borderWidth);
+        if (!maskSet.has(`${pt.x},${pt.y + 1}`)) ctx.fillRect(dx, dy + h - borderWidth, w, borderWidth);
+        if (!maskSet.has(`${pt.x - 1},${pt.y}`)) ctx.fillRect(dx, dy, borderWidth, h);
+        if (!maskSet.has(`${pt.x + 1},${pt.y}`)) ctx.fillRect(dx + w - borderWidth, dy, borderWidth, h);
+      }
+    }
   }, [
     territory,
     viewMode,
@@ -346,6 +422,7 @@ export default function TerritoryCanvas({
     buildingByCoord,
     activeTasks,
     selectedTileCoords,
+    activeAoe,
     viewport,
     territoryBaseline,
   ]);
@@ -549,6 +626,15 @@ export default function TerritoryCanvas({
                   }) && ` · City (${getCityZoneTileCount(effectiveMainTier, isCapital)}-tile)`}
                   {getWatchtowerTileDefense(buildings, hoveredTile.x, hoveredTile.y) > 0 &&
                     ' · Watchtower Aura'}
+                  {(() => {
+                    const hoveredBld = buildingByCoord.get(`${hoveredTile.x},${hoveredTile.y}`);
+                    const aoeCnt = hoveredBld
+                      ? BUILDINGS[hoveredBld.buildingId]?.aoeByTier?.[
+                          hoveredBld.tier ?? BUILDINGS[hoveredBld.buildingId].tier
+                        ]
+                      : null;
+                    return aoeCnt ? ` · AoE ${aoeCnt}` : '';
+                  })()}
                   {hoveredTile.isWater ? ` · Water (${hoveredTile.waterType})` : ''}
                   {viewMode === 'dev' && (() => {
                     const rem = getTileRemainingResources(

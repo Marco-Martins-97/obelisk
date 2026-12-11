@@ -28,6 +28,7 @@ import {
   calculateLevelUpgradeCost,
   calculateLevelUpgradeTimeHours,
   calculateScaledActionHours,
+  canBuildOrUpgradeBuilding,
   canStartStablesBreeding,
   createBreedingJob,
   createEmptyCropPlot,
@@ -35,7 +36,9 @@ import {
   createPrng,
   getAcademyBlueprintOptions,
   getActiveClimateEvents,
+  getAnimalHousingRemainingForSpecies,
   getAnimalHousingStatus,
+  getBuildingAoePreview,
   getBuildingDailyProduction,
   getBuildingTierConfig,
   getBuildingTierUpgradeRule,
@@ -49,11 +52,13 @@ import {
   getTileMaskOffsets,
   getTileRemainingResources,
   initializeAreaTileDeposits,
+  isLiveAnimalResourceId,
   isTileInCityZone,
   plantCropPlot,
   plantOrchardPlot,
   resolveAcademyBlueprintUnlock,
   resolveOrchardHarvest,
+  rollDailyTimberForestDiscoveries,
   rollQueenBeeCapture,
 } from '../index.js';
 
@@ -565,5 +570,157 @@ describe('Stage 8 Extraction AoE, Farming, Apiary, Stables Breeding, Academy & C
     expect(mod.travelSpeedMult).toBeGreaterThan(0);
     expect(mod.waterConsumptionMult).toBeGreaterThan(0);
     expect(REAL_MS_PER_INGAME_HOUR).toBeGreaterThan(0);
+  });
+
+  it('allows previous-tier construction (solving Workshop/Kiln/Foundry soft-locks) and builds AoE previews', () => {
+    const unlocked = ['wood_tools', 'stone_tools', 'copper_age', 'copper_saw', 'bronze_age'];
+
+    // Default Bronze Age (T3) Workshop requires planks (Joiner Workshop T3), while targetTier=2 builds Carpenter Bench (no planks).
+    const defaultWorkshop = canBuildOrUpgradeBuilding({
+      buildingId: 'workshop',
+      currentLevel: 0,
+      targetLevel: 1,
+      mainTier: 3,
+      unlockedTechs: unlocked,
+    });
+    expect(defaultWorkshop.allowed).toBe(true);
+    expect(defaultWorkshop.spawnTier).toBe(3);
+
+    const prevWorkshop = canBuildOrUpgradeBuilding({
+      buildingId: 'workshop',
+      currentLevel: 0,
+      targetLevel: 1,
+      targetTier: 2,
+      mainTier: 3,
+      unlockedTechs: unlocked,
+    });
+    expect(prevWorkshop.allowed).toBe(true);
+    expect(prevWorkshop.spawnTier).toBe(2);
+    expect(getBuildingTierConfig('workshop', 2).cost.planks).toBeUndefined();
+
+    // Also validates Kiln/Foundry T1 construction at Main T3 and rejects invalid tiers.
+    const prevKiln = canBuildOrUpgradeBuilding({
+      buildingId: 'kiln',
+      currentLevel: 0,
+      targetLevel: 1,
+      targetTier: 1,
+      mainTier: 3,
+      unlockedTechs: unlocked,
+    });
+    expect(prevKiln.allowed).toBe(true);
+    expect(prevKiln.spawnTier).toBe(1);
+
+    const tooHigh = canBuildOrUpgradeBuilding({
+      buildingId: 'workshop',
+      currentLevel: 0,
+      targetLevel: 1,
+      targetTier: 4,
+      mainTier: 3,
+      unlockedTechs: unlocked,
+    });
+    expect(tooHigh.allowed).toBe(false);
+
+    const belowMin = canBuildOrUpgradeBuilding({
+      buildingId: 'workshop',
+      currentLevel: 0,
+      targetLevel: 1,
+      targetTier: 1,
+      mainTier: 3,
+      unlockedTechs: unlocked,
+    });
+    expect(belowMin.allowed).toBe(false);
+
+    // Contextual AoE preview checks extraction + watchtower radii and terrain filtering
+    const tiles = Array.from({ length: 25 * 25 }, (_, i) => {
+      const x = i % 25;
+      const y = Math.floor(i / 25);
+      return {
+        x,
+        y,
+        isWater: x === 11 && y === 10,
+        buildable: !(x === 11 && y === 10),
+        forestDensity: x === 10 && y === 10 ? 0.7 : 0.1,
+      };
+    });
+    const territory = { size: 25, tiles };
+    const timberAoe = getBuildingAoePreview({ buildingId: 'timber_camp', tier: 3, x: 10, y: 10, territory });
+    expect(timberAoe.tileCount).toBe(5);
+    expect(timberAoe.coords).toHaveLength(5);
+    expect(timberAoe.eligibleKeys.has('10,10')).toBe(true);
+    expect(timberAoe.eligibleKeys.has('11,10')).toBe(false);
+
+    const towerAoe = getBuildingAoePreview({ buildingId: 'watchtower', tier: 5, x: 12, y: 12, territory });
+    expect(towerAoe.tileCount).toBe(21);
+    expect(towerAoe.coords).toHaveLength(21);
+  });
+
+  it('rolls deterministic daily Timber Camp forest discoveries and checks live animal market helpers', () => {
+    const tiles = Array.from({ length: 25 * 25 }, () => ({
+      isWater: false,
+      buildable: true,
+      forestDensity: 0.75,
+    }));
+    const territory = { size: 25, biome: 'temperate_forest', tiles };
+    const camp = { instanceId: 'tc-d1', buildingId: 'timber_camp', x: 10, y: 10, tier: 4, level: 1, status: 'active' };
+    const pen = { instanceId: 'pen-1', buildingId: 'animal_pen', x: 12, y: 12, tier: 2, level: 2, status: 'active' };
+    const unlocked = ['stone_hoe'];
+
+    let sawSapling = false;
+    let sawPredatorLoot = false;
+    let sawAnimal = false;
+    let sawQueenBee = false;
+
+    for (let day = 1; day <= 400; day += 1) {
+      const a = rollDailyTimberForestDiscoveries({
+        buildings: [camp, pen],
+        territory,
+        tileDetails: {},
+        animals: { goat: 0, sheep: 0, chicken: 0, horse: 0, donkey: 0 },
+        unlockedTechs: unlocked,
+        seed: 'timber-discover-seed',
+        dayIndex: day,
+      });
+      const b = rollDailyTimberForestDiscoveries({
+        buildings: [camp, pen],
+        territory,
+        tileDetails: {},
+        animals: { goat: 0, sheep: 0, chicken: 0, horse: 0, donkey: 0 },
+        unlockedTechs: unlocked,
+        seed: 'timber-discover-seed',
+        dayIndex: day,
+      });
+      expect(a).toEqual(b);
+
+      if (a.inventoryLoot.sapling || a.inventoryLoot.pear_sapling) sawSapling = true;
+      if (a.inventoryLoot.pelts && a.inventoryLoot.meat && a.inventoryLoot.bones) sawPredatorLoot = true;
+      if (a.inventoryLoot.queen_bee) sawQueenBee = true;
+      if (Object.values(a.capturedAnimals).some((qty) => qty > 0)) sawAnimal = true;
+    }
+
+    expect(sawSapling).toBe(true);
+    expect(sawPredatorLoot).toBe(true);
+    expect(sawAnimal).toBe(true);
+    expect(sawQueenBee).toBe(true);
+
+    // Depleted forest AoE yields zero discoveries
+    const details = initializeAreaTileDeposits(camp, territory, {});
+    for (const k of Object.keys(details)) {
+      details[k] = { ...details[k], forestLeft: 0 };
+    }
+    const depletedRes = rollDailyTimberForestDiscoveries({
+      buildings: [camp, pen],
+      territory,
+      tileDetails: details,
+      unlockedTechs: unlocked,
+      seed: 'timber-discover-seed',
+      dayIndex: 1,
+    });
+    expect(depletedRes.events).toHaveLength(0);
+
+    // Live animal helpers exclude queen_bee and respect housing caps
+    expect(isLiveAnimalResourceId('horse')).toBe(true);
+    expect(isLiveAnimalResourceId('queen_bee')).toBe(false);
+    expect(getAnimalHousingRemainingForSpecies('goat', { goat: 1 }, [pen])).toBeGreaterThan(0);
+    expect(getAnimalHousingRemainingForSpecies('horse', {}, [pen])).toBe(0);
   });
 });

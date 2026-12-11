@@ -76,6 +76,7 @@ import {
   getActiveClimateEvents,
   getActiveTransportUnitCount,
   getAmbientTemperatureCelsius,
+  getAnimalHousingRemainingForSpecies,
   getAnimalHousingStatus,
   getBuildingTierConfig,
   getBuildingTierUpgradeRule,
@@ -93,6 +94,7 @@ import {
   getWallBonuses,
   hashCoords,
   initializeAreaTileDeposits,
+  isLiveAnimalResourceId,
   isTechTriggerSatisfied,
   plantCropPlot,
   plantOrchardPlot,
@@ -103,6 +105,7 @@ import {
   resolveOrchardHarvest,
   resolveTeamActionYield,
   revealBox3x3,
+  rollDailyTimberForestDiscoveries,
   rollQueenBeeCapture,
   rollWildAnimalCapture,
   slaughterLivestock,
@@ -296,6 +299,46 @@ function saveMarketOffers(marketStorageKey, offers) {
   }
 }
 
+/**
+ * Credits a delivered Market trade item either into `animals` (respecting Pen/Stables capacity)
+ * or into `inventory` (respecting warehouse bulk capacity).
+ *
+ * @param {object} params
+ * @returns {{ inventory: Record<string, number>, animals: Record<string, number>, dropped: boolean }}
+ */
+function creditMarketDeliveryAsset({ inventory, animals, buildings, itemId, qty }) {
+  const cleanQty = Math.max(0, Math.floor(Number(qty) || 0));
+  if (cleanQty <= 0) {
+    return { inventory, animals, dropped: false };
+  }
+  if (isLiveAnimalResourceId(itemId)) {
+    const baseAnimals = {
+      horse: 0,
+      donkey: 0,
+      goat: 0,
+      sheep: 0,
+      chicken: 0,
+      ...(animals ?? {}),
+    };
+    const freeSlots = getAnimalHousingRemainingForSpecies(itemId, baseAnimals, buildings);
+    const accepted = Math.min(cleanQty, freeSlots);
+    const nextAnimals =
+      accepted > 0 ? { ...baseAnimals, [itemId]: (baseAnimals[itemId] ?? 0) + accepted } : baseAnimals;
+    return {
+      inventory,
+      animals: nextAnimals,
+      dropped: accepted < cleanQty,
+    };
+  }
+  const maxCap = calculateStorageCapacity(buildings ?? [], inventory ?? {}).totalCapacity;
+  const added = addItemsWithinCapacity(inventory ?? {}, { [itemId]: cleanQty }, maxCap);
+  return {
+    inventory: added.inventory,
+    animals,
+    dropped: added.dropped,
+  };
+}
+
 function creditInactiveTerritoryInStorage({
   targetStorageKey,
   itemId,
@@ -313,11 +356,17 @@ function creditInactiveTerritoryInStorage({
     if (escrowOfferIdToClear) {
       delete nextEscrows[escrowOfferIdToClear];
     }
-    const maxCap = calculateStorageCapacity(saved.buildings ?? [], saved.inventory ?? {}).totalCapacity;
-    const added = addItemsWithinCapacity(saved.inventory ?? {}, { [itemId]: qty }, maxCap);
+    const credited = creditMarketDeliveryAsset({
+      inventory: saved.inventory ?? {},
+      animals: saved.animals ?? { horse: 0, donkey: 0, goat: 0, sheep: 0, chicken: 0 },
+      buildings: saved.buildings ?? [],
+      itemId,
+      qty,
+    });
     const updated = {
       ...saved,
-      inventory: added.inventory,
+      inventory: credited.inventory,
+      animals: credited.animals,
       marketEscrows: nextEscrows,
       logs: [logMessage, ...(saved.logs ?? [])].slice(0, 24),
     };
@@ -1250,6 +1299,32 @@ function advanceVillageSimulation(
         inventory = addItemsWithinCapacity(inventory, livestockTick.produced, maxStorage).inventory;
       }
 
+      const timberDiscoveries = rollDailyTimberForestDiscoveries({
+        buildings,
+        territory,
+        tileDetails,
+        animals,
+        unlockedTechs,
+        seed: prev.seed,
+        dayIndex,
+      });
+      if (Object.keys(timberDiscoveries.inventoryLoot).length > 0) {
+        const maxStorage = calculateStorageCapacity(buildings, inventory).totalCapacity;
+        inventory = addItemsWithinCapacity(
+          inventory,
+          timberDiscoveries.inventoryLoot,
+          maxStorage,
+        ).inventory;
+      }
+      for (const [aId, aQty] of Object.entries(timberDiscoveries.capturedAnimals)) {
+        if (aQty > 0) {
+          animals = { ...animals, [aId]: (animals[aId] ?? 0) + aQty };
+        }
+      }
+      for (const evtLog of timberDiscoveries.events) {
+        newLogs.push(evtLog);
+      }
+
       const buildingMaxPop = calculateMaxPopulation(buildings);
       const popUsed = calculatePopUsed({ units, buildings, tasks: nextTasks });
 
@@ -1688,30 +1763,46 @@ export function useStoneAgeVillage({
       if (buyerCredits.length > 0 || sellerCredits.length > 0) {
         updateSessionState((prev) => {
           let nextInv = { ...prev.inventory };
+          let nextAnimals = {
+            horse: 0,
+            donkey: 0,
+            goat: 0,
+            sheep: 0,
+            chicken: 0,
+            ...(prev.animals ?? {}),
+          };
           const nextEscrows = { ...(prev.marketEscrows ?? {}) };
           const addLogs = [];
-          const maxCap = calculateStorageCapacity(prev.buildings, nextInv).totalCapacity;
 
           for (const entry of buyerCredits) {
-            nextInv = addItemsWithinCapacity(
-              nextInv,
-              { [entry.offer.offerId]: entry.offer.offerQty },
-              maxCap,
-            ).inventory;
+            const credited = creditMarketDeliveryAsset({
+              inventory: nextInv,
+              animals: nextAnimals,
+              buildings: prev.buildings,
+              itemId: entry.offer.offerId,
+              qty: entry.offer.offerQty,
+            });
+            nextInv = credited.inventory;
+            nextAnimals = credited.animals;
             addLogs.push(entry.log);
           }
           for (const entry of sellerCredits) {
-            nextInv = addItemsWithinCapacity(
-              nextInv,
-              { [entry.offer.requestId]: entry.offer.requestQty },
-              maxCap,
-            ).inventory;
+            const credited = creditMarketDeliveryAsset({
+              inventory: nextInv,
+              animals: nextAnimals,
+              buildings: prev.buildings,
+              itemId: entry.offer.requestId,
+              qty: entry.offer.requestQty,
+            });
+            nextInv = credited.inventory;
+            nextAnimals = credited.animals;
             delete nextEscrows[entry.offer.id];
             addLogs.push(entry.log);
           }
           return {
             ...prev,
             inventory: nextInv,
+            animals: nextAnimals,
             marketEscrows: nextEscrows,
             logs: [...addLogs, ...prev.logs].slice(0, 24),
           };
@@ -2446,7 +2537,7 @@ export function useStoneAgeVillage({
   );
 
   const evaluateBuildingOptions = useCallback(
-    (x, y) => {
+    (x, y, selectedTierOverride = null) => {
       const idx = y * territory.size + x;
       const tile = territory.tiles[idx];
       const isExplored = state.territoryFog[idx] === 1;
@@ -2456,7 +2547,18 @@ export function useStoneAgeVillage({
       return Object.values(BUILDINGS)
         .filter((def) => def.buildable)
         .map((def) => {
-          const previewTier = Math.min(def.maxTier ?? 5, Math.max(def.tier, curMainTier));
+          const minTier = def.tier ?? 1;
+          const maxAllowedTier = Math.min(def.maxTier ?? 5, curMainTier);
+          const defaultTier = Math.min(def.maxTier ?? 5, Math.max(minTier, curMainTier));
+          const parsedOverride =
+            selectedTierOverride !== null && selectedTierOverride !== undefined
+              ? Math.floor(Number(selectedTierOverride))
+              : null;
+          const previewTier =
+            parsedOverride !== null && Number.isFinite(parsedOverride) && curMainTier >= minTier
+              ? Math.min(maxAllowedTier, Math.max(minTier, parsedOverride))
+              : defaultTier;
+
           const tierCfg = getBuildingTierConfig(def.id, previewTier);
           const displayDef = {
             ...def,
@@ -2466,6 +2568,10 @@ export function useStoneAgeVillage({
             buildTimeHours: tierCfg.buildTimeHours,
             displayTier: tierCfg.displayTier,
             maxDisplayTier: tierCfg.maxDisplayTier,
+            selectedTier: previewTier,
+            minTier,
+            maxAllowedTier: Math.max(minTier, maxAllowedTier),
+            aoeTiles: def.aoeByTier?.[previewTier] ?? null,
           };
           if (state.isAbandoned) {
             return { building: displayDef, status: 'red', reason: 'Village is abandoned.' };
@@ -2483,6 +2589,7 @@ export function useStoneAgeVillage({
             buildingId: def.id,
             currentLevel: 0,
             targetLevel: 1,
+            targetTier: curMainTier >= minTier ? previewTier : null,
             mainTier: curMainTier,
             unlockedTechs: state.unlockedTechs,
             unlockedBlueprints: state.unlockedBlueprints ?? [],
@@ -2548,7 +2655,7 @@ export function useStoneAgeVillage({
   );
 
   const startBuildBuilding = useCallback(
-    ({ buildingId, x, y }) => {
+    ({ buildingId, x, y, targetTier = null }) => {
       updateSessionState((prev) => {
         if (prev.isAbandoned) return prev;
         const def = BUILDINGS[buildingId];
@@ -2564,6 +2671,7 @@ export function useStoneAgeVillage({
           buildingId,
           currentLevel: 0,
           targetLevel: 1,
+          targetTier,
           mainTier: main.tier,
           unlockedTechs: prev.unlockedTechs,
           unlockedBlueprints: prev.unlockedBlueprints ?? [],
@@ -4162,15 +4270,38 @@ export function useStoneAgeVillage({
       const unitBulk = RESOURCES[offerId]?.sizeClass ?? 2;
       const caravanCap = UNITS.caravan?.carryCapacity ?? 150;
       const caravansNeeded = Math.max(1, Math.ceil((oQty * unitBulk) / caravanCap));
+      const offeringAnimal = isLiveAnimalResourceId(offerId);
+      const requestingAnimal = isLiveAnimalResourceId(requestId);
 
       let createdOffer = null;
       updateSessionState((prev) => {
         if (prev.isAbandoned) return prev;
         if (!prev.buildings.some((b) => b.buildingId === 'market' && b.status === 'active')) return prev;
-        if ((prev.inventory[offerId] ?? 0) < oQty) return prev;
+        const baseAnimals = {
+          horse: 0,
+          donkey: 0,
+          goat: 0,
+          sheep: 0,
+          chicken: 0,
+          ...(prev.animals ?? {}),
+        };
+        const ownedQty = offeringAnimal ? (baseAnimals[offerId] ?? 0) : (prev.inventory[offerId] ?? 0);
+        if (ownedQty < oQty) return prev;
+
         const busy = calculateBusyUnits(prev.tasks, prev.marketEscrows);
         const freeCaravans = Math.max(0, (prev.units.caravan ?? 0) - (busy.caravan ?? 0));
         if (freeCaravans < caravansNeeded) return prev;
+
+        const nextAnimals = offeringAnimal
+          ? { ...baseAnimals, [offerId]: Math.max(0, (baseAnimals[offerId] ?? 0) - oQty) }
+          : baseAnimals;
+
+        if (
+          requestingAnimal &&
+          getAnimalHousingRemainingForSpecies(requestId, nextAnimals, prev.buildings) < rQty
+        ) {
+          return prev;
+        }
 
         const offerRecordId = `offer-${Date.now().toString(36)}-${prev.nextSeq}`;
         createdOffer = {
@@ -4193,13 +4324,17 @@ export function useStoneAgeVillage({
           returnsAtMs: null,
         };
 
-        const spent = spendResources(prev.inventory, { [offerId]: oQty });
-        if ((spent[offerId] ?? 0) <= 0) delete spent[offerId];
+        let nextInventory = prev.inventory;
+        if (!offeringAnimal) {
+          nextInventory = spendResources(prev.inventory, { [offerId]: oQty });
+          if ((nextInventory[offerId] ?? 0) <= 0) delete nextInventory[offerId];
+        }
 
         return {
           ...prev,
           nextSeq: prev.nextSeq + 1,
-          inventory: spent,
+          inventory: nextInventory,
+          animals: nextAnimals,
           marketEscrows: {
             ...(prev.marketEscrows ?? {}),
             [offerRecordId]: { caravansNeeded },
@@ -4227,11 +4362,39 @@ export function useStoneAgeVillage({
       const target = existing.find((o) => o.id === offerRecordId && o.status === 'open');
       if (!target || target.sellerStorageKey === storageKey) return;
 
+      const payingAnimal = isLiveAnimalResourceId(target.requestId);
+      const receivingAnimal = isLiveAnimalResourceId(target.offerId);
+
       let acceptedPlan = null;
       updateSessionState((prev) => {
         if (prev.isAbandoned) return prev;
         if (!prev.buildings.some((b) => b.buildingId === 'market' && b.status === 'active')) return prev;
-        if ((prev.inventory[target.requestId] ?? 0) < target.requestQty) return prev;
+        const baseAnimals = {
+          horse: 0,
+          donkey: 0,
+          goat: 0,
+          sheep: 0,
+          chicken: 0,
+          ...(prev.animals ?? {}),
+        };
+        const ownedQty = payingAnimal
+          ? (baseAnimals[target.requestId] ?? 0)
+          : (prev.inventory[target.requestId] ?? 0);
+        if (ownedQty < target.requestQty) return prev;
+
+        const nextAnimals = payingAnimal
+          ? {
+              ...baseAnimals,
+              [target.requestId]: Math.max(0, (baseAnimals[target.requestId] ?? 0) - target.requestQty),
+            }
+          : baseAnimals;
+
+        if (
+          receivingAnimal &&
+          getAnimalHousingRemainingForSpecies(target.offerId, nextAnimals, prev.buildings) < target.offerQty
+        ) {
+          return prev;
+        }
 
         const baseClockMs = Math.max(prev.virtualTimeMs, target.sellerVirtualTimeMs ?? 0);
         const plan = calculateMarketTradePlan({
@@ -4245,13 +4408,17 @@ export function useStoneAgeVillage({
         });
         acceptedPlan = { ...plan, baseClockMs };
 
-        const spent = spendResources(prev.inventory, { [target.requestId]: target.requestQty });
-        if ((spent[target.requestId] ?? 0) <= 0) delete spent[target.requestId];
+        let nextInventory = prev.inventory;
+        if (!payingAnimal) {
+          nextInventory = spendResources(prev.inventory, { [target.requestId]: target.requestQty });
+          if ((nextInventory[target.requestId] ?? 0) <= 0) delete nextInventory[target.requestId];
+        }
 
         return {
           ...prev,
           virtualTimeMs: Math.max(prev.virtualTimeMs, baseClockMs),
-          inventory: spent,
+          inventory: nextInventory,
+          animals: nextAnimals,
           logs: [
             `Accepted trade from (${target.sellerCoords.x}, ${target.sellerCoords.y}): locked ${target.requestQty} ${RESOURCES[target.requestId]?.name ?? target.requestId}, Caravan en route.`,
             ...prev.logs,
@@ -4292,6 +4459,28 @@ export function useStoneAgeVillage({
       updateSessionState((prev) => {
         const nextEscrows = { ...(prev.marketEscrows ?? {}) };
         delete nextEscrows[offerRecordId];
+        if (isLiveAnimalResourceId(target.offerId)) {
+          const baseAnimals = {
+            horse: 0,
+            donkey: 0,
+            goat: 0,
+            sheep: 0,
+            chicken: 0,
+            ...(prev.animals ?? {}),
+          };
+          return {
+            ...prev,
+            animals: {
+              ...baseAnimals,
+              [target.offerId]: (baseAnimals[target.offerId] ?? 0) + target.offerQty,
+            },
+            marketEscrows: nextEscrows,
+            logs: [
+              `Cancelled trade offer (${target.offerQty} ${RESOURCES[target.offerId]?.name ?? target.offerId} returned).`,
+              ...prev.logs,
+            ].slice(0, 24),
+          };
+        }
         const maxCap = calculateStorageCapacity(prev.buildings, prev.inventory).totalCapacity;
         const refunded = addItemsWithinCapacity(
           prev.inventory,

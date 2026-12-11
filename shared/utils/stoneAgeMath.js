@@ -1208,6 +1208,7 @@ export function isTechTriggerSatisfied(
  * @param {number} [params.mainTier=1] - Current Age Tier of the village's Main building.
  * @param {string[] | Set<string>} [params.unlockedTechs=STARTER_UNLOCKED_TECHS] - Player unlocked tech IDs.
  * @param {string[] | Set<string>} [params.unlockedBlueprints=[]] - Player unlocked Ruin blueprint IDs.
+ * @param {number | null} [params.targetTier=null] - Optional requested starting Tier for new construction (`def.tier..mainTier`).
  * @returns {{ allowed: boolean, reason: string | null, spawnTier: number, spawnDisplayTier: number }} Permission and resulting tier.
  */
 export function canBuildOrUpgradeBuilding({
@@ -1215,6 +1216,7 @@ export function canBuildOrUpgradeBuilding({
   currentLevel = 0,
   targetLevel = 1,
   buildingTier,
+  targetTier = null,
   mainTier = 1,
   unlockedTechs = STARTER_UNLOCKED_TECHS,
   unlockedBlueprints = [],
@@ -1226,11 +1228,44 @@ export function canBuildOrUpgradeBuilding({
 
   const unlockedSet = new Set(unlockedTechs ?? []);
   const blueprintSet = new Set(unlockedBlueprints ?? []);
-  const effectiveTier =
+  const minTier = def.tier ?? 1;
+  const maxBuildingTier = def.maxTier ?? 5;
+
+  let effectiveTier =
     currentLevel === 0
-      ? Math.min(def.maxTier ?? 5, Math.max(def.tier, mainTier))
-      : (buildingTier ?? def.tier);
-  const spawnDisplayTier = Math.max(1, effectiveTier - (def.tier ?? 1) + 1);
+      ? Math.min(maxBuildingTier, Math.max(minTier, mainTier))
+      : (buildingTier ?? minTier);
+
+  if (currentLevel === 0 && targetTier !== null && targetTier !== undefined) {
+    const reqTier = Math.floor(Number(targetTier));
+    if (!Number.isFinite(reqTier) || reqTier < minTier) {
+      return {
+        allowed: false,
+        reason: `Minimum tier is Tier ${minTier}.`,
+        spawnTier: minTier,
+        spawnDisplayTier: 1,
+      };
+    }
+    if (reqTier > maxBuildingTier) {
+      return {
+        allowed: false,
+        reason: `Maximum tier is Tier ${maxBuildingTier}.`,
+        spawnTier: maxBuildingTier,
+        spawnDisplayTier: Math.max(1, maxBuildingTier - minTier + 1),
+      };
+    }
+    if (reqTier > mainTier) {
+      return {
+        allowed: false,
+        reason: `Requires Main Tier ${reqTier}.`,
+        spawnTier: reqTier,
+        spawnDisplayTier: Math.max(1, reqTier - minTier + 1),
+      };
+    }
+    effectiveTier = reqTier;
+  }
+
+  const spawnDisplayTier = Math.max(1, effectiveTier - minTier + 1);
   const tierConfig = getBuildingTierConfig(buildingId, effectiveTier);
 
   if (currentLevel === 0) {
@@ -1242,15 +1277,15 @@ export function canBuildOrUpgradeBuilding({
         spawnDisplayTier,
       };
     }
-    if (mainTier < def.tier) {
+    if (mainTier < minTier) {
       return {
         allowed: false,
-        reason: `Requires Main Tier ${def.tier}.`,
+        reason: `Requires Main Tier ${minTier}.`,
         spawnTier: effectiveTier,
         spawnDisplayTier,
       };
     }
-  } else if (mainTier < effectiveTier || mainTier < def.tier) {
+  } else if (mainTier < effectiveTier || mainTier < minTier) {
     return {
       allowed: false,
       reason: 'Cannot upgrade while Main is downgraded below building tier.',

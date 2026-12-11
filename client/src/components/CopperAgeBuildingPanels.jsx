@@ -20,12 +20,14 @@ import {
   canStartStablesBreeding,
   getActiveTransportUnitCount,
   getAmbientTemperatureCelsius,
+  getAnimalHousingRemainingForSpecies,
   getBuildingDailyProduction,
   getBuildingTierConfig,
   getBuildingUpgradePreview,
   getMillEfficiencyMultiplier,
   getMillSlotCount,
   getTotalStablesBreedingSlots,
+  isLiveAnimalResourceId,
 } from '@obelisk/shared';
 import CostInline from './CostInline.jsx';
 import { formatRealDurationHMS, formatRealHoursHMS } from '../utils/timeFormat.js';
@@ -74,9 +76,17 @@ export default function CopperAgeBuildingPanels({
   const coordKey = `${building.x},${building.y}`;
   const tileDetail = state.tileDetails?.[coordKey] ?? {};
 
-  const tradeableIds = Object.keys(RESOURCES).filter(
-    (id) => RESOURCES[id]?.category !== 'livestock' && id !== 'ancient_blueprint' && id !== 'obelisk_blueprint',
+  const localBarterIds = Object.keys(RESOURCES).filter(
+    (id) =>
+      RESOURCES[id]?.category !== 'livestock' &&
+      id !== 'ancient_blueprint' &&
+      id !== 'obelisk_blueprint',
   );
+  const regionalTradeableIds = Object.keys(RESOURCES).filter(
+    (id) => id !== 'ancient_blueprint' && id !== 'obelisk_blueprint',
+  );
+  const getOwnedAssetQty = (id) =>
+    isLiveAnimalResourceId(id) ? (state.animals?.[id] ?? 0) : (state.inventory[id] ?? 0);
 
   // 1. Main City Wall card
   const renderWallSection = () => {
@@ -688,13 +698,26 @@ export default function CopperAgeBuildingPanels({
       Math.ceil((Math.max(1, offerResQty) * offerUnitBulk) / (UNITS.caravan?.carryCapacity ?? 150)),
     );
     const freeCaravans = freeUnits?.caravan ?? 0;
+    const ownedOfferQty = getOwnedAssetQty(offerResId);
+    const postOfferAnimals = isLiveAnimalResourceId(offerResId)
+      ? {
+          ...(state.animals ?? {}),
+          [offerResId]: Math.max(0, (state.animals?.[offerResId] ?? 0) - offerResQty),
+        }
+      : (state.animals ?? {});
+    const needsSellerAnimalSpace = isLiveAnimalResourceId(requestResId);
+    const hasSellerAnimalSpace =
+      !needsSellerAnimalSpace ||
+      getAnimalHousingRemainingForSpecies(requestResId, postOfferAnimals, state.buildings) >=
+        requestResQty;
     const validOffer =
       regionalEnabled &&
       !isAbandoned &&
       offerResId !== requestResId &&
       offerResQty > 0 &&
       requestResQty > 0 &&
-      (state.inventory[offerResId] ?? 0) >= offerResQty &&
+      ownedOfferQty >= offerResQty &&
+      hasSellerAnimalSpace &&
       freeCaravans >= caravansNeeded;
 
     return (
@@ -746,7 +769,7 @@ export default function CopperAgeBuildingPanels({
               onChange={(e) => setTradeGiveId(e.target.value)}
               className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-slate-100"
             >
-              {tradeableIds.map((id) => (
+              {localBarterIds.map((id) => (
                 <option key={id} value={id}>
                   Give {RESOURCES[id].name} ({state.inventory[id] ?? 0})
                 </option>
@@ -758,7 +781,7 @@ export default function CopperAgeBuildingPanels({
               onChange={(e) => setTradeReceiveId(e.target.value)}
               className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-slate-100"
             >
-              {tradeableIds.map((id) => (
+              {localBarterIds.map((id) => (
                 <option key={id} value={id}>
                   Get {RESOURCES[id].name}
                 </option>
@@ -808,9 +831,9 @@ export default function CopperAgeBuildingPanels({
                   onChange={(e) => setOfferResId(e.target.value)}
                   className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-slate-100"
                 >
-                  {tradeableIds.map((id) => (
+                  {regionalTradeableIds.map((id) => (
                     <option key={id} value={id}>
-                      Offer {RESOURCES[id].name} ({state.inventory[id] ?? 0})
+                      Offer {RESOURCES[id].name} ({getOwnedAssetQty(id)})
                     </option>
                   ))}
                 </select>
@@ -829,7 +852,7 @@ export default function CopperAgeBuildingPanels({
                   onChange={(e) => setRequestResId(e.target.value)}
                   className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-slate-100"
                 >
-                  {tradeableIds.map((id) => (
+                  {regionalTradeableIds.map((id) => (
                     <option key={id} value={id}>
                       Want {RESOURCES[id].name}
                     </option>
@@ -851,6 +874,12 @@ export default function CopperAgeBuildingPanels({
                   Create Offer
                 </button>
               </div>
+              {!hasSellerAnimalSpace && (
+                <p className="text-[10px] text-rose-400">
+                  Needs free Pen/Stables housing slots to receive {requestResQty}{' '}
+                  {RESOURCES[requestResId]?.name ?? requestResId}.
+                </p>
+              )}
             </div>
 
             <div className="space-y-1.5">
@@ -862,11 +891,28 @@ export default function CopperAgeBuildingPanels({
                   .filter((o) => o.status !== 'completed')
                   .map((offer) => {
                     const isOwn = `${offer.sellerCoords.x},${offer.sellerCoords.y}` === state.spawnKey;
+                    const postPayAnimals = isLiveAnimalResourceId(offer.requestId)
+                      ? {
+                          ...(state.animals ?? {}),
+                          [offer.requestId]: Math.max(
+                            0,
+                            (state.animals?.[offer.requestId] ?? 0) - offer.requestQty,
+                          ),
+                        }
+                      : (state.animals ?? {});
+                    const hasBuyerAnimalSpace =
+                      !isLiveAnimalResourceId(offer.offerId) ||
+                      getAnimalHousingRemainingForSpecies(
+                        offer.offerId,
+                        postPayAnimals,
+                        state.buildings,
+                      ) >= offer.offerQty;
                     const canAccept =
                       !isOwn &&
                       offer.status === 'open' &&
                       !isAbandoned &&
-                      (state.inventory[offer.requestId] ?? 0) >= offer.requestQty;
+                      getOwnedAssetQty(offer.requestId) >= offer.requestQty &&
+                      hasBuyerAnimalSpace;
                     const offerName = RESOURCES[offer.offerId]?.name ?? offer.offerId;
                     const reqName = RESOURCES[offer.requestId]?.name ?? offer.requestId;
                     const phaseLabel =
@@ -898,14 +944,19 @@ export default function CopperAgeBuildingPanels({
                           </button>
                         )}
                         {offer.status === 'open' && !isOwn && (
-                          <button
-                            type="button"
-                            disabled={!canAccept}
-                            onClick={() => village.acceptMarketOffer(offer.id)}
-                            className="rounded bg-emerald-600 px-2.5 py-1 font-semibold text-white hover:bg-emerald-500 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500"
-                          >
-                            Accept Offer
-                          </button>
+                          <div className="flex flex-col items-end gap-0.5">
+                            <button
+                              type="button"
+                              disabled={!canAccept}
+                              onClick={() => village.acceptMarketOffer(offer.id)}
+                              className="rounded bg-emerald-600 px-2.5 py-1 font-semibold text-white hover:bg-emerald-500 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500"
+                            >
+                              Accept Offer
+                            </button>
+                            {!hasBuyerAnimalSpace && (
+                              <span className="text-[10px] text-rose-400">Needs Pen/Stables space</span>
+                            )}
+                          </div>
                         )}
                       </div>
                     );

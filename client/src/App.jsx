@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { BrowserRouter, Route, Routes } from 'react-router';
 import {
   BUILDING_DEGRADATION_GRACE_DAYS,
+  BUILDINGS,
   DEFAULT_CONTINENT_SIZE,
   DEFAULT_TERRITORY_SIZE,
   RESOURCES,
@@ -306,6 +307,8 @@ function PlayableVillageWorkspace({
 
   const [selectedBuildingId, setSelectedBuildingId] = useState(null);
   const [tileMenu, setTileMenu] = useState(null);
+  const [selectedBuildTier, setSelectedBuildTier] = useState(null);
+  const [hoveredBuildPreview, setHoveredBuildPreview] = useState(null);
   const [continentMenuTile, setContinentMenuTile] = useState(null);
   const [activeMapView, setActiveMapView] = useState('territory');
   const [activeHudModal, setActiveHudModal] = useState(null);
@@ -320,8 +323,27 @@ function PlayableVillageWorkspace({
     ? (village.state.buildings.find((b) => b.x === tileMenu.x && b.y === tileMenu.y) ?? null)
     : null;
   const menuBuildingOptions = tileMenu
-    ? village.evaluateBuildingOptions(tileMenu.x, tileMenu.y)
+    ? village.evaluateBuildingOptions(tileMenu.x, tileMenu.y, selectedBuildTier)
     : [];
+  const activeAoePreview = hoveredBuildPreview
+    ? hoveredBuildPreview
+    : buildingOnMenuTile && BUILDINGS[buildingOnMenuTile.buildingId]?.aoeByTier
+      ? {
+          buildingId: buildingOnMenuTile.buildingId,
+          tier: buildingOnMenuTile.tier ?? BUILDINGS[buildingOnMenuTile.buildingId].tier,
+          x: buildingOnMenuTile.x,
+          y: buildingOnMenuTile.y,
+          mode: 'existing',
+        }
+      : selectedBuilding && BUILDINGS[selectedBuilding.buildingId]?.aoeByTier
+        ? {
+            buildingId: selectedBuilding.buildingId,
+            tier: selectedBuilding.tier ?? BUILDINGS[selectedBuilding.buildingId].tier,
+            x: selectedBuilding.x,
+            y: selectedBuilding.y,
+            mode: 'existing',
+          }
+        : null;
   const menuIsExplored = tileMenu
     ? village.territoryFogMask[tileMenu.y * territory.size + tileMenu.x] === 1
     : false;
@@ -348,6 +370,8 @@ function PlayableVillageWorkspace({
           onResetVillage={() => {
             setSelectedBuildingId(null);
             setTileMenu(null);
+            setSelectedBuildTier(null);
+            setHoveredBuildPreview(null);
             setActiveHudModal(null);
             village.resetVillage();
           }}
@@ -367,6 +391,8 @@ function PlayableVillageWorkspace({
               ? () => {
                   setSelectedBuildingId(null);
                   setTileMenu(null);
+                  setSelectedBuildTier(null);
+                  setHoveredBuildPreview(null);
                   setActiveHudModal(null);
                   onStartNewVillage(spawnTile);
                 }
@@ -393,11 +419,18 @@ function PlayableVillageWorkspace({
               tileDetails={village.state.tileDetails}
               activeTasks={village.state.tasks.filter((t) => typeof t.x === 'number')}
               selectedTileCoords={tileMenu ? { x: tileMenu.x, y: tileMenu.y } : null}
+              aoePreview={activeAoePreview}
               onHoverSubTile={onHoverSubTile}
               onSelectBuilding={(b) => setSelectedBuildingId(b.instanceId)}
-              onOpenTileMenu={(payload) => setTileMenu(payload)}
+              onOpenTileMenu={(payload) => {
+                setSelectedBuildTier(null);
+                setHoveredBuildPreview(null);
+                setTileMenu(payload);
+              }}
               onSwitchToContinent={() => {
                 setTileMenu(null);
+                setSelectedBuildTier(null);
+                setHoveredBuildPreview(null);
                 setActiveMapView('continent');
               }}
             />
@@ -450,12 +483,24 @@ function PlayableVillageWorkspace({
           isExplored={menuIsExplored}
           isAbandoned={Boolean(village.state.isAbandoned)}
           prospectionReport={menuProspectionReport}
-          onClose={() => setTileMenu(null)}
+          selectedBuildTier={selectedBuildTier}
+          onSelectBuildTier={setSelectedBuildTier}
+          onHoverBuildPreview={setHoveredBuildPreview}
+          onClose={() => {
+            setTileMenu(null);
+            setSelectedBuildTier(null);
+            setHoveredBuildPreview(null);
+          }}
           onDispatchAction={(action, units) =>
             village.dispatchTileAction({ action, x: tileMenu.x, y: tileMenu.y, units })
           }
-          onBuildBuilding={(buildingId) =>
-            village.startBuildBuilding({ buildingId, x: tileMenu.x, y: tileMenu.y })
+          onBuildBuilding={(buildingId, targetTier = null) =>
+            village.startBuildBuilding({
+              buildingId,
+              x: tileMenu.x,
+              y: tileMenu.y,
+              targetTier,
+            })
           }
           onProspect={() => village.prospectTile({ x: tileMenu.x, y: tileMenu.y })}
           onOpenBuilding={(b) => setSelectedBuildingId(b.instanceId)}

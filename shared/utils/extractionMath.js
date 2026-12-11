@@ -8,17 +8,28 @@
  */
 
 import { BUILDINGS, getBuildingTierConfig } from '../config/buildings.js';
-import { EXTRACTION_BALANCE } from '../config/gameBalance.js';
+import { LIVESTOCK, ORCHARD_TREES } from '../config/farming.js';
+import { EXTRACTION_BALANCE, TIMBER_FOREST_DISCOVERY_BALANCE } from '../config/gameBalance.js';
 import { RESOURCES } from '../config/resources.js';
 import { REAL_MS_PER_INGAME_DAY } from '../config/worldConstants.js';
+import { createPrng, hashCoords } from '../generators/prng.js';
 import { TERRITORY_FOREST_THRESHOLD } from '../generators/territoryGenerator.js';
+import {
+  ANIMAL_PEN_SPECIES,
+  STABLES_SPECIES,
+  getAnimalHousingStatus,
+} from './farmingAndBreedingMath.js';
 import {
   calculateStorageCapacity,
   calculateStorageUsed,
   calculateTierLevelValue,
   getBestUnlockedTool,
 } from './stoneAgeMath.js';
-import { getExtractionAoeTileCount, getTileMaskCoords } from './tileMasks.js';
+import {
+  getExtractionAoeTileCount,
+  getTileMaskCoords,
+  getWatchtowerMaskTileCount,
+} from './tileMasks.js';
 
 /** Canonical ore resource ID produced by Mines for each geological ore layer. */
 export function resolveMinedOreResourceId(oreId) {
@@ -535,4 +546,181 @@ export function advanceContinuousProduction({
     tileDetails: nextTileDetails,
     productionCarry: nextCarry,
   };
+}
+
+/**
+ * Resolves the radial AoE footprint and eligible target tiles for any extraction or defense
+ * building (`timber_camp`, `mine`, `quarry`, `clay_pit`, `watchtower`) at `(x, y)`.
+ *
+ * @param {object} params
+ * @param {string} params.buildingId
+ * @param {number} [params.tier]
+ * @param {number} params.x
+ * @param {number} params.y
+ * @param {object | null} params.territory
+ * @returns {{ buildingId: string, tier: number, tileCount: number, coords: Array<{ x: number, y: number }>, eligibleKeys: Set<string> } | null}
+ */
+export function getBuildingAoePreview({ buildingId, tier, x, y, territory }) {
+  const def = BUILDINGS[buildingId];
+  if (!def?.aoeByTier || !territory?.tiles) return null;
+
+  const size = territory.size ?? 25;
+  const resolvedTier = Math.min(def.maxTier ?? 5, Math.max(def.tier ?? 1, Number(tier) || def.tier || 1));
+  const tileCount =
+    def.aoeByTier[resolvedTier] ??
+    (buildingId === 'watchtower'
+      ? getWatchtowerMaskTileCount(resolvedTier)
+      : getExtractionAoeTileCount(resolvedTier));
+  const coords = getTileMaskCoords(x, y, tileCount, size);
+  const eligibleKeys = new Set();
+
+  for (const pt of coords) {
+    const tile = territory.tiles[pt.y * size + pt.x];
+    if (!tile) continue;
+    if (buildingId === 'watchtower') {
+      eligibleKeys.add(`${pt.x},${pt.y}`);
+    } else if (!tile.isWater) {
+      if (buildingId === 'timber_camp') {
+        if ((tile.forestDensity ?? 0) >= TERRITORY_FOREST_THRESHOLD) {
+          eligibleKeys.add(`${pt.x},${pt.y}`);
+        }
+      } else if (tile.buildable) {
+        eligibleKeys.add(`${pt.x},${pt.y}`);
+      }
+    }
+  }
+
+  return { buildingId, tier: resolvedTier, tileCount, coords, eligibleKeys };
+}
+
+function pickWeightedEntry(entries, rng) {
+  const totalWeight = entries.reduce((sum, e) => sum + Math.max(0, e.weight), 0);
+  if (totalWeight <= 0) return entries[0]?.value ?? null;
+  let cursor = rng() * totalWeight;
+  for (const entry of entries) {
+    const w = Math.max(0, entry.weight);
+    if (cursor < w) return entry.value;
+    cursor -= w;
+  }
+  return entries[entries.length - 1]?.value ?? null;
+}
+
+/**
+ * Rolls deterministic daily passive forest discoveries across active Timber Camps with
+ * non-depleted forest deposits in AoE (biome saplings, queen bees, live animals, or predator loot).
+ * Predator encounters (`wolf` / `bear`) yield meat, pelts, and bones with zero worker casualties.
+ *
+ * @param {object} params
+ * @returns {{
+ *   inventoryLoot: Record<string, number>,
+ *   capturedAnimals: Record<string, number>,
+ *   events: string[],
+ * }} Aggregated daily forest finds and activity logs.
+ */
+export function rollDailyTimberForestDiscoveries({
+  buildings = [],
+  territory = null,
+  tileDetails = {},
+  animals = {},
+  unlockedTechs = [],
+  seed = 'obelisk',
+  dayIndex = 0,
+}) {
+  const inventoryLoot = {};
+  const capturedAnimals = {};
+  const events = [];
+  if (!territory?.tiles) return { inventoryLoot, capturedAnimals, events };
+
+  const runningAnimals = { ...(animals ?? {}) };
+  const unlockedSet = new Set(unlockedTechs ?? []);
+  const weights = TIMBER_FOREST_DISCOVERY_BALANCE.categoryWeights;
+  const biome = territory.biome ?? null;
+
+  const biomeSaplings = Object.values(ORCHARD_TREES)
+    .filter((tree) => !biome || tree.biomes.includes(biome))
+    .map((tree) => tree.saplingItemId);
+  const saplingPool = biomeSaplings.length > 0 ? biomeSaplings : ['sapling'];
+
+  for (const bld of buildings ?? []) {
+    if (bld.buildingId !== 'timber_camp' || (bld.status && bld.status !== 'active')) continue;
+    if ((bld.condition ?? 100) <= 0) continue;
+
+    const aoeEntries = getExtractionAoeTiles(bld, territory);
+    let totalForestLeft = 0;
+    for (const entry of aoeEntries) {
+      const detail = initializeTileDeposit('timber_camp', entry.tile, tileDetails[entry.key] ?? {});
+      totalForestLeft += Math.max(0, detail.forestLeft ?? 0);
+    }
+    if (totalForestLeft <= 0) continue;
+
+    const rng = createPrng(hashCoords(seed, bld.x * 131 + bld.y, dayIndex * 37 + 911));
+    const tier = bld.tier ?? BUILDINGS.timber_camp.tier ?? 2;
+    const chance = TIMBER_FOREST_DISCOVERY_BALANCE.dailyChanceByTier[tier] ?? 0.06;
+    if (rng() >= chance) continue;
+
+    const housing = getAnimalHousingStatus(runningAnimals, buildings);
+    const eligibleSpecies = [];
+    if (housing.stablesUsed < housing.stablesCap) eligibleSpecies.push(...STABLES_SPECIES);
+    if (housing.penUsed < housing.penCap) eligibleSpecies.push(...ANIMAL_PEN_SPECIES);
+
+    const categoryPool = [
+      { value: 'sapling', weight: weights.sapling ?? 38 },
+      { value: 'predator', weight: weights.predator ?? 27 },
+    ];
+    if (eligibleSpecies.length > 0) {
+      categoryPool.push({ value: 'animal', weight: weights.animal ?? 23 });
+    }
+    if (unlockedSet.has('stone_hoe')) {
+      categoryPool.push({ value: 'queen_bee', weight: weights.queen_bee ?? 12 });
+    }
+
+    const pickedCategory = pickWeightedEntry(categoryPool, rng);
+
+    if (pickedCategory === 'sapling') {
+      const saplingId = saplingPool[Math.floor(rng() * saplingPool.length)] ?? 'sapling';
+      inventoryLoot[saplingId] = (inventoryLoot[saplingId] ?? 0) + 1;
+      events.push(
+        `Timber Camp (${bld.x}, ${bld.y}) found 1 ${RESOURCES[saplingId]?.name ?? saplingId}.`,
+      );
+    } else if (pickedCategory === 'queen_bee') {
+      inventoryLoot.queen_bee = (inventoryLoot.queen_bee ?? 0) + 1;
+      events.push(`Timber Camp (${bld.x}, ${bld.y}) captured 1 Queen Bee.`);
+    } else if (pickedCategory === 'predator') {
+      const pWeights = TIMBER_FOREST_DISCOVERY_BALANCE.predatorWeights;
+      const predKind = pickWeightedEntry(
+        [
+          { value: 'wolf', weight: pWeights.wolf ?? 70 },
+          { value: 'bear', weight: pWeights.bear ?? 30 },
+        ],
+        rng,
+      );
+      const loot = TIMBER_FOREST_DISCOVERY_BALANCE.predatorLoot[predKind] ?? {
+        meat: 2,
+        pelts: 1,
+        bones: 1,
+      };
+      for (const [itemId, qty] of Object.entries(loot)) {
+        if (qty > 0) inventoryLoot[itemId] = (inventoryLoot[itemId] ?? 0) + qty;
+      }
+      const label = predKind === 'bear' ? 'Bear' : 'Wolf';
+      events.push(
+        `Timber Camp (${bld.x}, ${bld.y}) drove off a ${label} (+${loot.meat} Meat, +${loot.pelts} Pelts, +${loot.bones} Bones).`,
+      );
+    } else if (pickedCategory === 'animal' && eligibleSpecies.length > 0) {
+      const animalEntries = eligibleSpecies.map((id) => ({
+        value: id,
+        weight: LIVESTOCK[id]?.captureWeight ?? 20,
+      }));
+      const pickedSpecies = pickWeightedEntry(animalEntries, rng);
+      if (pickedSpecies) {
+        runningAnimals[pickedSpecies] = (runningAnimals[pickedSpecies] ?? 0) + 1;
+        capturedAnimals[pickedSpecies] = (capturedAnimals[pickedSpecies] ?? 0) + 1;
+        events.push(
+          `Timber Camp (${bld.x}, ${bld.y}) trapped 1 wild ${LIVESTOCK[pickedSpecies]?.name ?? pickedSpecies}.`,
+        );
+      }
+    }
+  }
+
+  return { inventoryLoot, capturedAnimals, events };
 }

@@ -290,6 +290,30 @@ export const CLIMATE_EVENTS_BALANCE = Object.freeze({
   ]),
 });
 
+/** Daily passive forest-discovery drops rolled per active Timber Camp (zero casualties on predators). */
+export const TIMBER_FOREST_DISCOVERY_BALANCE = Object.freeze({
+  dailyChanceByTier: Object.freeze({
+    2: 0.06,
+    3: 0.1,
+    4: 0.14,
+    5: 0.18,
+  }),
+  categoryWeights: Object.freeze({
+    sapling: 38,
+    predator: 27,
+    animal: 23,
+    queen_bee: 12,
+  }),
+  predatorWeights: Object.freeze({
+    wolf: 70,
+    bear: 30,
+  }),
+  predatorLoot: Object.freeze({
+    wolf: Object.freeze({ meat: 2, pelts: 1, bones: 1 }),
+    bear: Object.freeze({ meat: 4, pelts: 2, bones: 2 }),
+  }),
+});
+
 /** Master frozen balance registry. */
 export const GAME_BALANCE = Object.freeze({
   SAVE_STORAGE_VERSION,
@@ -299,6 +323,7 @@ export const GAME_BALANCE = Object.freeze({
   CITY_ZONE_TILES,
   WATCHTOWER_AOE_TILES,
   EXTRACTION_AOE_TILES,
+  TIMBER_FOREST_DISCOVERY: TIMBER_FOREST_DISCOVERY_BALANCE,
   CAPITAL_PROMOTION: CAPITAL_PROMOTION_BALANCE,
   EXTRACTION: EXTRACTION_BALANCE,
   SEASONS_GATHER: SEASONS_GATHER_BALANCE,
