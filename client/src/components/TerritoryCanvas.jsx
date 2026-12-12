@@ -33,6 +33,7 @@ const AOE_OVERLAY_STYLES = {
   quarry: { fill: 'rgba(148, 163, 184, 0.26)', stroke: '#e2e8f0' },
   mine: { fill: 'rgba(245, 158, 11, 0.24)', stroke: '#fbbf24' },
   clay_pit: { fill: 'rgba(249, 115, 22, 0.24)', stroke: '#fb923c' },
+  farm: { fill: 'rgba(132, 204, 22, 0.20)', stroke: '#a3e635' },
   watchtower: { fill: 'rgba(56, 189, 248, 0.22)', stroke: '#38bdf8' },
 };
 

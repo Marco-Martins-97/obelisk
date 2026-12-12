@@ -279,6 +279,7 @@ function PlayableVillageWorkspace({
   onRecallSupportFromTarget = null,
   onSendBackSupportToOrigin = null,
   onStartNewVillage = null,
+  onReviveVillage = null,
   topControls = null,
 }) {
   const isOnline = mode === 'online';
@@ -398,6 +399,7 @@ function PlayableVillageWorkspace({
                 }
               : null
           }
+          onReviveVillage={!isOnline ? () => onReviveVillage?.(village) : null}
         />
       </div>
 
@@ -920,6 +922,17 @@ function SandboxPage() {
     setSelectedCoords(null);
   };
 
+  const handleReviveVillage = (village) => {
+    village.reviveVillage?.();
+    const nextAbandoned = abandonedVillages.filter(
+      (c) => !(c.x === activeCoords.x && c.y === activeCoords.y),
+    );
+    if (nextAbandoned.length !== abandonedVillages.length) {
+      saveAbandonedVillages(sandboxAbandonedKey, nextAbandoned);
+      setAbandonedMap((prev) => ({ ...prev, [sandboxAbandonedKey]: nextAbandoned }));
+    }
+  };
+
   const controls = (village) => (
     <MapControls
       seed={config.seed}
@@ -955,6 +968,11 @@ function SandboxPage() {
       onGrantResource={village.grantSandboxResource}
       testMode={Boolean(village.state.testMode)}
       onToggleTestMode={village.setTestMode}
+      isAbandoned={Boolean(village.state.isAbandoned)}
+      onReviveVillage={() => handleReviveVillage(village)}
+      onTriggerClimateEvent={village.triggerSandboxClimateEvent}
+      onClearClimateEvents={village.clearSandboxClimateEvents}
+      activeForcedClimateCount={(village.state.forcedClimateEvents ?? []).length}
     />
   );
 
@@ -990,6 +1008,7 @@ function SandboxPage() {
       onRecallSupportFromTarget={transferCallbacks.onRecallSupportFromTarget}
       onSendBackSupportToOrigin={transferCallbacks.onSendBackSupportToOrigin}
       onStartNewVillage={handleStartNewVillage}
+      onReviveVillage={handleReviveVillage}
       topControls={controls}
     />
   );

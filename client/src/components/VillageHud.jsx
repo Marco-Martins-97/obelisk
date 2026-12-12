@@ -111,6 +111,7 @@ export function VillageHeaderBar({
   onOpenBuilding,
   onOpenModal,
   onStartNewVillage = null,
+  onReviveVillage = null,
 }) {
   const {
     state,
@@ -303,15 +304,26 @@ export function VillageHeaderBar({
             <strong>Abandoned Village:</strong> Settlement collapsed after prolonged deprivation or
             structural decay.
           </span>
-          {onStartNewVillage && (
-            <button
-              type="button"
-              onClick={onStartNewVillage}
-              className="rounded bg-amber-500 px-2.5 py-1 font-semibold text-slate-950 hover:bg-amber-400"
-            >
-              Start New Village
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {onReviveVillage && (
+              <button
+                type="button"
+                onClick={onReviveVillage}
+                className="rounded bg-emerald-500 px-2.5 py-1 font-semibold text-slate-950 hover:bg-emerald-400"
+              >
+                Revive Village
+              </button>
+            )}
+            {onStartNewVillage && (
+              <button
+                type="button"
+                onClick={onStartNewVillage}
+                className="rounded bg-amber-500 px-2.5 py-1 font-semibold text-slate-950 hover:bg-amber-400"
+              >
+                Start New Village
+              </button>
+            )}
+          </div>
         </div>
       )}
     </section>
@@ -825,7 +837,33 @@ export function StockpileModal({ isOpen, village, onClose }) {
                 {activeRes?.name ?? contextItemId} ({activeItemQty})
               </div>
 
-              <div className="flex items-center gap-1.5 font-mono text-[11px]">
+              <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px]">
+                {contextItemId === 'water_barrel' && village.unpackWaterBarrelsAction && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={
+                        Boolean(state.isAbandoned) ||
+                        (state.water ?? 0) >= (village.waterCapacity ?? 0)
+                      }
+                      onClick={() => village.unpackWaterBarrelsAction(1)}
+                      className="rounded bg-sky-500 px-2 py-1 font-sans font-semibold text-slate-950 hover:bg-sky-400 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500"
+                    >
+                      Empty 1 (+100 Jars)
+                    </button>
+                    <button
+                      type="button"
+                      disabled={
+                        Boolean(state.isAbandoned) ||
+                        (state.water ?? 0) >= (village.waterCapacity ?? 0)
+                      }
+                      onClick={() => village.unpackWaterBarrelsAction('fill')}
+                      className="rounded border border-sky-600/70 bg-sky-950/60 px-2 py-1 font-sans font-semibold text-sky-200 hover:bg-sky-900/70 disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      Fill Cistern
+                    </button>
+                  </>
+                )}
                 <input
                   type="number"
                   min={1}

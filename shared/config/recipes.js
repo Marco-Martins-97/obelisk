@@ -5,8 +5,9 @@
  * - `firepit`: Food, salt, milling, pressing, baking, smoking, and preserves
  * - `kiln`: Non-metal firing (Charcoal, Bricks, Lime Mortar, Tar, Glass)
  * - `foundry`: All metal & Mythic Steel smelting
- * - `workshop`: Non-food materials (Bone Meal, Planks, Leather, Rope)
+ * - `workshop`: Non-food materials (Bone Meal, Planks, Leather, Rope, Water Barrels)
  */
+import { WATER_BARREL_BALANCE } from './gameBalance.js';
 
 /**
  * Normalizes a crafting recipe template with building association and Age trigger.
@@ -794,6 +795,19 @@ export const RECIPES = Object.freeze({
     primaryOutputId: 'rope',
     craftTimeHours: 0.8,
     description: 'Twist Straw stalks into utility Rope.',
+  }),
+  fill_water_barrel: createRecipe({
+    id: 'fill_water_barrel',
+    name: 'Fill Water Barrel',
+    age: 'copper',
+    buildingId: 'workshop',
+    minBuildingTier: 2,
+    inputs: { planks: WATER_BARREL_BALANCE.planksCost },
+    waterCostBowls: WATER_BARREL_BALANCE.waterPerBarrel,
+    outputs: { water_barrel: 1 },
+    primaryOutputId: 'water_barrel',
+    craftTimeHours: 0.4,
+    description: `Seal ${WATER_BARREL_BALANCE.waterPerBarrel} Water Jars inside a Wooden Barrel for inter-territory trade or convoys.`,
   }),
 });
 

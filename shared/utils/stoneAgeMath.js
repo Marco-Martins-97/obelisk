@@ -9,6 +9,7 @@ import { BUILDINGS, getBuildingTierConfig, getBuildingWorkersRequired } from '..
 import {
   BUILDING_SCALING_BALANCE,
   CAPITAL_PROMOTION_BALANCE,
+  CRAFT_LINES_BY_TIER,
   SEASONS_GATHER_BALANCE,
   SPEED_BALANCE,
 } from '../config/gameBalance.js';
@@ -1332,6 +1333,23 @@ export function canBuildOrUpgradeBuilding({
   }
 
   return { allowed: true, reason: null, spawnTier: effectiveTier, spawnDisplayTier };
+}
+
+/**
+ * Resolves how many parallel craft lanes a building operates (`1` T1–T3, `2` Iron T4, `3` Steel T5).
+ * Training-only structures (`barracks`, `market`, `port`) remain `1` sequential line.
+ *
+ * @param {string} buildingId - Building template identifier.
+ * @param {number} [buildingTier=1] - Current building Tier (`1..5`).
+ * @returns {number} Parallel craft processing line count (`1 | 2 | 3`).
+ */
+export function getBuildingCraftLines(buildingId, buildingTier = 1) {
+  const def = BUILDINGS[buildingId];
+  if (!def?.craftsRecipes || def.craftsRecipes.length === 0) {
+    return 1;
+  }
+  const tier = Math.max(1, Math.min(5, Math.floor(Number(buildingTier) || 1)));
+  return CRAFT_LINES_BY_TIER[tier] ?? 1;
 }
 
 /**

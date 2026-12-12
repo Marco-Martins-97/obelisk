@@ -11,6 +11,61 @@ import { CLIMATE_EVENTS_BALANCE } from '../config/gameBalance.js';
 import { DAYS_PER_SEASON, SEASON_NAMES } from '../config/worldConstants.js';
 import { createPrng, hashSeed } from '../generators/prng.js';
 
+/** Flat immutable list of all Continental & Regional climate event templates. */
+export const ALL_CLIMATE_EVENT_DEFS = Object.freeze([
+  ...CLIMATE_EVENTS_BALANCE.continental,
+  ...CLIMATE_EVENTS_BALANCE.regional,
+]);
+
+/**
+ * Creates a Sandbox-triggered climate event instance (either specific `eventId` or deterministic `'random'`).
+ * Regional events automatically center on `coords` so their effects apply immediately to the village.
+ *
+ * @param {object} [params]
+ * @returns {object | null} Climate event record compatible with `getActiveClimateEvents`.
+ */
+export function createSandboxClimateEvent({
+  eventId = 'random',
+  dayIndex = 0,
+  coords = { x: 50, y: 50 },
+  seed = 'obelisk-alpha',
+  seq = 0,
+} = {}) {
+  const cleanDay = Math.max(0, Math.floor(Number(dayIndex) || 0));
+  const totalSeasons = Math.floor(cleanDay / DAYS_PER_SEASON);
+  const season = SEASON_NAMES[totalSeasons % SEASON_NAMES.length];
+  const rng = createPrng(hashSeed(`${String(seed)}:sandbox_climate:${cleanDay}:${seq}`));
+
+  const def =
+    eventId === 'random'
+      ? ALL_CLIMATE_EVENT_DEFS[Math.floor(rng() * ALL_CLIMATE_EVENT_DEFS.length)]
+      : ALL_CLIMATE_EVENT_DEFS.find((ev) => ev.id === eventId);
+  if (!def) return null;
+
+  const span = Math.max(0, def.maxDurationDays - def.minDurationDays);
+  const dur = def.minDurationDays + Math.floor(rng() * (span + 1));
+  const rSpan = Math.max(0, (def.maxRadiusTiles ?? 10) - (def.minRadiusTiles ?? 6));
+  const radiusTiles =
+    def.scope === 'regional'
+      ? (def.minRadiusTiles ?? 6) + Math.floor(rng() * (rSpan + 1))
+      : undefined;
+
+  return {
+    id: def.id,
+    name: def.name,
+    scope: def.scope,
+    season,
+    startDay: cleanDay,
+    endDay: cleanDay + dur - 1,
+    ...(def.scope === 'regional'
+      ? { epicenter: { x: coords?.x ?? 50, y: coords?.y ?? 50 }, radiusTiles }
+      : {}),
+    effects: def.effects,
+    description: def.description,
+    isForced: true,
+  };
+}
+
 /**
  * Computes active Continental and Regional climate events for a given world `seed` and `dayIndex` (0-based).
  *
@@ -18,6 +73,7 @@ import { createPrng, hashSeed } from '../generators/prng.js';
  * @param {string | number} [params.seed='obelisk-alpha']
  * @param {number} [params.dayIndex=0] - 0-based simulation day index (`Math.floor(virtualTimeMs / REAL_MS_PER_INGAME_DAY)`).
  * @param {number} [params.continentSize=100]
+ * @param {Array<object>} [params.forcedEvents=[]] - Optional Sandbox-triggered events active over `[startDay..endDay]`.
  * @returns {Array<{
  *   id: string,
  *   name: string,
@@ -35,6 +91,7 @@ export function getActiveClimateEvents({
   seed = 'obelisk-alpha',
   dayIndex = 0,
   continentSize = 100,
+  forcedEvents = [],
 } = {}) {
   const cleanDay = Math.max(0, Math.floor(Number(dayIndex) || 0));
   const totalSeasons = Math.floor(cleanDay / DAYS_PER_SEASON);
@@ -106,6 +163,13 @@ export function getActiveClimateEvents({
     }
   }
 
+  for (const forced of forcedEvents ?? []) {
+    if (!forced || cleanDay < (forced.startDay ?? 0) || cleanDay > (forced.endDay ?? -1)) continue;
+    if (!active.some((ev) => ev.id === forced.id)) {
+      active.push(forced);
+    }
+  }
+
   return active;
 }
 
@@ -136,8 +200,9 @@ export function getTerritoryClimateModifiers({
   dayIndex = 0,
   coords = { x: 0, y: 0 },
   continentSize = 100,
+  forcedEvents = [],
 } = {}) {
-  const events = getActiveClimateEvents({ seed, dayIndex, continentSize });
+  const events = getActiveClimateEvents({ seed, dayIndex, continentSize, forcedEvents });
   const affecting = events.filter((ev) => {
     if (ev.scope === 'continental') return true;
     if (!ev.epicenter || !ev.radiusTiles) return false;

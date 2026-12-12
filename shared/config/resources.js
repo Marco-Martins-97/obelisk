@@ -5,6 +5,8 @@
  * dynamic player inventories store `{ [resourceId]: count }` without schema migrations.
  */
 
+import { COMBAT_DIFFICULTY_BALANCE, WATER_BARREL_BALANCE } from './gameBalance.js';
+
 /** Linear bulk size scale from tiny (1) to large (5). */
 export const SIZE_CLASSES = Object.freeze({
   1: 'tiny',
@@ -47,6 +49,7 @@ export function createResource(config) {
     stackable: config.stackable ?? true,
     edible: Boolean(config.edible),
     foodValue: config.foodValue ?? 0,
+    waterValue: config.waterValue ?? 0,
     spoilRatePerDay,
     burnTimeSec: config.burnTimeSec ?? 0,
     description: config.description ?? '',
@@ -295,6 +298,15 @@ export const RESOURCES = Object.freeze({
     tier: 2,
     sizeClass: 2,
     description: 'Braided cordage from Flax or Straw for Ports, Ships, Windmills, and Bows.',
+  }),
+  water_barrel: createResource({
+    id: 'water_barrel',
+    name: 'Water Barrel',
+    age: 'copper',
+    tier: 2,
+    sizeClass: WATER_BARREL_BALANCE.sizeClass,
+    waterValue: WATER_BARREL_BALANCE.waterPerBarrel,
+    description: `Sealed wooden cask holding ${WATER_BARREL_BALANCE.waterPerBarrel} Water Jars for Regional Trade, Colony Convoys, and Cistern refills.`,
   }),
   manure: createResource({
     id: 'manure',
@@ -1146,20 +1158,20 @@ export const OBELISK_DEPTHS = Object.freeze({
   outer_ring: Object.freeze({
     id: 'outer_ring',
     name: 'Outer Ring',
-    guardianPower: 150,
+    guardianPower: COMBAT_DIFFICULTY_BALANCE.obeliskGuardianPower.outer_ring,
     blueprintItemId: 'obelisk_blueprint',
     blueprintDropChance: 0.5,
-    lootScale: 1,
+    lootScale: COMBAT_DIFFICULTY_BALANCE.obeliskLootScale.outer_ring,
     lootPool: Object.freeze(['nickel_ore', 'silver_ore', 'gold_ore', 'gems', 'steel_ingot']),
-    description: 'Collapsed outer colonnades guarded by ancient constructs (150 Power). Drops Obelisk Codex.',
+    description: `Collapsed outer colonnades guarded by ancient constructs (${COMBAT_DIFFICULTY_BALANCE.obeliskGuardianPower.outer_ring.toLocaleString()} Power). Drops Obelisk Codex.`,
   }),
   inner_sanctum: Object.freeze({
     id: 'inner_sanctum',
     name: 'Inner Sanctum',
-    guardianPower: 300,
+    guardianPower: COMBAT_DIFFICULTY_BALANCE.obeliskGuardianPower.inner_sanctum,
     blueprintItemId: 'obelisk_blueprint',
     blueprintDropChance: 0.45,
-    lootScale: 2,
+    lootScale: COMBAT_DIFFICULTY_BALANCE.obeliskLootScale.inner_sanctum,
     lootPool: Object.freeze([
       'nickel_ore',
       'gold_ore',
@@ -1167,15 +1179,15 @@ export const OBELISK_DEPTHS = Object.freeze({
       'steel_ingot',
       'black_steel_ingot',
     ]),
-    description: 'Trapped subterranean vault halls (300 Power). Drops Obelisk Codex and mythic ingots.',
+    description: `Trapped subterranean vault halls (${COMBAT_DIFFICULTY_BALANCE.obeliskGuardianPower.inner_sanctum.toLocaleString()} Power). Drops Obelisk Codex and mythic ingots.`,
   }),
   core: Object.freeze({
     id: 'core',
     name: 'Obelisk Core',
-    guardianPower: 500,
+    guardianPower: COMBAT_DIFFICULTY_BALANCE.obeliskGuardianPower.core,
     blueprintItemId: 'obelisk_blueprint',
     blueprintDropChance: 0.4,
-    lootScale: 3,
+    lootScale: COMBAT_DIFFICULTY_BALANCE.obeliskLootScale.core,
     lootPool: Object.freeze([
       'silver_ore',
       'gold_ore',
@@ -1184,7 +1196,7 @@ export const OBELISK_DEPTHS = Object.freeze({
       'black_steel_ingot',
       'red_steel_ingot',
     ]),
-    description: 'Heart of the lost ancient citadel (500 Power). Drops Obelisk Codex and massive treasure.',
+    description: `Heart of the lost ancient citadel (${COMBAT_DIFFICULTY_BALANCE.obeliskGuardianPower.core.toLocaleString()} Power). Drops Obelisk Codex and massive treasure.`,
   }),
 });
 

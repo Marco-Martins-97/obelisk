@@ -1,78 +1,54 @@
-# How to Play Obelisk (Stone, Copper & Bronze Age Guide)
+# How to Play Obelisk (Stone → Steel Age Guide)
 
-> **Desktop Browser Notice:** Obelisk is built for Desktop web browsers (left/right-click canvas actions, hover tooltips, scroll-wheel zoom). Mobile/phone touch browsers are not fully supported.
+> **Desktop Browser Notice:** Obelisk is built for Desktop web browsers (left/right-click canvas actions, hover AoE overlays, scroll-wheel zoom). Mobile/phone touch browsers are not fully supported.
 
-## 1. Starting Your Village
-You begin at **(12, 12)** inside your `25×25` Territory with:
-- **Main Village Hall (Lv 1, Stone Age):** Stores `250` bulk, `10` max pop (`0/10` used), and `10` water bowls (`5/10` starting water).
-- **Starter Stockpile (`60/250`):** `10` Sticks, `10` Pelts, `5` Small Stones, and `5` Berries (`5` stored food).
-- **Idle Settlement Safety:** While `Pop Used` is `0/10`, villagers consume `0` food and water per day. Daily consumption only starts once you train units or operate staffed buildings.
-
----
-
-## 2. Training, Dispensing Units & Dispatching Missions
-1. **Train & Dispense Units:** Left-click **Main Village Hall** (or click **Open Main Hall**) to train **Gatherers** (`5 km/h`, Free), **Hunters** (`6 km/h`, `1 Stick` -> `1 Stick + 1 Small Stone` after `Stone Tools`), and **Builders** (`4 km/h`, Free). Idle units can be freed anytime via **Dispense -1** in Main Hall or **`-1`** in the right-sidebar **Units** panel.
-2. **Send Squads or Mixed Teams:** Right-click any explored empty tile:
-   - **Gather:**
-     - *Fields:* Small Stones, Wild Roots, Straw.
-     - *Forest:* Sticks, Berries.
-     - *Water (River / Lake):* Clay and **Ore Nuggets** from non-flux/coal/salt veins (`copper`, `iron`, `tin`, `nickel`, `silver`, `gold`, `gems`).
-   - **Hunt:** *Forest* → Raw Meat, Pelts & Bones; *Fields* → Wild Grain; *Water* → Raw Fish.
-   - **Forest Predators:** Working in Forests carries a small chance of **Wolf** (`10%`) or **Bear** (`4%`) encounters — unescorted Gatherers risk losses, while Hunters slay predators for extra Meat, Bones, and Pelts.
-   - **Collect Water:** On Water tiles, Gatherers or Hunters bring back `1 jar` (`10` water bowls) per unit up to Main water capacity.
-   - **Team (>):** Mix Gatherers, Hunters, and Water haulers in one trip moving at the slowest member's speed.
-3. **Fog Exploration:** Returning teams/builders reveal a `3×3` box around that tile; exploring all `625` tiles unlocks the surrounding `3×3` Continent tiles.
+## 1. Starting Your Village (5-Building Cross)
+Every settlement begins at **(12, 12)** inside your `25×25` Territory with a **5-building cardinal starter cross**:
+- **Main Village Hall `(12, 12)`:** Village Age controller (`Stone → Copper → Bronze → Iron → Steel`), `Repair All`, `City Wall` builder, and `Capital Promotion` seat.
+- **Tent `(12, 11)`:** Scales Max Population (`10` at Stone T1 up to `2,200` per House tier base at Steel).
+- **Campfire Yard `(12, 13)`:** Trains villagers (`Gatherer`, `Hunter`, `Builder`, `Prospector`) and military squads (`Spearman`, `Swordsman`, `Archer`, `Cavalry`, `Knight`).
+- **Underground Pit `(11, 12)`:** Scales pooled bulk storage (`250` at T1 up to `300,000` tier base at Steel).
+- **Lined Water Pit `(13, 12)`:** Dedicated Cistern reservoir (`25` Water Jars at T1; starter reserve `10/25` Water Jars).
+- **Idle Settlement Safety:** While `Pop Used` is `0`, villagers consume `0` food and `0` water jars per day. Consumption only runs for active units and staffed T2+ buildings.
 
 ---
 
-## 3. Food, Water, Baskets, Vessels & Spoilage
-- **Daily Survival Rate:** Every in-game day (`4` real hours at `6×` Offline speed), `Pop Used` eats **`1 food + 1 water bowl` per pop**.
-- **Auto-Eating (`FEFO`) & Spoilage:** Edible inventory is consumed **fastest-spoiling first**, preserving leftover fractions in `foodCarry` while leftovers decay fractionally (`spoilageCarry`).
-- **Preservation & Storage Unlocks (`[Research] -> [Craft]`):**
-  - Build a **Firepit** (`4` Sticks, `3` Small Stones) to cook Meat/Fish, boil **Salt**, crush **Bone Meal** (`P`), burn **Wood Ash** (`K`), and research **Woven Baskets** -> craft `+15` general storage bulk each.
-  - Build a **Drying Rack** (`Stone Tools`) to dry or salt-cure rations (`1%/d` spoil).
-  - Build a **Clay Kiln** (`Stone Tools`) to burn Charcoal (`+Wood Ash`), craft **Clay Vessels** (`+10` water bowls & `+20` preserved food capacity at `0.7×` spoil), and smelt Ore/Nuggets (`via Ore` / `via Nuggets` under 1 `Craft` button) into Copper/Bronze Ingots.
+## 2. Units, Right-Click Menus & Exploration
+1. **Navigable Right-Click Menu (`TileActionMenu`):** Right-click any explored tile for the compact **Quick** bar (`Gather`, `Hunt`, `Collect Water` on water tiles, `Prospect Tile`), then click into **`Build →`** (`T1..T5` tier pills + category filters + 1-click build), **`Team →`** (mixed role squads), or **`Intel →`** (Prospection Reports). Left-clicking or right-clicking an existing building opens its compact actions (`Open`, `Repair`, `Upgrade`, `Advance Tier`, `Destroy`).
+2. **Gather & Hunt Yields:**
+   - *Fields:* Small Stones, Wild Roots, Straw, Wild Grain (`Hunt`).
+   - *Forest:* Sticks, Berries (`Gather`); Raw Meat, Pelts, Bones, Wild Livestock, and Queen Bees (`Hunt`). Watch for Wolf/Bear ambushes when sending unescorted Gatherers!
+   - *Water Tiles:* Clay, Ore Nuggets (`Gather` non-flux/coal/salt panning), Raw Fish (`Hunt`), and **`Collect Water`** (`10` Water Jars per hauler).
+3. **Fog Exploration:** Returning teams and Builders reveal a `3×3` border around their target tile; reaching `100%` Territory exploration (`625/625`) unlocks the surrounding `3×3` Continent ring.
 
 ---
 
-## 4. Starvation / Dehydration Debuffs & Recovery
-Running short on food or water triggers sequential daily debuffs:
-- **Day 1 — Hunger I:** `-10%` speed, gather/hunt success, and yield.
-- **Day 2 — Hunger II:** `-30%` efficiency penalty.
-- **Day 3 — Hunger III:** `-50%` efficiency penalty.
-- **Day 4 — Sickness:** `-80%` efficiency penalty.
-- **Day 5+ — Death:** `-80%` efficiency penalty **and `-10%` max population per day** (whole-unit casualties start from whichever unit type has the most population so no single role is unfairly erased, and never kill half-units). If max population hits `0`, the village becomes **Abandoned** (Click **Reset Save** to restart).
-- **Recovery:** Each fully fed and hydrated day restores **`+20%` efficiency** and **`+10%` max population**.
+## 3. Food, Water Jars, Spoilage & Structural Decay
+- **Daily Consumption:** Every in-game day (`4` real hours at `6×` Offline speed), active **`Pop Used`** consumes **`1 Food + 1 Water Jar` per pop**. Fastest-spoiling food is eaten first (`FEFO`), while uneaten food decays fractionally.
+- **Starvation / Dehydration:** Missing rations stack **Hunger I (`-10%`) → Hunger II (`-30%`) → Hunger III (`-50%`) → Sickness (`-80%`) → Death (`-10% maxPop/day`)**. Fed days recover `+20%` efficiency and `+10%` maxPop/day.
+- **Building Degradation & Defense:** New or repaired buildings get a `3`-day grace buffer before decaying **`1%/day`** (**`2%/day`** in Winter). Protect buildings inside your **City Wall** (`1 / 5 / 9 / 13 / 21 / 49` Capital tiles) or **Watchtower** auras (`9 / 13 / 21` tiles across T3–T5). Falling below `20%` average condition abandons the village.
 
 ---
 
-## 5. Building Material Roles & Copper Age Goal
-- **Basic Materials (`Sticks`, `Pelts`, `Straw`):** **Main Hall** upgrades (`+250` pooled storage, `+10` max pop, and `10 / 25 / 50` water bowls across Lv 1 / 2 / 3), **House** (`+10` max pop/lv), **Warehouse** (`+250` pooled storage/lv), and **Drying Rack**.
-- **Stone Buildings (`Small Stones` + `Clay`):** **Firepit** (cooks, boils salt, researches **Stone Tools**) and **Clay Kiln** (crafts **Charcoal** and smelts **`10` Copper Nuggets + `2` Charcoal → `1` Copper Ingot**, unlocking Copper Age).
+## 4. Copper → Steel Age Progression & Crafting Systems
+1. **1 Smithy & Tool Branches:** Build **1 Smithy** (`maxCount: 1`) to research Stone → Copper → Bronze → Iron → Steel tools, bows, shields, and armor.
+2. **Previous-Tier Building (`T1..T5`):** Inside **`Build`**, new structures default to your current Main Hall Tier, and the top **`T1..T5`** pill selector lets you place any earlier unlocked tier (such as `Workshop T2 Carpenter Bench` without planks before upgrading to `T3`) whenever you want cheaper builds.
+3. **Multi-Line Parallel Crafting (Iron T4 & Steel T5):** Crafting buildings (`Kitchen`, `Kiln`, `Foundry`, `Workshop`) process **1** craft at a time through Bronze (`T1–T3`), unlock **2 parallel lines** at Iron (`T4`), and **3 parallel lines** at Steel (`T5`), sharing one FIFO queue.
+4. **Contextual AoE & Pooled Extraction:** Hovering a placed **Mine**, **Timber Camp**, **Quarry**, **Clay Pit**, **Watchtower**, **Farmstead**, or a `Build` menu option previews its exact **Area of Effect** footprint on the Territory map (`1/5/9/13` extractors, `9/13/21` Watchtowers, `5/9/13/21` Farmsteads). Active non-depleted **Timber Camps** also make rare daily forest discoveries (biome orchard saplings, `Queen Bees`, wild livestock into free housing, and zero-casualty Wolf/Bear drops).
 
 ---
 
-## 6. Copper & Bronze Age Progression (Tier 2–3+)
-1. **Smithy, Workshop & Specialized Tools:** Once Main reaches Tier 2, build a **Smithy** (`8` Sticks, `6` Small Stones, `4` Clay, `2` Pelts) and research **`Stone Axe`**, **`Bone Pickaxe`**, **`Stone Hoe`**, **`Stone Spear`**, **`Stone Shovel`**, **`Stone Hammer`**, **`Stone Knife`**, and **`Stone Sickle`** — then upgrade to **Copper** tools (`Researched Technologies` move to a collapsible bottom dropdown). Researching **Copper Saw** unlocks the **Workshop** (`Planks`, `Leather`, `Rope`, `Leather Armor`, `Saddle`).
-2. **Prospecting & Continuous Production:** Train **Prospectors** (`0.2h`) at Main and right-click explored tiles (`Prospect Tile` → `View Prospection Report`) before placing **Mines**, **Timber Camps** (forest tiles), **Quarries**, **Clay Pits** (near water), and moisture-scaled **Wells**.
-3. **N/P/K Farming, Grain/Straw, Orchards & Animal Slaughter:** Build a **Farmstead** to guard Grain & Wild Roots and attach **Crop Fields** (plant in Spring; **Grain** harvests yield both **Grain** and **Straw**; restore **N** with **Manure**, **P** with **Bone Meal**, **K** with **Wood Ash**), **Orchards** (`Saplings`), and **Animal Pens** (Hunters capture Horses, Donkeys, Goats, Sheep, Chickens; click **`Kill -1`** to butcher Meat, Bones & Pelts).
-4. **Building Degradation, Dynamic City Walls, Watchtowers & Abandonment:** Buildings start with a `3`-day buffer before losing `2%/day` (`4%/day` in Winter). Internal **City Walls** protect the active Age-scaled City square (`Stone: 0`, `Copper: 1×1`, `Bronze: 3×3`, `Iron: 5×5`, `Steel: 7×7`) shown with a yellow area fill and tier-colored Wall border (`Wood`/`Stone`/`Brick`), while **Watchtowers** (`3` pop) project a yellow `3×3` protection aura anywhere (`highest value prevails`). Right-click any placed building for **Quick Actions** (`Open`, `Repair`, `Quick Harvest`, `Quick Craft`, `Upgrade`, `Destroy Building`) or use **Repair All** in Main Hall. Average condition `< 20%` abandons the village — click **Start New Village** to restart elsewhere while leaving an `Abandoned` marker on the Continent.
-5. **Evolving Buildings, Age-Matched Construction, Barracks Refits, Port & 2-Tab Market:** Newly built structures automatically construct at your current Main Hall Age (shown relatively from each building's unlock Age — e.g., in Bronze Age, a new House builds at T3 `Wood House`, Smithy at T2 `Bronze Forge`, and Watchtower at T1 `Wood Watchtower`). Existing structures evolve cleanly across Ages (`Tent → Hut → Wood House → Stone House → Brick House`, `Firepit → Hearth & Drying Rack → Smokehouse & Kitchen → Iron Bakery`, `Clay Kiln → Brick Kiln → Bloomery → Blast Furnace`, `Copper Smithy → Bronze Forge → Iron Blacksmith`). **Watchtower** (`bronze_spear`, T1–T3 relative) projects a `3×3` aura; **Port** builds `Fishing Boat`, `Transport Ship` & `Merchant Ship` (`1000` bulk); **Barracks** trains `Spearman`, `Swordsman`, `Archer`, `Cavalry` & `Knight` with sequential refits (`Copper → Bronze → Iron → Crossbow`); **Market** crafts `Caravan` & `Heavy Wagon` (`400` bulk) and supports `1:1 Local Barter` + `Regional Caravan Trade`.
-6. **Iron Age — Ruins, Blueprints, Automated Mills, Colonization & Conquest:**
-   - **50 Continent Ruins:** Send expeditions to Ruin tiles for repeatable ore/relic raids and up to **1** of each Blueprint (**Crossbow**, **Windmill**, **Watermill**).
-   - **Windmills & Watermills:** Unlocked by `Iron Saw` + Ruin Blueprints; each level (`1..3`) adds an automated recipe slot (`Windmill` speed scales `50%–150%` by elevation; `Watermill` runs at `100%`).
-   - **Colonization & Abandoned Villages:** Colonize empty Continent tiles (`1 Builder` + transport capacity + `2×` food/water + starter bundle; new colony starts in Copper Age Tier 2 with inherited techs/blueprints). Conquer Bandit-held Abandoned Villages (`1 Knight` consumed + troops `>= tier × 40` attack) to revive and claim them (keeping Capital Tier 5 status if already a Capital, while manual Tier 5 Capital upgrades are capped at 1).
-   - **Steel Age Trigger:** Smelt **`1 Steel Ingot`** (`Iron Ingot + Coal/Charcoal + Flux`) in a Tier 4 **Blast Furnace** to unlock **`Steel Age`** (`MAIN` Tier 5).
-7. **Steel Age — Tier 5 Evolutions, Mythic Steels, The Obelisk & Inter-Settlement Transfers:**
-   - **Tier 5 Upgrades & Steel Tools/Units:** Evolve your buildings to Tier 5 (`Crucible Furnace`, `Steel Master Arsenal`, `Steel Culinary Kitchen`, `Steel-Reinforced Bastion`, `Steel Windmill`, `Steel Watermill`), research `9` Steel tools & Steel military armor/weapons, and refit combat squads to Steel Tier.
-   - **The Obelisk (3 Depths):** Send heavy military expeditions to **The Obelisk** (`Outer Ring` 150, `Inner Sanctum` 300, `Obelisk Core` 500). If your squad's attack is below the Guardian Power, the entire force is wiped out; victories loot treasure and rare 1-time Blueprints (**Black Steel**, **Red Steel**, **Blue Steel**) to infuse Steel tools (via **Smithy**) and Tier 5 units (via **Barracks**).
-   - **Support Garrisons & Resource Convoys:** Right-click any owned settlement on the Continent Map to **Send Support** (stationed at Target while fed/counted at Origin; use `Recall` or `Send Back`) or **Send Resources** (convoys deliver bulk cargo and return home).
+## 5. Expanding Farms, Orchards, Livestock & Water Barrels
+- **Farmstead Attachment Zones (`5 → 9 → 13 → 21`):** Upgrade **Farmsteads** to expand their placement zone and attachment capacity (`up to 10` each / `20` across 2 T5 Lv3 Farms) for **Crop Fields** (up to `8`), **Animal Pens** (`3`), **Orchards** (`3`), and **Apiaries** (`3`).
+- **Clear Field / Clear Orchard, Timer Reset & Parallel Mills:** Use **`Clear Field`** (instant on dead crops, confirmed on live crops) to free a Crop Field while **preserving N/P/K soil nutrients**, or **`Clear Orchard`** to clear trees for replanting. Planting additional saplings into an Orchard resets its maturity timer (`grownDays = 0`). **Windmills** & **Watermills** run up to **5 parallel** automated recipe slots (`1` slot per level).
+- **Apiary & Stables Breeding:** Populate Apiary hives with `Queen Bees` (paused below `5°C`). House Goats, Sheep, and Chickens in **Animal Pens** and Horses/Donkeys in **Stables**; breed any species once you hold `2+` mature adults.
+- **Water Barrels & 2-Tab Market:** Seal `2 Planks + 100 Water Jars` into a **Water Barrel** at the **Workshop** (`T2+`), trade barrels or live animals across settlements via **Regional Caravan Trade** (player-set prices with Pen/Stables housing checks; **1:1 Local Barter** stays resources-only), or ship barrels in Colony convoys and empty them inside your **Cistern** or **Stockpile** (auto-unpacked before dehydration).
 
 ---
 
-## 7. HUD Status Indicators, Timed Recruitment & 10% Cancellation
-- **Timed Unit Recruitment & Color Coding:** Units train over real-time timers (`0.05h` for Stone Age Gatherers/Hunters/Builders; `0.2–0.6h` for advanced troops/ships) and reserve `Pop` immediately while queued. Unit names stay white while `{free}/{total}` counters show `gray` (`0/0`), `red` (`0/N`), `yellow` (`partial`), or `green` (`all free`).
-- **Header Capacity & Reserve Thresholds:** `Storage` & `Pop` turn **orange** above `90%` and **red** at `100%`; `Food` & `Water` turn **orange** below `10%` and **red** at `0%`.
-- **Header Modals:** Open **Stockpile**, **Technologies**, and **Village Log** from the status header bar. Inside **Stockpile**, switch category tabs (**All**, **Materials**, **Food**, **Ores**, **Ingots**) and left-click any item card to discard items.
-- **Real-Time Timers, 10% Cancel Window & Costs (`have/needed`):** All crafting, research, recruitment, build, and upgrade timers display wall-clock `HH:MM:SS` durations adjusted by speed & starvation penalty; missing materials appear in red (`0/10 Straw`). During the **first `10%`** of any queued task's duration, click **`Cancel`** (in `Active Timers` or `BuildingModal`) to abort and refund spent resources/units/buildings.
-- **Sandbox (`/sandbox`):** Includes Dev map layers plus **`+ Spawn Colony`** & Territory Switcher, **Unlock Map**, **Unlock Continent**, **`+1 Day` / `+1 Month` / `+1 Year`** time jumps, and an **Add Resource** tool.
+## 6. Ruins, The Obelisk, Capital Promotion & Sandbox
+- **Academy & Ruins:** Raid **50 Ruins** for `Ancient Blueprints` and decrypt them inside your **Academy (`T3+`)** to unlock `Crossbows`, `Windmills`, and `Watermills`.
+- **Steel Age vs. Capital Promotion:** Smelt `1 Steel Ingot` to unlock **`Steel Age` (`MAIN` Tier 5)**. Separately, click **Promote to Capital** inside a T5 `Main Hall` (max 1 manual Capital) for a `7×7` (`49`-tile) City Zone and `+15%` speed.
+- **The Obelisk (`10,000 / 35,000 / 80,000` Power):** Endgame raid depths (**Outer Ring**, **Inner Sanctum**, **Obelisk Core**) require massive Steel/Mythic armies and Cistern water logistics—underpowered squads are wiped out; victories drop `Obelisk Blueprints` for **Black**, **Red**, and **Blue** Mythic Steel infusions.
+- **Colonization, Conquest & Support:** Colonize empty Continent tiles, conquer Bandit-held Abandoned Villages (`40 / 120 / 350 / 1,000 / 3,000` power across T1–T5 + `1 Knight`), and send **Support Garrisons** or **Resource Convoys** between owned towns.
+- **Climate Events & Sandbox Tools (`/sandbox`):** Rare seasonal **Climate Events** periodically shift weather/speed/decay. Sandbox includes Dev heatmaps, `1×–3600×` speed, **Test Mode**, time jumps, resource/water jar grants, **Trigger Event**, **+ Spawn Colony**, and **Revive Village** recovery for collapsed settlements.

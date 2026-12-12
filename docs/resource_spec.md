@@ -10,18 +10,18 @@ All resources live in `/shared/config/resources.js` via `createResource()`, and 
 ### Starting Stockpile (`MAIN` Building)
 - **General Storage (`60/250`):** `10 sticks` (`20` space), `10 pelts` (`20` space), `5 small_stones` (`10` space), `5 berries` (`10` space) — each `small` (`sizeClass: 2`).
 - **Food (`5` stored):** Derived from edible inventory (`5 berries × 1 = 5` rations) plus fractional ration carry; consumed automatically in **FEFO** order.
-- **Water (`5/10` bowls):** `5` water bowls stored inside a `10`-bowl **Jar** (`1 jar = 10 water bowls`).
+- **Water (`10/25` Water Jars at starter Cistern):** Each `1` Water unit is **`1 Water Jar`** (`1` hauler collects `10` Water Jars on a water tile; `Water Barrel` packs `100` Water Jars).
 - **Starter Tech:** `wood_tools` (technology tree node, not stored as a physical inventory item).
 - **Population (`0/10`):** `10` available population capacity, `0` units trained at spawn.
 
 ### Gathering (`gatherer` & `hunter` Teams — Timed, Slowest Speed & Return Reveal)
-Teams (`1+` Gatherers and/or Hunters) march at the **slowest unit's speed** (`km/h`; `1 territory sub-tile = 500m` / `0.5 km`). Total action lifecycle = **`Traveling (MAIN → tile) → Working (action) → Returning (tile → MAIN)`**. Quick dispatch rows (`[Gather - 1 +]`, `[Hunt - 1 +]`) send solo specialty squads in one click, while the **`[Team >]`** submenu uses Smart Role Assignment so Gatherers gather, Hunters hunt, and assigned water haulers collect `10` bowls each on a single trip at the slowest unit's speed. Newly discovered `3×3` terrain is revealed once the team (or Builder) returns to `MAIN`:
+Teams (`1+` Gatherers and/or Hunters) march at the **slowest unit's speed** (`km/h`; `1 territory sub-tile = 500m` / `0.5 km`). Total action lifecycle = **`Traveling (MAIN → tile) → Working (action) → Returning (tile → MAIN)`**. Quick dispatch rows send solo specialty squads in one click, while the **`Team`** submenu mixes Gatherers, Hunters, and assigned water haulers (`10` Water Jars each) on a single trip at the slowest unit's speed. Newly discovered `3×3` terrain is revealed once the team (or Builder) returns to `MAIN`:
 
 | Territory Tile Type | Action | Possible Yields |
 | :--- | :--- | :--- |
 | **Fields (Open Land)** | `Gather` | `small_stones`, `roots` (Wild Roots), `straw` |
 | **Water (Lake / River / Spring)** | `Gather` (Panning) | `clay`, `ore_nuggets` from **any ore except `flux` and `coal`** (`copper`, `iron`, `tin`, `nickel`, `silver`, `gold`, `gems`) |
-| **Water (Lake / River / Spring)** | `Collect Water` (`Gatherer` + `Hunter`) | **`1 jar` (`10` water bowls)** per unit into water storage |
+| **Water (Lake / River / Spring)** | `Collect Water` (`Gatherer` + `Hunter`) | **`10` Water Jars** per unit into water storage |
 | **Forest** | `Gather` | `berries`, `sticks` |
 
 ### Hunting (`hunter` Unit — Timed & Probabilistic)
@@ -35,9 +35,9 @@ Round-trip timed action (`outbound + hunt + return`) with probabilistic yields:
 
 ### Stone Age Crafted Items & Age Evolution Trigger
 - **Cooked, Dried/Cured Food & Fertilizers/Containers:**
-  - **`FIREPIT`:** Raw `meat` (`45%/d` spoil) → `cooked_meat` (`3` food, `20%/d`), raw `fish` (`50%/d` spoil) → `cooked_fish` (`2` food, `25%/d`), **`boil_salt`** (`2 sticks + 10 water bowls` → `2 salt`, `1.0h`), **`burn_wood_ash`** (`2 sticks` → `1 wood_ash` `[K]`), **`crush_bone_meal`** (`1 bone` → `2 bone_meal` `[P]`), and **`craft_woven_basket`** (after `basket_weaving`: `+15` general storage bulk each).
-  - **`DRYING_RACK` (requires `stone_tools`):** Air-dried `dried_meat` (`3` food, `5%/d`), `dried_fish` (`2` food, `6%/d`), and salt-cured `salted_meat` (`4` food, `1%/d`), `salted_fish` (`3` food, `1%/d`).
-  - **`KILN`:** Charcoal (`+wood_ash`), **`craft_clay_vessel`** (after `clay_vessels`: `+10` water bowls & `+20` preserved food capacity at `0.7×` spoilage each), and Ore/Nugget smelting (`1 craft button` per ingot output).
+  - **`FIREPIT`:** Raw `meat` → `cooked_meat`, raw `fish` → `cooked_fish`, **`boil_salt`** (`2 sticks + 10 Water Jars` → `2 salt`, `1.0h`), **`burn_wood_ash`** (`2 sticks` → `1 wood_ash` `[K]`), **`bake_bread`** / **`bake_honey_bread`** (at T3+ Kitchen).
+  - **`WORKSHOP`:** **`saw_planks`**, **`crush_bone_meal`** (`1 bone` → `2 bone_meal` `[P]`), **`craft_leather`**, **`braid_rope`**, and **`fill_water_barrel`** (`2 planks + 100 Water Jars` → `1 water_barrel`, `0.4h`).
+  - **`KILN`:** Charcoal (`+wood_ash`), Bricks, Lime Mortar (`4 Water Jars`), Boiling Tar, Glass (`Foundry` handles metal smelting).
 - **Salt Acquisition (`Salt-A`):** Boiled from water at a Stone Age **`FIREPIT`** and mined later in the Copper Age from `limestone` and `shale` ore veins (never dropped from river panning).
 - **Timed Unit Recruitment, Costs & Dismissal:** Unit recruitment is queued in real time (`trainingTimeHours`: `0.05h` for `Gatherer`/`Hunter`/`Builder`, `0.2–0.35h` for Copper/Barracks troops, `0.4–0.6h` for Bronze naval vessels), reserving `popUsed` immediately until completion and cancellable inside the first `10%` of task duration. `Gatherer` & `Builder` are free (`{}`); `Hunter` costs `1 stick` (`1 stick + 1 small_stone` once `stone_tools` unlocks); `Prospector`, `Scout`, `Caravan`, Barracks troops, and Port ships consume configured material/livestock costs. Idle units can be dismissed anytime via `dismissUnit` (`Dispense -1` / `-1`).
 - **Crop Field Harvest & Secondary Straw:** Harvesting mature `Grain` (`CROPS.grain`) drops `grain` plus `0.6×` (`Math.max(1, Math.round(qty * 0.6))`) `straw`.
@@ -62,15 +62,19 @@ Tools are **permanent, player-persistent technologies** rather than physical sto
 | **`leather_working`**, **`leather_armor`**, **`saddle`** | T2 Research | Build **`WORKSHOP`** | At `WORKSHOP` | `[Research] -> [Craft]` `leather`; unlocks `Cavalry` (`saddle`) & unit armors |
 | **`iron_age`** | T4 Passive | Smelt **`1 iron_ingot`** at `KILN` T3 (`Bloomery`) | Automatic passive unlock | Unlocks Iron Age (`MAIN` Tier 4) |
 | **`iron_*`**, **`longbow`**, **`crossbow`** *(Blueprint)*, **`iron_sword`**, **`iron_shield`**, **`iron_armor`** | T4 Research | Upgrade `SMITHY` to T4 (`Iron Blacksmith`) | At `SMITHY` T4 (`iron_ingot`, `planks`, `leather`, `rope`) | Unlocks `Knight`, `Heavy Wagon`, `Merchant Ship`, Iron refits, `Windmill`/`Watermill` (`iron_saw` + Blueprint) |
-| **`steel_age`** | T5 Passive | Smelt **`1 steel_ingot`** at `KILN` T4 (`Blast Furnace`) | Automatic passive unlock | Unlocks Steel Age (`MAIN` Tier 5 Capital) |
+| **`steel_age`** | T5 Passive | Smelt **`1 steel_ingot`** at `KILN` T4 (`Blast Furnace`) | Automatic passive unlock | Unlocks Steel Age (`MAIN` Tier 5); separately unlocks optional **Promote to Capital** |
 | **`steel_*`**, **`steel_sword`**, **`steel_shield`**, **`steel_armor`** | T5 Research | Upgrade `SMITHY` to T5 (`Steel Master Arsenal`) | At `SMITHY` T5 (`steel_ingot`, `planks`, `leather`, `rope`) | Upgrades all `9` tools to Steel and refits `Spearman`/`Swordsman`/`Cavalry`/`Knight` to Tier 5 Steel |
-| **`black_steel_alloy`**, **`red_steel_alloy`**, **`blue_steel_alloy`** | T5 Mythic | Discover Obelisk Blueprint (`Outer Ring`, `Inner Sanctum`, or `Obelisk Core`) | At `SMITHY` T5 (`nickel` + `gems`/`gold`/`silver` + `coal`) | Unlocks Mythic Steel smelting at `KILN` T5, `Smithy` active tool infusion, and `Barracks` T5 division infusions |
+| **`black_steel_alloy`**, **`red_steel_alloy`**, **`blue_steel_alloy`** | T5 Mythic | Discover Obelisk Blueprint (`Outer Ring`, `Inner Sanctum`, or `Obelisk Core`) | Decrypt at `ACADEMY` T5 (`glass`, `beeswax`, `steel_ingot`) | Unlocks Mythic Steel smelting at `KILN` T5, `Smithy` active tool infusion, and `Barracks` T5 division infusions |
+
+### 2.1 Endgame Wild-Resource Automation & Regional Livestock Trade
+- **Timber Camp Daily Forest Discoveries (`TIMBER_FOREST_DISCOVERY_BALANCE`):** Active `Timber Camp`s with remaining AoE forest roll a deterministic daily find chance (`6% / 10% / 14% / 18%` across `T2..T5`) for biome-matched orchard saplings, `queen_bee` (once `stone_hoe` is unlocked), wild livestock (`chicken`, `goat`, `sheep`, `donkey`, `horse`) when Pen/Stables capacity is available, and zero-casualty Wolf/Bear drops (`meat`, `pelts`, `bones`).
+- **Regional Market Livestock & Water Barrel Trading:** `Market` **Regional Caravan Trade** allows player-priced offers of live animals (`horse`, `donkey`, `goat`, `sheep`, `chicken` stored in `state.animals`), `queen_bee` (stored in `state.inventory`), and `water_barrel` (`100` Water Jars each, `sizeClass: 4`), enforcing Pen/Stables capacity on livestock offers/deliveries. **Local Barter (`1:1`)** strictly excludes all `livestock` items and `water_barrel`.
 
 ---
 
 ## 3. Survival, Spoilage, Storage Pooling & Bulk Mechanics
-- **Unified Pooled Storage (`M1`):** Active `MAIN` and `WAREHOUSE` levels sum into shared village bulk storage (`+250/lv`), with `preservedStorageBonusPerLevel` slots reserved for future preservation buildings (e.g., Copper Age Granary/Root Cellar) that protect fastest-spoiling foods first.
-- **Auto-Feeding (`C1` / FEFO) & Daily Consumption (`popUsed`):** Consumes **`1 food` and `1 water bowl` per `popUsed`** per in-game day (`1 day = 4h` real time; `28 days = 1 lunar month`; `3 months = 1 season`; `4 seasons = 1 year`). Edible items are automatically eaten **fastest-spoiling first**, preserving excess rations from multi-food items in `foodCarry`. Unused housing capacity consumes nothing (`0/10` consumes `0`).
+- **Unified Pooled Storage (`M1`):** Active `WAREHOUSE` and `MAIN`/`FARM` bulk capacities pool together, with `GRANARY` providing `preservedStorage` (`-60%` daily spoilage protecting fastest-spoiling food first).
+- **Auto-Feeding (`C1` / FEFO) & Daily Consumption (`popUsed`):** Consumes **`1 food` and `1 water jar` per `popUsed`** per in-game day (`1 day = 4h` real time; `28 days = 1 lunar month`; `3 months = 1 season`; `4 seasons = 1 year`). Edible items are automatically eaten **fastest-spoiling first**, preserving excess rations from multi-food items in `foodCarry`, and unpacking emergency `water_barrel` items if `water` runs short. Unused housing capacity consumes nothing (`0/10` consumes `0`).
 - **Per-Type Fractional Spoilage (`S1`):** Each food type defines `spoilRatePerDay`; partial losses accumulate lazily in `spoilageCarry` across days so small stacks do not vanish immediately on day 1.
 - **5-Stage Starvation/Dehydration Debuff & Recovery:** Missing food or water triggers sequential daily penalties (**Day 1 Hunger I** `-10%`, **Day 2 Hunger II** `-30%`, **Day 3 Hunger III** `-50%`, **Day 4 Sickness** `-80%` work/travel speed, lower gather/hunt success & yield, **Day 5+ Death** `-80%` + `-10% maxPop/day`), collapsing into an **Abandoned Village** if effective max population reaches `0`. Fed/hydrated days recover **`+20%` efficiency/day** and **`+10%` max population/day**.
 - **Day / Night Cycle:** Tracked continuously within each 4-hour in-game day (visual/clock only in Stone Age; no gameplay penalty yet).

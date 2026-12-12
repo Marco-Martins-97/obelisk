@@ -301,7 +301,7 @@ export const ORCHARD_TREES = Object.freeze({
     maxTempC: 28,
     minMoisture: 0.3,
     maxMoisture: 0.85,
-    yieldPerTree: 8,
+    yieldPerTree: 24,
     description: 'Cold-hardy Pear orchard maturing in 1 year (Autumn harvest).',
   }),
   apple_tree: createOrchardTree({
@@ -316,7 +316,7 @@ export const ORCHARD_TREES = Object.freeze({
     maxTempC: 34,
     minMoisture: 0.35,
     maxMoisture: 0.85,
-    yieldPerTree: 8,
+    yieldPerTree: 24,
     description: 'Temperate Apple orchard bearing fruit each Summer and Autumn.',
   }),
   olive_tree: createOrchardTree({
@@ -331,7 +331,7 @@ export const ORCHARD_TREES = Object.freeze({
     maxTempC: 38,
     minMoisture: 0.2,
     maxMoisture: 0.6,
-    yieldPerTree: 8,
+    yieldPerTree: 24,
     description: 'Mediterranean Olive orchard harvested in Autumn for Olive Oil.',
   }),
   citrus_tree: createOrchardTree({
@@ -346,7 +346,7 @@ export const ORCHARD_TREES = Object.freeze({
     maxTempC: 40,
     minMoisture: 0.45,
     maxMoisture: 0.95,
-    yieldPerTree: 8,
+    yieldPerTree: 24,
     description: 'Warm-climate Citrus orchard yielding Oranges in Autumn & Winter.',
   }),
   date_palm: createOrchardTree({
@@ -361,7 +361,7 @@ export const ORCHARD_TREES = Object.freeze({
     maxTempC: 42,
     minMoisture: 0.1,
     maxMoisture: 0.55,
-    yieldPerTree: 9,
+    yieldPerTree: 27,
     description: 'Arid oasis Date Palm yielding high-energy Dates (3 food).',
   }),
 });
@@ -393,10 +393,10 @@ export const LIVESTOCK = Object.freeze({
     name: 'Goat',
     housingBuilding: 'animal_pen',
     dailyOutputId: 'milk',
-    dailyOutputQty: 1,
+    dailyOutputQty: 3,
     captureWeight: 22,
     slaughterYield: { meat: 3, bones: 2, pelts: 1 },
-    description: 'Housed in Animal Pen; produces 1 Milk and 1 Manure per fed day.',
+    description: 'Housed in Animal Pen; produces 3 Milk and 1 Manure per fed day.',
   }),
   sheep: createLivestock({
     id: 'sheep',
@@ -413,10 +413,10 @@ export const LIVESTOCK = Object.freeze({
     name: 'Chicken',
     housingBuilding: 'animal_pen',
     dailyOutputId: 'eggs',
-    dailyOutputQty: 1,
+    dailyOutputQty: 3,
     captureWeight: 22,
     slaughterYield: { meat: 1, bones: 1 },
-    description: 'Housed in Animal Pen; produces 1 Egg and 1 Manure per fed day.',
+    description: 'Housed in Animal Pen; produces 3 Eggs and 1 Manure per fed day.',
   }),
 });
 

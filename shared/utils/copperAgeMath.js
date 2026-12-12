@@ -17,6 +17,7 @@ import {
 import {
   ACADEMY_BALANCE,
   BUILDING_SCALING_BALANCE,
+  COMBAT_DIFFICULTY_BALANCE,
   FARMING_BALANCE,
 } from '../config/gameBalance.js';
 import {
@@ -490,11 +491,13 @@ export function validateBuildingPlacement({ buildingId, x, y, territory, buildin
       return { allowed: false, reason: 'Build a Farmstead first.' };
     }
 
-    const nearFarm = activeFarms.some(
-      (farm) => Math.max(Math.abs(farm.x - x), Math.abs(farm.y - y)) === 1,
-    );
+    const nearFarm = activeFarms.some((farm) => {
+      if (farm.x === x && farm.y === y) return false;
+      const farmAoe = BUILDINGS.farm?.aoeByTier?.[farm.tier ?? 2] ?? 5;
+      return isOffsetInTileMask(x - farm.x, y - farm.y, farmAoe);
+    });
     if (!nearFarm) {
-      return { allowed: false, reason: 'Must be adjacent to an active Farmstead.' };
+      return { allowed: false, reason: 'Must be inside an active Farmstead zone.' };
     }
 
     const attachmentCount = buildings.filter(
@@ -961,7 +964,7 @@ const PREVIEW_METRIC_SPECS = [
   { key: 'popCap', label: 'Max Pop', unit: '' },
   { key: 'storage', label: 'Storage', unit: '' },
   { key: 'preservedStorage', label: 'Granary Storage', unit: '' },
-  { key: 'waterCap', label: 'Water Cap', unit: ' bowls' },
+  { key: 'waterCap', label: 'Water Cap', unit: ' jars' },
   { key: 'productionPerDay', label: 'Base Output', unit: '/day' },
   { key: 'seedVault', label: 'Seed Vault', unit: '' },
   { key: 'maxAttachments', label: 'Farm Attachments', unit: '' },
@@ -1727,9 +1730,85 @@ export function getMillSlotCount(building) {
 }
 
 /**
+ * Returns the scaled crafting duration (hours) for one Mill recipe batch at `building`.
+ *
+ * @param {object} params
+ * @param {object | null} params.recipe
+ * @param {object | null} params.building
+ * @param {boolean} [params.isCapital=false]
+ * @returns {number} Duration in in-game hours (`0` if invalid recipe).
+ */
+export function getMillSlotScaledCraftHours({ recipe, building, isCapital = false }) {
+  if (!recipe || !(recipe.craftTimeHours > 0)) return 0;
+  const def = building ? BUILDINGS[building.buildingId] : null;
+  const bldTier = building?.tier ?? def?.tier ?? 4;
+  const minMillTier = def?.tier ?? 4;
+  return Math.max(
+    0.05,
+    calculateScaledActionHours({
+      baseHours: recipe.craftTimeHours,
+      buildingTier: bldTier,
+      minTier: minMillTier,
+      buildingLevel: 1,
+      isCapital,
+    }),
+  );
+}
+
+/**
+ * Calculates effective per-slot daily production for a Windmill or Watermill recipe.
+ * Each of the building's `1..5` slots processes independently in parallel.
+ *
+ * @param {object} params
+ * @returns {{
+ *   millEff: number,
+ *   effectiveSpeedMult: number,
+ *   scaledCraftHours: number,
+ *   batchesPerDay: number,
+ *   outputsPerDay: Record<string, number>,
+ * }}
+ */
+export function getMillSlotDailyRate({
+  building,
+  tile = null,
+  recipe = null,
+  climateModifiers = {},
+  efficiencyPenalty = 0,
+  isCapital = false,
+}) {
+  const millEff = getMillEfficiencyMultiplier(building, tile, climateModifiers);
+  const conditionMult = Math.max(0, Math.min(1, (building?.condition ?? 100) / 100));
+  const effMult = Math.max(0.2, 1 - (efficiencyPenalty ?? 0));
+  const effectiveSpeedMult = millEff * conditionMult * effMult;
+  const scaledCraftHours = getMillSlotScaledCraftHours({ recipe, building, isCapital });
+  if (scaledCraftHours <= 0) {
+    return {
+      millEff,
+      effectiveSpeedMult,
+      scaledCraftHours: 0,
+      batchesPerDay: 0,
+      outputsPerDay: {},
+    };
+  }
+  const batchesPerDay = (24 * effectiveSpeedMult) / scaledCraftHours;
+  const outputsPerDay = {};
+  for (const [id, qty] of Object.entries(recipe?.outputs ?? {})) {
+    outputsPerDay[id] = batchesPerDay * qty;
+  }
+  return {
+    millEff,
+    effectiveSpeedMult,
+    scaledCraftHours,
+    batchesPerDay,
+    outputsPerDay,
+  };
+}
+
+/**
  * Advances lazy automated crafting inside active Windmills and Watermills across `deltaVirtualMs`.
- * Mills auto-craft any unlocked recipe from `firepit`, `workshop`, or `kiln` (never `foundry`),
- * applying multiplicative Tier/Capital speed scaling and climate event modifiers.
+ * Each unlocked Mill slot (`1..5`) runs concurrently in parallel using an event-driven clock,
+ * auto-crafting any unlocked recipe from `firepit`, `workshop`, or `kiln` (never `foundry`)
+ * with multiplicative Tier/Capital speed scaling, building condition, and climate modifiers.
  *
  * @param {object} params
  * @returns {object} Updated state after executing completed Mill crafts.
@@ -1765,8 +1844,16 @@ export function advanceMillAutoCrafting({
   const maxStorage = calculateStorageCapacity(buildings).totalCapacity;
   let usedStorage = calculateStorageUsed(nextInventory);
 
-  const canStartRecipe = (recipe) => {
-    if (!recipe) return false;
+  const getRecipeBulk = (itemsMap) => {
+    let total = 0;
+    for (const [id, q] of Object.entries(itemsMap ?? {})) {
+      total += q * (RESOURCES[id]?.sizeClass ?? 1);
+    }
+    return total;
+  };
+
+  const canStartRecipe = (recipe, reservedOutputBulk) => {
+    if (!recipe || !(recipe.craftTimeHours > 0)) return false;
     if (!MILL_ALLOWED_RECIPE_BUILDINGS.includes(recipe.buildingId)) return false;
     if (recipe.requiredTech && !unlockedSet.has(recipe.requiredTech)) return false;
     const wCost = recipe.waterCostBowls ?? 0;
@@ -1776,15 +1863,9 @@ export function advanceMillAutoCrafting({
     );
     if (!hasInputs) return false;
 
-    let inputBulk = 0;
-    for (const [id, q] of Object.entries(recipe.inputs ?? {})) {
-      inputBulk += q * (RESOURCES[id]?.sizeClass ?? 1);
-    }
-    let outputBulk = 0;
-    for (const [id, q] of Object.entries(recipe.outputs ?? {})) {
-      outputBulk += q * (RESOURCES[id]?.sizeClass ?? 1);
-    }
-    return usedStorage - inputBulk + outputBulk <= maxStorage;
+    const inputBulk = getRecipeBulk(recipe.inputs);
+    const outputBulk = getRecipeBulk(recipe.outputs);
+    return usedStorage + reservedOutputBulk - inputBulk + outputBulk <= maxStorage;
   };
 
   for (const bld of buildings ?? []) {
@@ -1797,92 +1878,135 @@ export function advanceMillAutoCrafting({
 
     const tile = territory?.tiles?.[bld.y * size + bld.x];
     const millEff = getMillEfficiencyMultiplier(bld, tile, climateModifiers);
-    const bldTier = bld.tier ?? def.tier;
-    const minMillTier = def.tier ?? 4;
     const assigned = Array.isArray(bld.autoRecipes) ? bld.autoRecipes.slice(0, slotCount) : [];
 
     const prevEntry = nextCarry[bld.instanceId];
-    const millState =
-      prevEntry && typeof prevEntry === 'object'
-        ? {
-          activeRecipeId: prevEntry.activeRecipeId ?? null,
-          slotIndex: Number.isInteger(prevEntry.slotIndex) ? prevEntry.slotIndex : -1,
-          progress: Number.isFinite(prevEntry.progress) ? prevEntry.progress : 0,
+    const slots = Array.from({ length: slotCount }, () => ({ activeRecipeId: null, progress: 0 }));
+    if (prevEntry && Array.isArray(prevEntry.slots)) {
+      for (let idx = 0; idx < slotCount; idx += 1) {
+        const s = prevEntry.slots[idx];
+        if (s?.activeRecipeId && RECIPES[s.activeRecipeId]?.craftTimeHours > 0) {
+          slots[idx] = {
+            activeRecipeId: s.activeRecipeId,
+            progress: Number.isFinite(s.progress) ? Math.max(0, Math.min(0.9999, s.progress)) : 0,
+          };
         }
-        : { activeRecipeId: null, slotIndex: -1, progress: 0 };
+      }
+    } else if (prevEntry && typeof prevEntry === 'object' && prevEntry.activeRecipeId) {
+      // Migrate legacy single-line carry state into its slot cleanly without losing progress
+      const targetIdx = Math.max(
+        0,
+        Math.min(slotCount - 1, Number.isInteger(prevEntry.slotIndex) ? prevEntry.slotIndex : 0),
+      );
+      if (RECIPES[prevEntry.activeRecipeId]?.craftTimeHours > 0) {
+        slots[targetIdx] = {
+          activeRecipeId: prevEntry.activeRecipeId,
+          progress: Number.isFinite(prevEntry.progress)
+            ? Math.max(0, Math.min(0.9999, prevEntry.progress))
+            : 0,
+        };
+      }
+    }
 
-    let remainingHours = deltaHours * millEff * conditionMult * effMult;
+    let reservedOutputBulk = 0;
+    for (const slot of slots) {
+      if (slot.activeRecipeId && RECIPES[slot.activeRecipeId]) {
+        reservedOutputBulk += getRecipeBulk(RECIPES[slot.activeRecipeId].outputs);
+      }
+    }
+
+    const totalEffectiveHours = deltaHours * millEff * conditionMult * effMult;
+    let elapsedEffectiveHours = 0;
     let guard = 0;
 
-    while (remainingHours > 1e-9 && guard < 5000) {
+    while (elapsedEffectiveHours < totalEffectiveHours - 1e-9 && guard < 50000) {
       guard += 1;
 
-      if (!millState.activeRecipeId) {
-        if (assigned.length === 0) break;
-        let pickedSlot = -1;
-        let pickedRecipe = null;
-        for (let offset = 1; offset <= assigned.length; offset += 1) {
-          const idx = (millState.slotIndex + offset + assigned.length) % assigned.length;
-          const candidate = assigned[idx] ? RECIPES[assigned[idx]] : null;
-          if (canStartRecipe(candidate)) {
-            pickedSlot = idx;
-            pickedRecipe = candidate;
-            break;
-          }
-        }
-        if (!pickedRecipe) break;
+      // Start any idle slot whose assigned recipe currently meets input, water, and storage guards
+      for (let idx = 0; idx < slotCount; idx += 1) {
+        if (slots[idx].activeRecipeId) continue;
+        const candidate = assigned[idx] ? RECIPES[assigned[idx]] : null;
+        if (!canStartRecipe(candidate, reservedOutputBulk)) continue;
 
-        const wCost = pickedRecipe.waterCostBowls ?? 0;
+        const wCost = candidate.waterCostBowls ?? 0;
         nextWater -= wCost;
-        for (const [id, q] of Object.entries(pickedRecipe.inputs ?? {})) {
+        for (const [id, q] of Object.entries(candidate.inputs ?? {})) {
           nextInventory[id] = (nextInventory[id] ?? 0) - q;
           if (nextInventory[id] <= 0) delete nextInventory[id];
           usedStorage -= q * (RESOURCES[id]?.sizeClass ?? 1);
         }
-        millState.activeRecipeId = pickedRecipe.id;
-        millState.slotIndex = pickedSlot;
-        millState.progress = 0;
+        reservedOutputBulk += getRecipeBulk(candidate.outputs);
+        slots[idx] = { activeRecipeId: candidate.id, progress: 0 };
       }
 
-      const activeRecipe = RECIPES[millState.activeRecipeId];
-      if (!activeRecipe || activeRecipe.craftTimeHours <= 0) {
-        millState.activeRecipeId = null;
-        millState.progress = 0;
-        continue;
-      }
-
-      const scaledCraftHours = Math.max(
-        0.05,
-        calculateScaledActionHours({
-          baseHours: activeRecipe.craftTimeHours,
-          buildingTier: bldTier,
-          minTier: minMillTier,
-          buildingLevel: 1,
-          isCapital,
-        }),
-      );
-      const hoursToFinish = Math.max(0, (1 - millState.progress) * scaledCraftHours);
-      if (remainingHours + 1e-9 >= hoursToFinish) {
-        remainingHours = Math.max(0, remainingHours - hoursToFinish);
-        for (const [id, q] of Object.entries(activeRecipe.outputs ?? {})) {
-          const bulk = q * (RESOURCES[id]?.sizeClass ?? 1);
-          if (usedStorage + bulk <= maxStorage) {
-            nextInventory[id] = (nextInventory[id] ?? 0) + q;
-            usedStorage += bulk;
-          }
-          nextCraftedCounts[id] = (nextCraftedCounts[id] ?? 0) + q;
+      // Find earliest completion across all active slots
+      let dtNext = Infinity;
+      const slotScaledHours = new Array(slotCount).fill(0);
+      for (let idx = 0; idx < slotCount; idx += 1) {
+        const s = slots[idx];
+        if (!s.activeRecipeId) continue;
+        const recipe = RECIPES[s.activeRecipeId];
+        const scaledHours = getMillSlotScaledCraftHours({ recipe, building: bld, isCapital });
+        if (scaledHours <= 0) {
+          slots[idx] = { activeRecipeId: null, progress: 0 };
+          continue;
         }
-        batchCounts.set(activeRecipe.id, (batchCounts.get(activeRecipe.id) ?? 0) + 1);
-        millState.activeRecipeId = null;
-        millState.progress = 0;
+        slotScaledHours[idx] = scaledHours;
+        const hoursLeft = Math.max(0, (1 - s.progress) * scaledHours);
+        if (hoursLeft < dtNext) {
+          dtNext = hoursLeft;
+        }
+      }
+
+      if (!Number.isFinite(dtNext)) break;
+
+      const remainingWindow = Math.max(0, totalEffectiveHours - elapsedEffectiveHours);
+      if (dtNext <= remainingWindow + 1e-9) {
+        elapsedEffectiveHours += dtNext;
+        for (let idx = 0; idx < slotCount; idx += 1) {
+          const s = slots[idx];
+          if (!s.activeRecipeId) continue;
+          const scaledHours = slotScaledHours[idx];
+          const nextProg = s.progress + dtNext / scaledHours;
+          if (nextProg >= 1 - 1e-9) {
+            const activeRecipe = RECIPES[s.activeRecipeId];
+            reservedOutputBulk = Math.max(0, reservedOutputBulk - getRecipeBulk(activeRecipe.outputs));
+            for (const [id, q] of Object.entries(activeRecipe.outputs ?? {})) {
+              const bulk = q * (RESOURCES[id]?.sizeClass ?? 1);
+              if (usedStorage + bulk <= maxStorage) {
+                nextInventory[id] = (nextInventory[id] ?? 0) + q;
+                usedStorage += bulk;
+              }
+              nextCraftedCounts[id] = (nextCraftedCounts[id] ?? 0) + q;
+            }
+            batchCounts.set(activeRecipe.id, (batchCounts.get(activeRecipe.id) ?? 0) + 1);
+            slots[idx] = { activeRecipeId: null, progress: 0 };
+          } else {
+            slots[idx] = { activeRecipeId: s.activeRecipeId, progress: nextProg };
+          }
+        }
       } else {
-        millState.progress += remainingHours / scaledCraftHours;
-        remainingHours = 0;
+        for (let idx = 0; idx < slotCount; idx += 1) {
+          const s = slots[idx];
+          if (!s.activeRecipeId) continue;
+          const scaledHours = slotScaledHours[idx];
+          slots[idx] = {
+            activeRecipeId: s.activeRecipeId,
+            progress: Math.min(0.9999, s.progress + remainingWindow / scaledHours),
+          };
+        }
+        elapsedEffectiveHours = totalEffectiveHours;
       }
     }
 
-    millState.progress = Math.round(Math.max(0, Math.min(0.9999, millState.progress)) * 10000) / 10000;
-    nextCarry[bld.instanceId] = millState;
+    nextCarry[bld.instanceId] = {
+      slots: slots.map((s) => ({
+        activeRecipeId: s.activeRecipeId,
+        progress: s.activeRecipeId
+          ? Math.round(Math.max(0, Math.min(0.9999, s.progress)) * 10000) / 10000
+          : 0,
+      })),
+    };
   }
 
   const craftedBatches = Array.from(batchCounts.entries()).map(([recipeId, count]) => ({
@@ -1997,7 +2121,9 @@ export function calculateConquerAbandonedPlan({
   nowMs = 0,
   efficiencyPenalty = 0,
 }) {
-  const banditPower = Math.max(1, Number(abandonedMainTier) || 1) * 40;
+  const tier = Math.max(1, Math.min(5, Math.floor(Number(abandonedMainTier) || 1)));
+  const banditPower =
+    COMBAT_DIFFICULTY_BALANCE.abandonedBanditPowerByTier[tier] ?? tier * 40;
   const combatUnitIds = ['spearman', 'swordsman', 'archer', 'cavalry', 'knight'];
   const combatAttack = combatUnitIds.reduce((sum, id) => {
     const qty = Math.max(0, Math.floor(units[id] ?? 0));

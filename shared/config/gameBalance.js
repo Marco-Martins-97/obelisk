@@ -68,6 +68,51 @@ export const EXTRACTION_AOE_TILES = Object.freeze({
   5: 13,
 });
 
+/** Farmstead attachment zone tile counts by Farm Tier (2..5 -> 5 -> 9 -> 13 -> 21). */
+export const FARM_AOE_TILES = Object.freeze({
+  2: 5,
+  3: 9,
+  4: 13,
+  5: 21,
+});
+
+/** Parallel craft processing lines by Crafting Building Tier (1 until Bronze, 2 Iron, 3 Steel). */
+export const CRAFT_LINES_BY_TIER = Object.freeze({
+  1: 1,
+  2: 1,
+  3: 1,
+  4: 2,
+  5: 3,
+});
+
+/** Sealed Water Barrel capacity, crafting cost, and bulk sizeClass. */
+export const WATER_BARREL_BALANCE = Object.freeze({
+  waterPerBarrel: 100,
+  planksCost: 2,
+  sizeClass: 4,
+});
+
+/** Endgame Obelisk & Bandit settlement guardian combat power thresholds and loot multipliers. */
+export const COMBAT_DIFFICULTY_BALANCE = Object.freeze({
+  obeliskGuardianPower: Object.freeze({
+    outer_ring: 10000,
+    inner_sanctum: 35000,
+    core: 80000,
+  }),
+  obeliskLootScale: Object.freeze({
+    outer_ring: 4,
+    inner_sanctum: 10,
+    core: 20,
+  }),
+  abandonedBanditPowerByTier: Object.freeze({
+    1: 40,
+    2: 120,
+    3: 350,
+    4: 1000,
+    5: 3000,
+  }),
+});
+
 /** Decoupled Capital Promotion rules (requires Main Tier 5 / Steel Age; max 1 manually promoted). */
 export const CAPITAL_PROMOTION_BALANCE = Object.freeze({
   requiredMainTier: 5,
@@ -323,6 +368,10 @@ export const GAME_BALANCE = Object.freeze({
   CITY_ZONE_TILES,
   WATCHTOWER_AOE_TILES,
   EXTRACTION_AOE_TILES,
+  FARM_AOE_TILES,
+  CRAFT_LINES_BY_TIER,
+  WATER_BARREL_BALANCE,
+  COMBAT_DIFFICULTY_BALANCE,
   TIMBER_FOREST_DISCOVERY: TIMBER_FOREST_DISCOVERY_BALANCE,
   CAPITAL_PROMOTION: CAPITAL_PROMOTION_BALANCE,
   EXTRACTION: EXTRACTION_BALANCE,

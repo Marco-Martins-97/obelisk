@@ -1,0 +1,260 @@
+import { useEffect, useId, useRef, useState } from 'react';
+
+const GUIDE_TABS = Object.freeze([
+  { id: 'basics', label: 'Basics & Survival' },
+  { id: 'ages', label: 'Buildings & Ages' },
+  { id: 'economy', label: 'Farming & Economy' },
+  { id: 'endgame', label: 'Military & Endgame' },
+  { id: 'controls', label: 'Controls & Sandbox' },
+]);
+
+/**
+ * Tabbed How-to-Play guide modal covering Stone through Steel Age systems:
+ * survival, previous-tier & multi-line crafting, Farmstead zones, Water Barrels,
+ * Regional Caravan animal/water trade, Ruins, Obelisk raids, and Sandbox tools.
+ *
+ * @param {object} props
+ * @param {boolean} props.isOpen
+ * @param {() => void} props.onClose
+ * @returns {import('react').JSX.Element}
+ */
+export default function HowToPlayModal({ isOpen, onClose }) {
+  const dialogRef = useRef(null);
+  const titleId = useId();
+  const [activeTab, setActiveTab] = useState('basics');
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+
+    if (isOpen && !dialog.open) {
+      if (typeof dialog.showModal === 'function') {
+        dialog.showModal();
+      } else {
+        dialog.setAttribute('open', '');
+      }
+    } else if (!isOpen && dialog.open) {
+      if (typeof dialog.close === 'function') {
+        dialog.close();
+      } else {
+        dialog.removeAttribute('open');
+      }
+    }
+  }, [isOpen]);
+
+  return (
+    <dialog
+      ref={dialogRef}
+      closedby="any"
+      aria-labelledby={titleId}
+      onClose={onClose}
+      className="m-auto w-full max-w-2xl rounded-xl border border-slate-700 bg-slate-900 p-5 text-slate-100 shadow-2xl backdrop:bg-slate-950/75"
+    >
+      {isOpen ? (
+        <div className="space-y-3 text-xs leading-relaxed">
+          <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
+            <h2 id={titleId} className="text-base font-bold text-amber-300">
+              How to Play Obelisk (Stone → Steel Age)
+            </h2>
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1 text-slate-300 hover:bg-slate-800 hover:text-white"
+            >
+              Close
+            </button>
+          </div>
+
+          <div
+            role="tablist"
+            aria-label="How to Play sections"
+            className="flex flex-wrap gap-1.5 border-b border-slate-800 pb-2"
+          >
+            {GUIDE_TABS.map((tab) => {
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`rounded-md border px-2.5 py-1 font-medium transition ${
+                    active
+                      ? 'border-amber-500/70 bg-amber-500/20 text-amber-200'
+                      : 'border-slate-800 bg-slate-950 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="max-h-[60vh] space-y-2.5 overflow-y-auto pr-1 text-slate-300">
+            {activeTab === 'basics' && (
+              <>
+                <section>
+                  <h3 className="font-semibold text-amber-200">1. Starter Settlement Cross</h3>
+                  <p>
+                    Every settlement begins with a 5-building starter cross around <strong>Main (12, 12)</strong>:
+                    <strong> Main Hall</strong> (Age controller), <strong>Tent</strong> (Max Pop),{' '}
+                    <strong>Campfire Yard</strong> (Unit training), <strong>Underground Pit</strong> (Storage),
+                    and <strong>Lined Water Pit</strong> (Water reserve).
+                  </p>
+                </section>
+                <section>
+                  <h3 className="font-semibold text-amber-200">2. Auto-Feeding (FEFO) &amp; Water Jars</h3>
+                  <p>
+                    Only active <strong>Pop Used</strong> consumes <strong>1 Food + 1 Water Jar</strong> per in-game
+                    day (4 real hours at 6× Offline speed). Fastest-spoiling food is eaten first; build a{' '}
+                    <strong>Granary</strong> to reduce food spoilage by -60%. On water tiles, Gatherers/Hunters
+                    haul <strong>10 Water Jars</strong> per trip.
+                  </p>
+                </section>
+                <section>
+                  <h3 className="font-semibold text-amber-200">3. Starvation, Degradation &amp; Protection</h3>
+                  <p>
+                    Missing rations stack <strong>Hunger I–III → Sickness → Death</strong>. Active buildings get a
+                    3-day grace buffer before losing <strong>1%/day</strong> condition (<strong>2%/day</strong>{' '}
+                    in Winter). Protect structures inside your <strong>City Wall</strong> (1 → 5 → 9 → 13 → 21 → 49
+                    Capital zone) or <strong>Watchtower</strong> auras (9 → 13 → 21 tiles). Average condition below
+                    20% abandons the village.
+                  </p>
+                </section>
+              </>
+            )}
+
+            {activeTab === 'ages' && (
+              <>
+                <section>
+                  <h3 className="font-semibold text-amber-200">1. Age Progression &amp; Previous-Tier Builds</h3>
+                  <p>
+                    Smelting <strong>Copper → Bronze → Iron → Steel Ingots</strong> unlocks Ages 2–5 on your{' '}
+                    <strong>Main Hall</strong>. New buildings default to your current Age, while the{' '}
+                    <strong>Build</strong> menu&apos;s <strong>T1..T5</strong> pills let you place any earlier unlocked
+                    tier (such as <strong>Workshop T2</strong> without planks) and upgrade later.
+                  </p>
+                </section>
+                <section>
+                  <h3 className="font-semibold text-amber-200">2. Multi-Line Parallel Crafting (T4 &amp; T5)</h3>
+                  <p>
+                    Crafting buildings (<strong>Kitchen</strong>, <strong>Kiln</strong>, <strong>Foundry</strong>,{' '}
+                    <strong>Workshop</strong>) run <strong>1</strong> craft at a time through Bronze (T1–T3),
+                    unlock <strong>2 parallel lines</strong> at Iron (T4), and <strong>3 parallel lines</strong>{' '}
+                    at Steel (T5)—pulling 1 item per free lane from a single shared FIFO queue.
+                  </p>
+                </section>
+                <section>
+                  <h3 className="font-semibold text-amber-200">3. Contextual AoE, Academy &amp; Capital Promotion</h3>
+                  <p>
+                    Hovering placed extractors, Watchtowers, Farmsteads, or Build options highlights their exact{' '}
+                    <strong>Area of Effect (AoE)</strong> on the map. Decrypt Ruin &amp; Obelisk codices inside an{' '}
+                    <strong>Academy (T3+)</strong>. Reaching <strong>Steel Age</strong> lets you separately{' '}
+                    <strong>Promote to Capital</strong> (7×7 City Zone, +15% speed, max 1 manual Capital).
+                  </p>
+                </section>
+              </>
+            )}
+
+            {activeTab === 'economy' && (
+              <>
+                <section>
+                  <h3 className="font-semibold text-amber-200">1. Expanding Farmstead Zones, Crops &amp; Orchards</h3>
+                  <p>
+                    <strong>Farmsteads</strong> unlock an expanding placement zone (<strong>5 → 9 → 13 → 21</strong>{' '}
+                    tiles across T2–T5) for <strong>Crop Fields</strong> (10 year-round crops, N/P/K soil
+                    nutrients), <strong>Orchards</strong> (5 climate tree species), <strong>Animal Pens</strong>,
+                    and <strong>Apiaries</strong>. Use <strong>Clear Field</strong> or <strong>Clear Orchard</strong>{' '}
+                    to remove live or dead plots (keeping Soil Nutrients intact); adding orchard saplings resets the
+                    growth timer. <strong>Windmills</strong> &amp; <strong>Watermills</strong> run{' '}
+                    <strong>1–5</strong> automated recipe slots in parallel.
+                  </p>
+                </section>
+                <section>
+                  <h3 className="font-semibold text-amber-200">2. Timber Camp Finds &amp; Stables Breeding</h3>
+                  <p>
+                    Active non-depleted <strong>Timber Camps</strong> make rare daily forest discoveries: biome
+                    saplings, <strong>Queen Bees</strong>, wild livestock into free Pen/Stables housing, and
+                    zero-casualty Wolf/Bear pelts, meat, and bones. Breed pairs in <strong>Stables</strong> once you
+                    hold 2+ mature adults of a species.
+                  </p>
+                </section>
+                <section>
+                  <h3 className="font-semibold text-amber-200">3. Water Barrels &amp; 2-Tab Market</h3>
+                  <p>
+                    Seal <strong>2 Planks + 100 Water Jars</strong> into a <strong>Water Barrel</strong> at the{' '}
+                    <strong>Workshop</strong> to trade or ship bulk water via Caravans/Convoys, and unpack barrels
+                    inside your <strong>Cistern</strong> or <strong>Stockpile</strong> (or automatically before
+                    thirst). <strong>Regional Caravan Trade</strong> supports resources, <strong>Water Barrels</strong>,
+                    and live livestock (with Pen/Stables checks); <strong>1:1 Local Barter</strong> stays resources-only.
+                  </p>
+                </section>
+              </>
+            )}
+
+            {activeTab === 'endgame' && (
+              <>
+                <section>
+                  <h3 className="font-semibold text-amber-200">1. Military Units, Refits &amp; Mythic Steels</h3>
+                  <p>
+                    Build <strong>1 Smithy</strong> to research tools, bows, shields, and armor from Stone through
+                    Steel, then refit Barracks divisions across Tiers. Decrypting <strong>Obelisk Blueprints</strong>{' '}
+                    unlocks <strong>Black</strong> (Defense), <strong>Red</strong> (Attack), and <strong>Blue</strong>{' '}
+                    (Speed/Cargo) Mythic Steel alloys &amp; division infusions.
+                  </p>
+                </section>
+                <section>
+                  <h3 className="font-semibold text-amber-200">2. Continent Expeditions, Ruins &amp; The Obelisk</h3>
+                  <p>
+                    Right-click Continent tiles to scout, raid <strong>50 Ruins</strong>, colonize empty land, or
+                    conquer Bandit-held Abandoned Villages (<strong>1 Knight</strong> + rising T1–T5 attack power).
+                    <strong>The Obelisk</strong> features 3 endgame raid depths (<strong>10,000 / 35,000 / 80,000</strong>{' '}
+                    Guardian Power) requiring full Steel/Mythic armies and Cistern water logistics—underpowered
+                    squads are wiped out.
+                  </p>
+                </section>
+                <section>
+                  <h3 className="font-semibold text-amber-200">3. Support Garrisons, Convoys &amp; Climate Events</h3>
+                  <p>
+                    Dispatch <strong>Support Garrisons</strong> and <strong>Send Resources</strong> convoys between your
+                    settlements on the Continent Map. Rare seasonal <strong>Climate Events</strong> (Heatwaves, Cold
+                    Snaps, Monsoons, Storms, Floods, Droughts) periodically shift temperature, moisture, travel, and
+                    decay.
+                  </p>
+                </section>
+              </>
+            )}
+
+            {activeTab === 'controls' && (
+              <>
+                <section>
+                  <h3 className="font-semibold text-amber-200">1. Navigable Tile Menus &amp; Cancelling Tasks</h3>
+                  <p>
+                    Left-click buildings to manage queues or upgrade; right-click any tile to open the compact{' '}
+                    <strong>Quick Menu</strong> and jump cleanly into <strong>Build</strong> (1-click construction +
+                    tier pills), <strong>Team</strong>, or <strong>Intel</strong>. Most queued actions can be
+                    cancelled inside their first <strong>10%</strong> duration (or anytime while queued) for full
+                    refunds.
+                  </p>
+                </section>
+                <section>
+                  <h3 className="font-semibold text-amber-200">2. Sandbox Tools</h3>
+                  <p>
+                    Switch to <strong>Sandbox</strong> to test custom seeds, Dev heatmaps &amp; remaining deposits,{' '}
+                    <strong>1×–3600×</strong> speed, <strong>Test Mode</strong> (free/instant), time jumps, resource
+                    grants, <strong>Climate Event</strong> triggers, Colony spawning, and <strong>Revive Village</strong>{' '}
+                    recovery for abandoned towns.
+                  </p>
+                </section>
+                <p className="text-[11px] text-amber-300">
+                  Desktop Note: Built for Desktop mouse controls (left/right-click menus &amp; wheel zoom).
+                </p>
+              </>
+            )}
+          </div>
+        </div>
+      ) : null}
+    </dialog>
+  );
+}

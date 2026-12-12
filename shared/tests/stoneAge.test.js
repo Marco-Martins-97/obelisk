@@ -707,9 +707,9 @@ describe('Storage pooling (M1), FEFO auto-eating (C1), fractional spoilage (S1),
       { buildingId: 'warehouse', tier: 1, level: 1, status: 'constructing' },
     ]);
     expect(cap).toEqual({
-      generalCapacity: 438,
+      generalCapacity: 488,
       preservedFoodCapacity: 0,
-      totalCapacity: 438,
+      totalCapacity: 488,
       preservedSpoilageMultiplier: 1,
     });
 
@@ -876,8 +876,8 @@ describe('Storage pooling (M1), FEFO auto-eating (C1), fractional spoilage (S1),
     expect(BUILDINGS.kiln.cost.small_stones).toBeGreaterThan(0);
 
     expect(calculateWaterCapacity([{ buildingId: 'cistern', tier: 1, level: 1, status: 'active' }])).toBe(25);
-    expect(calculateWaterCapacity([{ buildingId: 'cistern', tier: 1, level: 2, status: 'active' }])).toBe(42);
-    expect(calculateWaterCapacity([{ buildingId: 'cistern', tier: 1, level: 3, status: 'active' }])).toBe(58);
+    expect(calculateWaterCapacity([{ buildingId: 'cistern', tier: 1, level: 2, status: 'active' }])).toBe(67);
+    expect(calculateWaterCapacity([{ buildingId: 'cistern', tier: 1, level: 3, status: 'active' }])).toBe(108);
 
     // Highest-pop equal casualty splitting matching exact multi-day progression and whole-unit kills.
     const seq1 = trimUnitsBalanced({ gatherer: 13, hunter: 7, builder: 2 }, 4);
@@ -901,15 +901,15 @@ describe('Storage pooling (M1), FEFO auto-eating (C1), fractional spoilage (S1),
 
 describe('Stage 4 Copper Age: Smithy tools, fractional Tier scaling, auto-production, farming, livestock & expeditions', () => {
   it('enforces fractional tier-to-level cap (< next tier base) and Tier upgrade Lv 1 reset rule', () => {
-    const whBases = BUILDINGS.warehouse.storageTierBases; // { 1: 250, 2: 1000, 3: 5000 }
+    const whBases = BUILDINGS.warehouse.storageTierBases; // { 1: 250, 2: 1200, 3: 10000 }
     expect(calculateTierLevelValue(whBases, 1, 1, 3)).toBe(250);
-    expect(calculateTierLevelValue(whBases, 1, 2, 3)).toBe(500);
-    expect(calculateTierLevelValue(whBases, 1, 3, 3)).toBe(750);
-    expect(calculateTierLevelValue(whBases, 1, 3, 3)).toBeLessThan(1000);
-    expect(calculateTierLevelValue(whBases, 2, 1, 3)).toBe(1000);
-    expect(calculateTierLevelValue(whBases, 2, 3, 3)).toBeLessThan(5000);
-    // Even if maxLevel is raised to 10, level 10 of Tier 1 stays strictly < Tier 2 base (1000).
-    expect(calculateTierLevelValue(whBases, 1, 10, 10)).toBeLessThan(1000);
+    expect(calculateTierLevelValue(whBases, 1, 2, 3)).toBe(567);
+    expect(calculateTierLevelValue(whBases, 1, 3, 3)).toBe(883);
+    expect(calculateTierLevelValue(whBases, 1, 3, 3)).toBeLessThan(1200);
+    expect(calculateTierLevelValue(whBases, 2, 1, 3)).toBe(1200);
+    expect(calculateTierLevelValue(whBases, 2, 3, 3)).toBeLessThan(10000);
+    // Even if maxLevel is raised to 10, level 10 of Tier 1 stays strictly < Tier 2 base (1200).
+    expect(calculateTierLevelValue(whBases, 1, 10, 10)).toBeLessThan(1200);
 
     // Building at maxLevel (3) upgrades to Tier 2 (resetting to Lv 1) only when Main >= Tier 2.
     const lockedTier = getBuildingTierUpgradeRule({
@@ -1062,15 +1062,15 @@ describe('Stage 4 Copper Age: Smithy tools, fractional Tier scaling, auto-produc
     });
     const apples = resolveOrchardHarvest({ plot: orchardYear['11,11'].orchardPlot, season: 'autumn', year: 2 });
     expect(apples.itemId).toBe('apples');
-    expect(apples.harvestedQty).toBe(40); // 5 trees * 8
+    expect(apples.harvestedQty).toBe(120); // 5 trees * 24
 
-    // Livestock daily feeding: 1 grain + 1 water -> 1 manure + goat milk / sheep wool / chicken eggs.
+    // Livestock daily feeding: 1 grain + 1 water -> 1 manure + goat milk (3) / sheep wool (1) / chicken eggs (3).
     const live = advanceDailyLivestock({
       animals: { goat: 1, sheep: 1, chicken: 1, horse: 1 },
       inventory: { grain: 4 },
       water: 10,
     });
-    expect(live.produced).toEqual({ manure: 4, milk: 1, wool: 1, eggs: 1 });
+    expect(live.produced).toEqual({ manure: 4, milk: 3, wool: 1, eggs: 3 });
     expect(live.water).toBe(6);
     expect(live.inventory.grain).toBeUndefined();
     expect(LIVESTOCK.horse.dailyManure).toBe(1);
@@ -1119,8 +1119,8 @@ describe('Stage 4 Copper Age: Smithy tools, fractional Tier scaling, auto-produc
       building: { buildingId: 'warehouse', tier: 1, level: 1 },
     });
     expect(whPreview.nextLevel.targetLevel).toBe(2);
-    expect(whPreview.nextLevel.summary).toContain('+188 Storage');
-    expect(whPreview.nextTier.summary).toContain('+750 Storage');
+    expect(whPreview.nextLevel.summary).toContain('+238 Storage');
+    expect(whPreview.nextTier.summary).toContain('+950 Storage');
 
     const houseLv5Preview = getBuildingUpgradePreview({
       building: { buildingId: 'house', tier: 1, level: 5 },
@@ -1145,9 +1145,9 @@ describe('Stage 4 Copper Age: Smithy tools, fractional Tier scaling, auto-produc
       },
       animals: { goat: 2, horse: 1 },
     });
-    expect(summary.find((s) => s.resourceId === 'water').ratePerDay).toBe(30);
+    expect(summary.find((s) => s.resourceId === 'water').ratePerDay).toBe(50);
     expect(summary.find((s) => s.resourceId === 'manure').ratePerDay).toBe(3);
-    expect(summary.find((s) => s.resourceId === 'milk').ratePerDay).toBe(2);
+    expect(summary.find((s) => s.resourceId === 'milk').ratePerDay).toBe(6);
   });
 
   it('scales Well output by territory + tile moisture, runs 3-day grace + Wall degradation, repairs, and safe demolish checks', () => {
@@ -1430,7 +1430,7 @@ describe('Stage 4 Copper Age: Smithy tools, fractional Tier scaling, auto-produc
         building: { buildingId: 'port', tier: 3, level: 1, status: 'active' },
         tile: { isWater: false, buildable: true },
       })[0],
-    ).toMatchObject({ resourceId: 'fish', ratePerDay: 15 });
+    ).toMatchObject({ resourceId: 'fish', ratePerDay: 30 });
 
     // Inter-Territory Caravan trade plan scales distanceKm (distance * 12.5 km), caravansNeeded, arrival & return.
     const tradePlan = calculateMarketTradePlan({
@@ -1681,10 +1681,10 @@ describe('Stage 4 Copper Age: Smithy tools, fractional Tier scaling, auto-produc
       unlockedTechs: ['iron_saw'],
       deltaVirtualMs: REAL_MS_PER_INGAME_DAY,
     });
-    // At 1.5x speed over 24h = 36h total work, Windmill crafts ONLY 1 item at a time round-robin:
-    // 23x saw_planks (0.75h -> +92 planks) & 23x braid_rope_straw (0.80h -> +23 rope).
-    expect(millSim.inventory.planks).toBe(92);
-    expect(millSim.inventory.rope).toBe(23);
+    // At 1.5x speed over 24h = 36h per parallel slot:
+    // Slot 1 runs 48x saw_planks (0.75h -> +192 planks) & Slot 2 runs 45x braid_rope_straw (0.80h -> +45 rope).
+    expect(millSim.inventory.planks).toBe(192);
+    expect(millSim.inventory.rope).toBe(45);
 
     // Upfront deduction check: half-finished 0.4h watermill craft deducts 2 wood_logs immediately and completes on next 0.4h.
     const halfMill = advanceMillAutoCrafting({
@@ -1801,19 +1801,19 @@ describe('Stage 4 Copper Age: Smithy tools, fractional Tier scaling, auto-produc
     const conqWeak = calculateConquerAbandonedPlan({
       from: { x: 10, y: 10 },
       to: { x: 12, y: 10 },
-      units: { knight: 1 }, // 45 atk < 120 bandit power for Tier 3
+      units: { knight: 1 }, // 53 atk < 350 bandit power for Tier 3
       abandonedMainTier: 3,
       storedFood: 500,
       water: 500,
     });
     expect(conqWeak.allowed).toBe(false);
-    expect(conqWeak.banditPower).toBe(120);
+    expect(conqWeak.banditPower).toBe(350);
 
     const conqReady = calculateConquerAbandonedPlan({
       from: { x: 10, y: 10 },
       to: { x: 12, y: 10 },
-      units: { knight: 1, swordsman: 3 },
-      unitTiers: { swordsman: 4 }, // 45 + 3*34 = 147 >= 120
+      units: { knight: 1, swordsman: 12 },
+      unitTiers: { swordsman: 4 }, // 39 + 12*28 = 375 >= 350
       abandonedMainTier: 3,
       storedFood: 500,
       water: 500,
@@ -1953,16 +1953,16 @@ describe('Stage 7 Steel Age: Tier 5 evolution, Mythic Steels, 3-Depth Obelisk & 
     expect(wipedOutcome.itemsBroughtBack).toEqual({});
     expect(wipedOutcome.blueprintDropped).toBeNull();
 
-    // Strong Steel/Mythic army overcomes the Outer Ring and Core.
+    // Strong Steel/Mythic army overcomes the 80,000-power Core.
     const strongPlan = calculateObeliskExpeditionPlan({
       from: { x: 48, y: 50 },
       to: obeliskTile,
       depthId: 'core',
-      units: { knight: 10, swordsman: 10, wagon: 2 },
+      units: { knight: 1000, swordsman: 800, wagon: 100 },
       unitTiers: { knight: 5, swordsman: 5 },
       unitMythicSteels: { knight: 'blue', swordsman: 'black' },
-      storedFood: 1000,
-      water: 1000,
+      storedFood: 50000,
+      water: 50000,
     });
     expect(strongPlan.willWipeOut).toBe(false);
 
@@ -1971,7 +1971,7 @@ describe('Stage 7 Steel Age: Tier 5 evolution, Mythic Steels, 3-Depth Obelisk & 
       continentSize: 100,
       targetTile: obeliskTile,
       depthId: 'core',
-      units: { knight: 10, swordsman: 10, wagon: 2 },
+      units: { knight: 1000, swordsman: 800, wagon: 100 },
       unitTiers: { knight: 5, swordsman: 5 },
       unitMythicSteels: { knight: 'blue', swordsman: 'black' },
       unlockedBlueprints: [],
@@ -1987,7 +1987,7 @@ describe('Stage 7 Steel Age: Tier 5 evolution, Mythic Steels, 3-Depth Obelisk & 
       continentSize: 100,
       targetTile: obeliskTile,
       depthId: 'core',
-      units: { knight: 10, swordsman: 10, wagon: 2 },
+      units: { knight: 1000, swordsman: 800, wagon: 100 },
       unitTiers: { knight: 5, swordsman: 5 },
       unlockedTechs: ['black_steel_alloy', 'red_steel_alloy', 'blue_steel_alloy'],
       rng: createPrng(1),

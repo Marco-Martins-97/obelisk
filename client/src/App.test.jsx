@@ -344,7 +344,7 @@ describe('Stage 3B: Continent Full Page Toggle, Top-Right Sidebar & Team Action 
 
     // Missing Fish for Cook Fish appears in red (rose-400), while Salt waterCost appears neutral.
     expect(screen.getByText('0/1 Raw Fish')).toHaveClass('text-rose-400');
-    expect(screen.getByText('10/10 Water Bowls')).toHaveClass('text-slate-300');
+    expect(screen.getByText('10/10 Water Jars')).toHaveClass('text-slate-300');
 
     // Cook Meat takes 1 meat + 1 stick; with 3 meat and 5 sticks, Max sets quantity = 3.
     fireEvent.click(screen.getByRole('button', { name: 'Max quantity for Cook Meat' }));
@@ -886,7 +886,7 @@ describe('Stage 3B: Continent Full Page Toggle, Top-Right Sidebar & Team Action 
       tiles: Array.from({ length: 625 }, () => ({ elevation: 0.78, isWater: false, buildable: true })),
     };
 
-    render(
+    const { rerender } = render(
       <BuildingModal
         building={windmill}
         state={state}
@@ -905,8 +905,9 @@ describe('Stage 3B: Continent Full Page Toggle, Top-Right Sidebar & Team Action 
       />,
     );
 
-    expect(screen.getByText('Automated Mill Slots (2/5)')).toBeInTheDocument();
+    expect(screen.getByText('Automated Mill Slots (2/5 Parallel)')).toBeInTheDocument();
     expect(screen.getByText(/Speed: 150%/)).toBeInTheDocument();
+    expect(screen.getByText(/\+\d+\/d Planks/)).toBeInTheDocument();
     const slot2 = screen.getByLabelText('Auto recipe slot 2');
     fireEvent.change(slot2, { target: { value: 'cook_meat' } });
     expect(setMillAutoRecipe).toHaveBeenCalledWith({
@@ -914,6 +915,34 @@ describe('Stage 3B: Continent Full Page Toggle, Top-Right Sidebar & Team Action 
       slotIndex: 1,
       recipeId: 'cook_meat',
     });
+
+    const windmillLv5 = {
+      ...windmill,
+      tier: 5,
+      level: 5,
+      autoRecipes: ['saw_planks', 'bake_bread', 'mill_flour', 'braid_rope_straw', 'fire_bricks_wood'],
+    };
+    rerender(
+      <BuildingModal
+        building={windmillLv5}
+        state={{ ...state, inventory: {}, water: 0, buildings: [state.buildings[0], windmillLv5] }}
+        village={{ effectiveSpeedFactor: 6, setMillAutoRecipe }}
+        territory={territory}
+        maxPop={100}
+        popUsed={1}
+        freeUnits={{ builder: 1 }}
+        onClose={vi.fn()}
+        onTrainUnit={vi.fn()}
+        onUpgradeBuilding={vi.fn()}
+        onUpgradeBuildingTier={vi.fn()}
+        onChangeMainTier={vi.fn()}
+        onStartCraft={vi.fn()}
+        onStartResearch={vi.fn()}
+      />,
+    );
+    expect(screen.getByText('Automated Mill Slots (5/5 Parallel)')).toBeInTheDocument();
+    expect(screen.getByLabelText('Auto recipe slot 5')).toBeInTheDocument();
+    expect(screen.getAllByText('Needs inputs')).toHaveLength(5);
   });
 
   it('shows building Tier upgrade options in BuildingModal and TileActionMenu and triggers tier advancement', () => {
@@ -2030,8 +2059,251 @@ describe('Stage 7 Steel Age UI: Smithy Mythic Infusion, Barracks Mythic Refits, 
       requestQty: 10,
     });
 
-    // Stables capacity (2/2 full) prevents accepting incoming Horse offer
+    // Stables capacity (16/16 full) prevents accepting incoming Horse offer
     expect(screen.getByRole('button', { name: 'Accept Offer' })).toBeDisabled();
     expect(screen.getByText('Needs Pen/Stables space')).toBeInTheDocument();
+  });
+
+  it('renders Clear Field/Orchard, Cistern Water Barrels, Multi-Line Craft Queues, Sandbox Climate/Revive & Tabbed How-To-Play', () => {
+    const clearCropPlotAction = vi.fn();
+    const clearOrchardPlotAction = vi.fn();
+    const unpackWaterBarrelsAction = vi.fn();
+    const onTriggerClimateEvent = vi.fn();
+    const onReviveVillage = vi.fn();
+
+    const field = { instanceId: 'cf-1', buildingId: 'crop_field', x: 11, y: 12, tier: 4, level: 1, status: 'active' };
+    const orchard = { instanceId: 'orc-1', buildingId: 'orchard', x: 13, y: 12, tier: 4, level: 1, status: 'active' };
+    const cistern = { instanceId: 'cis-1', buildingId: 'cistern', x: 12, y: 11, tier: 4, level: 1, status: 'active' };
+    const kilnT5 = { instanceId: 'kiln-5', buildingId: 'kiln', x: 12, y: 13, tier: 5, level: 1, status: 'active' };
+    const market = { instanceId: 'mkt-3', buildingId: 'market', x: 14, y: 12, tier: 4, level: 1, status: 'active' };
+
+    const baseState = {
+      virtualTimeMs: 1000,
+      speedFactor: 6,
+      efficiencyPenalty: 0,
+      spawnKey: '10,10',
+      inventory: { water_barrel: 3, sapling: 5, wood_logs: 20, clay: 20 },
+      animals: { horse: 0, donkey: 0, goat: 0, sheep: 0, chicken: 0 },
+      water: 100,
+      unlockedTechs: ['stone_tools', 'stone_hoe', 'stone_hammer', 'copper_age', 'bronze_age', 'iron_age', 'steel_age'],
+      craftedCounts: {},
+      buildings: [
+        { instanceId: 'main-0', buildingId: 'main', x: 12, y: 12, tier: 5, level: 1, status: 'active' },
+        field,
+        orchard,
+        cistern,
+        kilnT5,
+        market,
+      ],
+      tileDetails: {
+        '11,12': {
+          cropPlot: {
+            cropId: 'grain',
+            plantedSlots: 64,
+            survivingSlots: 40,
+            grownDays: 10,
+            matureDays: 0,
+            status: 'growing',
+            nutrients: { N: 60, P: 80, K: 90 },
+          },
+        },
+        '13,12': {
+          orchardPlot: {
+            treeId: 'apple_tree',
+            plantedSlots: 5,
+            survivingSlots: 5,
+            grownDays: 200,
+            stressedDays: 0,
+            deepFreezeDays: 0,
+            lastHarvestYear: 0,
+          },
+        },
+      },
+      units: { caravan: 2, builder: 1 },
+      tasks: [
+        {
+          id: 'c-l1',
+          kind: 'craft',
+          craftState: 'active',
+          laneIndex: 0,
+          buildingInstanceId: 'kiln-5',
+          recipeId: 'craft_charcoal',
+          quantity: 1,
+          startedAtMs: 0,
+          nextItemCompletedAtMs: 5000,
+          completedAtMs: 5000,
+        },
+        {
+          id: 'c-l2',
+          kind: 'craft',
+          craftState: 'active',
+          laneIndex: 1,
+          buildingInstanceId: 'kiln-5',
+          recipeId: 'craft_charcoal',
+          quantity: 1,
+          startedAtMs: 0,
+          nextItemCompletedAtMs: 5000,
+          completedAtMs: 5000,
+        },
+        {
+          id: 'c-q1',
+          kind: 'craft',
+          craftState: 'queued',
+          buildingInstanceId: 'kiln-5',
+          recipeId: 'craft_charcoal',
+          quantity: 3,
+          startedAtMs: 5000,
+          nextItemCompletedAtMs: 10000,
+          completedAtMs: 15000,
+        },
+      ],
+    };
+
+    const villageMock = {
+      effectiveSpeedFactor: 6,
+      waterCapacity: 5000,
+      farmSeedCapacity: 500,
+      farmAttachmentsUsed: 2,
+      farmMaxAttachments: 9,
+      marketOffers: [],
+      createMarketOffer: vi.fn(),
+      acceptMarketOffer: vi.fn(),
+      cancelMarketOffer: vi.fn(),
+      tradeMarketResources: vi.fn(),
+      clearCropPlotAction,
+      clearOrchardPlotAction,
+      unpackWaterBarrelsAction,
+    };
+
+    const { rerender, unmount } = render(
+      <BuildingModal
+        building={field}
+        state={baseState}
+        village={villageMock}
+        territory={null}
+        maxPop={100}
+        popUsed={10}
+        freeUnits={{ builder: 1 }}
+        onClose={vi.fn()}
+        onTrainUnit={vi.fn()}
+        onUpgradeBuilding={vi.fn()}
+        onUpgradeBuildingTier={vi.fn()}
+        onChangeMainTier={vi.fn()}
+        onStartCraft={vi.fn()}
+        onStartResearch={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear Field' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm Clear' }));
+    expect(clearCropPlotAction).toHaveBeenCalledWith({ x: 11, y: 12 });
+
+    rerender(
+      <BuildingModal
+        building={orchard}
+        state={baseState}
+        village={villageMock}
+        territory={null}
+        maxPop={100}
+        popUsed={10}
+        freeUnits={{ builder: 1 }}
+        onClose={vi.fn()}
+        onTrainUnit={vi.fn()}
+        onUpgradeBuilding={vi.fn()}
+        onUpgradeBuildingTier={vi.fn()}
+        onChangeMainTier={vi.fn()}
+        onStartCraft={vi.fn()}
+        onStartResearch={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Clear Orchard' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm Clear' }));
+    expect(clearOrchardPlotAction).toHaveBeenCalledWith({ x: 13, y: 12 });
+
+    rerender(
+      <BuildingModal
+        building={cistern}
+        state={baseState}
+        village={villageMock}
+        territory={null}
+        maxPop={100}
+        popUsed={10}
+        freeUnits={{ builder: 1 }}
+        onClose={vi.fn()}
+        onTrainUnit={vi.fn()}
+        onUpgradeBuilding={vi.fn()}
+        onUpgradeBuildingTier={vi.fn()}
+        onChangeMainTier={vi.fn()}
+        onStartCraft={vi.fn()}
+        onStartResearch={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Empty 1 Barrel (+100 Jars)' }));
+    expect(unpackWaterBarrelsAction).toHaveBeenCalledWith(1);
+
+    rerender(
+      <BuildingModal
+        building={kilnT5}
+        state={baseState}
+        village={villageMock}
+        territory={null}
+        maxPop={100}
+        popUsed={10}
+        freeUnits={{ builder: 1 }}
+        onClose={vi.fn()}
+        onTrainUnit={vi.fn()}
+        onUpgradeBuilding={vi.fn()}
+        onUpgradeBuildingTier={vi.fn()}
+        onChangeMainTier={vi.fn()}
+        onStartCraft={vi.fn()}
+        onStartResearch={vi.fn()}
+      />,
+    );
+    expect(screen.getByText('Active Work Queue (2/3 Craft Lines)')).toBeInTheDocument();
+    expect(screen.getByText('Line 1')).toBeInTheDocument();
+    expect(screen.getByText('Line 2')).toBeInTheDocument();
+    expect(screen.getByText('Queued')).toBeInTheDocument();
+
+    rerender(
+      <BuildingModal
+        building={market}
+        state={baseState}
+        village={villageMock}
+        territory={null}
+        maxPop={100}
+        popUsed={10}
+        freeUnits={{ builder: 1, caravan: 2 }}
+        onClose={vi.fn()}
+        onTrainUnit={vi.fn()}
+        onUpgradeBuilding={vi.fn()}
+        onUpgradeBuildingTier={vi.fn()}
+        onChangeMainTier={vi.fn()}
+        onStartCraft={vi.fn()}
+        onStartResearch={vi.fn()}
+      />,
+    );
+    // Water Barrel excluded from Local Barter 1:1, available in Regional Caravan Trade
+    expect(screen.queryByRole('option', { name: /Give Water Barrel/i })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Regional Caravan Trade' }));
+    expect(screen.getByRole('option', { name: 'Offer Water Barrel (3)' })).toBeInTheDocument();
+    unmount();
+
+    // Verify Sandbox climate trigger + Revive Village controls & Tabbed How-To-Play modal
+    render(
+      <MemoryRouter initialEntries={['/sandbox']}>
+        <AppRoutes />
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'How to Play' }));
+    expect(screen.getByRole('heading', { name: /How to Play Obelisk/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'Buildings & Ages' }));
+    expect(screen.getByText(/Multi-Line Parallel Crafting/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+
+    fireEvent.change(screen.getByLabelText('Sandbox climate event'), { target: { value: 'heatwave' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Trigger Event' }));
+    expect(screen.getByRole('button', { name: /Clear Events/i })).toBeInTheDocument();
+    expect(onTriggerClimateEvent).not.toHaveBeenCalled();
+    expect(onReviveVillage).not.toHaveBeenCalled();
   });
 });

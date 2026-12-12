@@ -19,6 +19,7 @@ import {
   canDemolishBuilding,
   getAcademyBlueprintOptions,
   getActiveTransportUnitCount,
+  getBuildingCraftLines,
   getBuildingTierConfig,
   getBuildingTierUpgradeRule,
   getBuildingUpgradePreview,
@@ -1214,10 +1215,19 @@ export default function BuildingModal({
                 </section>
               )}
 
-              {/* Sequential Building Production / Research Queue (1 item at a time) */}
-              {activeCraftOrResearch.length > 0 && (
+              {/* Sequential / Multi-Line Building Production & Research Queue */}
+              {activeCraftOrResearch.length > 0 && (() => {
+                const craftLines = getBuildingCraftLines(building.buildingId, activeTier);
+                const activeCraftCount = activeCraftOrResearch.filter(
+                  (t) => t.kind === 'craft' && t.craftState === 'active',
+                ).length;
+                return (
                 <section className="rounded-lg border border-sky-800/60 bg-sky-950/30 p-2.5">
-                  <div className="font-semibold text-sky-300">Active Work Queue (Sequential)</div>
+                  <div className="font-semibold text-sky-300">
+                    {craftLines > 1
+                      ? `Active Work Queue (${activeCraftCount}/${craftLines} Craft Lines)`
+                      : 'Active Work Queue (Sequential)'}
+                  </div>
                   {activeCraftOrResearch.map((t, idx) => {
                     const qtyPrefix = (t.quantity ?? 1) > 1 ? `${t.quantity}x ` : '';
                     const taskLabel =
@@ -1228,13 +1238,22 @@ export default function BuildingModal({
                             ? 'Decrypt Obelisk Blueprint'
                             : 'Decrypt Ancient Blueprint'
                           : t.recipeId
-                            ? `${qtyPrefix}${RECIPES[t.recipeId].name}`
+                            ? `${qtyPrefix}${RECIPES[t.recipeId]?.name ?? t.recipeId}`
                             : TECHNOLOGIES[t.techId]?.name ?? t.techId;
                     const cancelInfo =
                       !isAbandoned && cancelTaskFn
                         ? getTaskCancelInfo(t, state.virtualTimeMs)
                         : { allowed: false, cancelMode: null };
-                    const isFirstInQueue = idx === 0 && (t.startedAtMs ?? 0) <= state.virtualTimeMs;
+                    const isParallelActive = t.kind === 'craft' && t.craftState === 'active';
+                    const isFirstInQueue =
+                      t.craftState === 'queued'
+                        ? false
+                        : isParallelActive || (idx === 0 && (t.startedAtMs ?? 0) <= state.virtualTimeMs);
+                    const badgeText = isParallelActive && craftLines > 1
+                      ? `Line ${(t.laneIndex ?? 0) + 1}`
+                      : isFirstInQueue
+                        ? 'Active'
+                        : 'Queued';
                     const currentItemEndMs = t.nextItemCompletedAtMs ?? t.completedAtMs;
                     const cancelLabel =
                       cancelInfo.cancelMode === 'waiting_only'
@@ -1253,7 +1272,7 @@ export default function BuildingModal({
                                 : 'bg-slate-800 text-slate-300'
                             }`}
                           >
-                            {isFirstInQueue ? 'Active' : 'Queued'}
+                            {badgeText}
                           </span>
                           <span>{taskLabel}</span>
                         </div>
@@ -1277,7 +1296,8 @@ export default function BuildingModal({
                     );
                   })}
                 </section>
-              )}
+                );
+              })()}
 
               {village && (
                 <CopperAgeBuildingPanels

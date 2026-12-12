@@ -5,11 +5,16 @@ import {
   BREEDING_BALANCE,
   BUILDINGS,
   CAPITAL_PROMOTION_BALANCE,
+  COMBAT_DIFFICULTY_BALANCE,
+  CRAFT_LINES_BY_TIER,
   CROPS,
   DAYS_PER_SEASON,
+  DAYS_PER_YEAR,
   EXTRACTION_BALANCE,
+  FARM_AOE_TILES,
   FARMING_BALANCE,
   GAME_BALANCE,
+  OBELISK_DEPTHS,
   ORCHARD_TREES,
   REAL_MS_PER_INGAME_DAY,
   REAL_MS_PER_INGAME_HOUR,
@@ -19,26 +24,37 @@ import {
   STABLES_SPECIES,
   STARTER_LAYOUT,
   TECHNOLOGIES,
+  WATER_BARREL_BALANCE,
   advanceContinuousProduction,
   advanceCropFieldsAndOrchards,
   advanceDailyApiaries,
   advanceDailyBreedingJobs,
+  advanceMillAutoCrafting,
   calculateBuildTimestamps,
   calculateBuildingRepairCost,
+  calculateConquerAbandonedPlan,
+  calculateFarmMaxAttachments,
   calculateLevelUpgradeCost,
   calculateLevelUpgradeTimeHours,
+  calculateMaxPopulation,
   calculateScaledActionHours,
+  calculateStorageCapacity,
+  calculateWaterCapacity,
   canBuildOrUpgradeBuilding,
   canStartStablesBreeding,
+  clearCropPlot,
+  clearOrchardPlot,
   createBreedingJob,
   createEmptyCropPlot,
   createEmptyOrchardPlot,
   createPrng,
+  createSandboxClimateEvent,
   getAcademyBlueprintOptions,
   getActiveClimateEvents,
   getAnimalHousingRemainingForSpecies,
   getAnimalHousingStatus,
   getBuildingAoePreview,
+  getBuildingCraftLines,
   getBuildingDailyProduction,
   getBuildingTierConfig,
   getBuildingTierUpgradeRule,
@@ -47,6 +63,7 @@ import {
   getCityZoneTileCount,
   getExtractionAoeTileCount,
   getMainTierChangeRule,
+  getMillSlotDailyRate,
   getTerritoryClimateModifiers,
   getTileMaskCoords,
   getTileMaskOffsets,
@@ -57,9 +74,12 @@ import {
   plantCropPlot,
   plantOrchardPlot,
   resolveAcademyBlueprintUnlock,
+  resolveCropHarvest,
   resolveOrchardHarvest,
   rollDailyTimberForestDiscoveries,
   rollQueenBeeCapture,
+  unpackWaterBarrels,
+  validateBuildingPlacement,
 } from '../index.js';
 
 describe('Stage 8 Economy, Balance Registry, Tile Masks & Zero Soft-Locks', () => {
@@ -722,5 +742,352 @@ describe('Stage 8 Extraction AoE, Farming, Apiary, Stables Breeding, Academy & C
     expect(isLiveAnimalResourceId('queen_bee')).toBe(false);
     expect(getAnimalHousingRemainingForSpecies('goat', { goat: 1 }, [pen])).toBeGreaterThan(0);
     expect(getAnimalHousingRemainingForSpecies('horse', {}, [pen])).toBe(0);
+  });
+
+  it('supports Clear Field/Orchard, Orchard timer reset on replant, Water Barrels & parallel craft lines', () => {
+    // 1. clearCropPlot preserves N/P/K soil nutrients on live & dead plots
+    const fertilizedPlot = {
+      ...createEmptyCropPlot(),
+      cropId: 'grain',
+      plantedSlots: 64,
+      survivingSlots: 0,
+      grownDays: 40,
+      status: 'withered',
+      nutrients: { N: 42, P: 85, K: 90 },
+    };
+    const clearedCrop = clearCropPlot(fertilizedPlot);
+    expect(clearedCrop.status).toBe('empty');
+    expect(clearedCrop.cropId).toBeNull();
+    expect(clearedCrop.plantedSlots).toBe(0);
+    expect(clearedCrop.nutrients).toEqual({ N: 42, P: 85, K: 90 });
+
+    // 2. plantOrchardPlot resets maturity timer when new saplings are added; clearOrchardPlot empties grove
+    const partiallyGrownOrchard = {
+      treeId: 'apple_tree',
+      plantedSlots: 2,
+      survivingSlots: 2,
+      grownDays: 336,
+      stressedDays: 12,
+      deepFreezeDays: 0,
+      lastHarvestYear: 2,
+    };
+    const addedSaplings = plantOrchardPlot({
+      plot: partiallyGrownOrchard,
+      treeId: 'apple_tree',
+      availableSaplings: 3,
+      buildingTier: 2,
+    });
+    expect(addedSaplings.planted).toBe(3);
+    expect(addedSaplings.plot.survivingSlots).toBe(5);
+    expect(addedSaplings.plot.grownDays).toBe(0);
+    expect(addedSaplings.plot.lastHarvestYear).toBe(0);
+
+    const emptiedOrchard = clearOrchardPlot();
+    expect(emptiedOrchard.survivingSlots).toBe(0);
+    expect(emptiedOrchard.grownDays).toBe(0);
+
+    // 3. Water Barrel recipe & unpacking into capped Cistern
+    expect(RESOURCES.water_barrel.waterValue).toBe(WATER_BARREL_BALANCE.waterPerBarrel);
+    expect(RECIPES.fill_water_barrel.inputs.planks).toBe(2);
+    expect(RECIPES.fill_water_barrel.waterCostBowls).toBe(100);
+    const unpacked = unpackWaterBarrels({
+      inventory: { water_barrel: 5, sticks: 10 },
+      water: 100,
+      waterCapacity: 350,
+      count: 'fill',
+    });
+    expect(unpacked.unpackedCount).toBe(3);
+    expect(unpacked.water).toBe(350);
+    expect(unpacked.inventory.water_barrel).toBe(2);
+
+    // 4. Multi-line craft lanes (1 until Bronze T3, 2 Iron T4, 3 Steel T5) only on crafting buildings
+    expect(CRAFT_LINES_BY_TIER).toEqual({ 1: 1, 2: 1, 3: 1, 4: 2, 5: 3 });
+    expect(getBuildingCraftLines('firepit', 3)).toBe(1);
+    expect(getBuildingCraftLines('kiln', 4)).toBe(2);
+    expect(getBuildingCraftLines('workshop', 5)).toBe(3);
+    expect(getBuildingCraftLines('foundry', 5)).toBe(3);
+    expect(getBuildingCraftLines('barracks', 5)).toBe(1);
+  });
+
+  it('supports Sandbox forced climate triggers, Option 6A 1-year full-pop surplus, Farm AoE & 10x+ Obelisk/Bandit power', () => {
+    // 1. Sandbox forced climate trigger overrides regional epicenter cleanly
+    const ev = createSandboxClimateEvent({
+      eventId: 'heatwave',
+      dayIndex: 10,
+      coords: { x: 42, y: 55 },
+      seed: 'sbx-climate',
+      seq: 1,
+    });
+    expect(ev.isForced).toBe(true);
+    const active = getActiveClimateEvents({
+      seed: 'sbx-climate',
+      dayIndex: 10,
+      continentSize: 100,
+      forcedEvents: [ev],
+    });
+    expect(active.some((e) => e.id === 'heatwave')).toBe(true);
+    const mod = getTerritoryClimateModifiers({
+      seed: 'sbx-climate',
+      dayIndex: 10,
+      coords: { x: 42, y: 55 },
+      continentSize: 100,
+      forcedEvents: [ev],
+    });
+    expect(mod.tempOffsetC).toBeGreaterThanOrEqual(12);
+
+    // 2. Max settlement capacities (Option 6A), Smithy cap 1, Farmstead 5/9/13/21 placement
+    expect(BUILDINGS.smithy.maxCount).toBe(1);
+    expect(FARM_AOE_TILES).toEqual({ 2: 5, 3: 9, 4: 13, 5: 21 });
+
+    const maxBuildings = [];
+    for (const b of Object.values(BUILDINGS)) {
+      const count = b.maxCount ?? 1;
+      const mt = b.maxTier ?? 5;
+      const ml = getBuildingTierConfig(b.id, mt).maxLevel;
+      for (let i = 0; i < count; i += 1) {
+        maxBuildings.push({
+          instanceId: `${b.id}-${i}`,
+          buildingId: b.id,
+          x: 12,
+          y: 12,
+          tier: mt,
+          level: ml,
+          status: 'active',
+          condition: 100,
+        });
+      }
+    }
+
+    const maxPop = calculateMaxPopulation(maxBuildings);
+    const sto = calculateStorageCapacity(maxBuildings);
+    const watCap = calculateWaterCapacity(maxBuildings);
+    const farmAttachCap = calculateFarmMaxAttachments(maxBuildings);
+    const buildableAttachCaps =
+      BUILDINGS.crop_field.maxCount +
+      BUILDINGS.animal_pen.maxCount +
+      BUILDINGS.orchard.maxCount +
+      BUILDINGS.apiary.maxCount;
+
+    expect(maxPop).toBeGreaterThanOrEqual(11500);
+    expect(sto.totalCapacity).toBeGreaterThanOrEqual(1250000);
+    expect(watCap).toBeGreaterThanOrEqual(130000);
+    expect(farmAttachCap).toBeGreaterThanOrEqual(buildableAttachCaps);
+
+    // Farm follows production-building radial scaling: T2 (5) -> orthogonal only; T5 (21) -> 5x5 minus corners
+    const farmTerritory = {
+      size: 25,
+      tiles: Array.from({ length: 625 }, (_, idx) => ({
+        x: idx % 25,
+        y: Math.floor(idx / 25),
+        isWater: false,
+        buildable: true,
+        moisture: 0.2,
+      })),
+    };
+    const farmT2 = [{ instanceId: 'f2', buildingId: 'farm', x: 12, y: 12, tier: 2, level: 1, status: 'active' }];
+    const farmT5 = [{ instanceId: 'f5', buildingId: 'farm', x: 12, y: 12, tier: 5, level: 3, status: 'active' }];
+    expect(validateBuildingPlacement({ buildingId: 'crop_field', x: 13, y: 12, territory: farmTerritory, buildings: farmT2 }).allowed).toBe(true);
+    expect(validateBuildingPlacement({ buildingId: 'crop_field', x: 13, y: 13, territory: farmTerritory, buildings: farmT2 }).allowed).toBe(false);
+    expect(validateBuildingPlacement({ buildingId: 'crop_field', x: 14, y: 13, territory: farmTerritory, buildings: farmT5 }).allowed).toBe(true);
+    expect(validateBuildingPlacement({ buildingId: 'crop_field', x: 14, y: 14, territory: farmTerritory, buildings: farmT5 }).allowed).toBe(false);
+    expect(validateBuildingPlacement({ buildingId: 'crop_field', x: 15, y: 15, territory: farmTerritory, buildings: farmT5 }).allowed).toBe(false);
+
+    // Even arid (0.2 moisture) 3x T5 Wells cover maxPop + livestock daily water
+    const aridWellDaily = maxBuildings
+      .filter((b) => b.buildingId === 'well')
+      .reduce(
+        (sum, w) =>
+          sum +
+          (getBuildingDailyProduction({
+            building: w,
+            tile: farmTerritory.tiles[0],
+            territory: farmTerritory,
+            unlockedTechs: ['steel_shovel'],
+          })[0]?.ratePerDay ?? 0),
+        0,
+      );
+    expect(aridWellDaily).toBeGreaterThan(maxPop);
+
+    // 1-year food simulation (8x T5 Lv5 Crop Fields as Bread + 2x Port Smoked Fish + 3x Royal Orchard) exceeds maxPop * 336
+    const millet = CROPS.millet;
+    const effGrowth = Math.ceil(millet.growthDays / (1 + 4 * FARMING_BALANCE.cropGrowthLevelStep));
+    const harvestsPerYear = Math.floor(DAYS_PER_YEAR / effGrowth);
+    const cropHarv = resolveCropHarvest({
+      plot: {
+        cropId: 'millet',
+        plantedSlots: 512,
+        survivingSlots: 512,
+        grownDays: millet.growthDays,
+        matureDays: 0,
+        status: 'ready',
+        nutrients: { N: 100, P: 100, K: 100 },
+      },
+      unlockedTechs: ['steel_hoe', 'steel_sickle'],
+      buildingLevel: 5,
+    });
+    const netGrainYear = (cropHarv.harvestedQty - 512) * harvestsPerYear * BUILDINGS.crop_field.maxCount;
+    const breadFoodYear = netGrainYear * 2.25 * RESOURCES.bread.foodValue;
+    const portFishDaily = maxBuildings
+      .filter((b) => b.buildingId === 'port')
+      .reduce(
+        (sum, p) =>
+          sum +
+          (getBuildingDailyProduction({
+            building: p,
+            tile: { isWater: false, buildable: true },
+          })[0]?.ratePerDay ?? 0),
+        0,
+      );
+    const totalAnnualFood = breadFoodYear + portFishDaily * DAYS_PER_YEAR * RESOURCES.smoked_fish.foodValue;
+    expect(totalAnnualFood).toBeGreaterThan(maxPop * DAYS_PER_YEAR * 1.15);
+
+    // 3. Option 7B Obelisk & Bandit difficulties
+    expect(OBELISK_DEPTHS.outer_ring.guardianPower).toBe(10000);
+    expect(OBELISK_DEPTHS.inner_sanctum.guardianPower).toBe(35000);
+    expect(OBELISK_DEPTHS.core.guardianPower).toBe(80000);
+    expect(
+      calculateConquerAbandonedPlan({
+        from: { x: 10, y: 10 },
+        to: { x: 12, y: 10 },
+        units: { knight: 1 },
+        abandonedMainTier: 5,
+      }).banditPower,
+    ).toBe(COMBAT_DIFFICULTY_BALANCE.abandonedBanditPowerByTier[5]);
+  });
+
+  it('runs all 5 Windmill & Watermill slots concurrently in parallel matching UI daily rates', () => {
+    const unlocked = [
+      'wood_tools',
+      'stone_tools',
+      'copper_age',
+      'copper_saw',
+      'bronze_age',
+      'iron_age',
+      'iron_saw',
+      'steel_age',
+    ];
+    const highWindTerr = {
+      size: 25,
+      tiles: Array.from({ length: 625 }, () => ({ elevation: 0.78, isWater: false, buildable: true })),
+    };
+
+    // 1. 5 identical slots on Lv5 Watermill produce exact 5x parallel output matching getMillSlotDailyRate
+    const wm5 = {
+      instanceId: 'wtm-5',
+      buildingId: 'watermill',
+      x: 10,
+      y: 10,
+      tier: 4,
+      level: 5,
+      status: 'active',
+      autoRecipes: ['saw_planks', 'saw_planks', 'saw_planks', 'saw_planks', 'saw_planks'],
+    };
+    const rate = getMillSlotDailyRate({
+      building: wm5,
+      tile: highWindTerr.tiles[0],
+      recipe: RECIPES.saw_planks,
+    });
+    expect(rate.batchesPerDay).toBe(32);
+    expect(rate.outputsPerDay.planks).toBe(128);
+
+    const watermillDay = advanceMillAutoCrafting({
+      buildings: [
+        { buildingId: 'warehouse', tier: 5, level: 4, status: 'active' },
+        wm5,
+      ],
+      territory: highWindTerr,
+      inventory: { wood_logs: 1000 },
+      water: 0,
+      unlockedTechs: unlocked,
+      deltaVirtualMs: REAL_MS_PER_INGAME_DAY,
+    });
+    expect(watermillDay.inventory.planks).toBe(rate.outputsPerDay.planks * 5); // 640 planks/day
+
+    // 2. 5 distinct recipes on Lv5 Windmill (incl. mill_flour -> bake_bread chain) over 30-day jump
+    const wind5 = {
+      instanceId: 'wm-5',
+      buildingId: 'windmill',
+      x: 10,
+      y: 10,
+      tier: 5,
+      level: 5,
+      status: 'active',
+      autoRecipes: ['mill_flour', 'bake_bread', 'saw_planks', 'braid_rope_straw', 'fire_bricks_wood'],
+    };
+    const wind30d = advanceMillAutoCrafting({
+      buildings: [
+        { buildingId: 'warehouse', tier: 5, level: 4, status: 'active' },
+        { buildingId: 'warehouse', tier: 5, level: 4, status: 'active' },
+        wind5,
+      ],
+      territory: highWindTerr,
+      inventory: { grain: 20000, wood_logs: 20000, straw: 20000, clay: 20000, sticks: 20000 },
+      water: 50000,
+      unlockedTechs: unlocked,
+      deltaVirtualMs: 30 * REAL_MS_PER_INGAME_DAY,
+    });
+    expect(wind30d.inventory.flour).toBeGreaterThan(0);
+    expect(wind30d.inventory.bread).toBeGreaterThan(0);
+    expect(wind30d.inventory.planks).toBeGreaterThan(0);
+    expect(wind30d.inventory.rope).toBeGreaterThan(0);
+    expect(wind30d.inventory.bricks).toBeGreaterThan(0);
+
+    // 3. Legacy single-line carry state migrates cleanly to slot 2 without losing 50% progress
+    const migrated = advanceMillAutoCrafting({
+      buildings: [
+        { buildingId: 'warehouse', tier: 4, level: 1, status: 'active' },
+        {
+          instanceId: 'wtm-mig',
+          buildingId: 'watermill',
+          x: 10,
+          y: 10,
+          tier: 4,
+          level: 3,
+          status: 'active',
+          autoRecipes: ['saw_planks', null, 'saw_planks'],
+        },
+      ],
+      territory: highWindTerr,
+      inventory: { wood_logs: 4 },
+      water: 0,
+      unlockedTechs: unlocked,
+      autoCraftCarry: {
+        'wtm-mig': { activeRecipeId: 'saw_planks', slotIndex: 2, progress: 0.5 },
+      },
+      deltaVirtualMs: REAL_MS_PER_INGAME_DAY / 60, // 0.4h finishes slot 2 (>= 0.375h) while slot 0 reaches ~0.53
+    });
+    expect(migrated.inventory.planks).toBe(4);
+    expect(migrated.autoCraftCarry['wtm-mig'].slots).toHaveLength(3);
+    expect(migrated.autoCraftCarry['wtm-mig'].slots[0].activeRecipeId).toBe('saw_planks');
+
+    // 4. Storage reservation stops concurrent slots from overfilling past storage cap
+    const nearFull = advanceMillAutoCrafting({
+      buildings: [
+        { buildingId: 'main', tier: 1, level: 1, status: 'active' }, // cap = 0
+        { buildingId: 'warehouse', tier: 1, level: 1, status: 'active' }, // cap = 250
+        {
+          instanceId: 'wtm-cap',
+          buildingId: 'watermill',
+          x: 10,
+          y: 10,
+          tier: 4,
+          level: 5,
+          status: 'active',
+          autoRecipes: ['saw_planks', 'saw_planks', 'saw_planks', 'saw_planks', 'saw_planks'],
+        },
+      ],
+      territory: highWindTerr,
+      inventory: { wood_logs: 10, small_stones: 109 }, // 30 + 218 = 248/250 bulk; +2 net per saw_planks leaves room for 1 batch only
+      water: 0,
+      unlockedTechs: unlocked,
+      deltaVirtualMs: REAL_MS_PER_INGAME_DAY,
+    });
+    expect(nearFull.craftedBatches).toEqual([{ recipeId: 'saw_planks', count: 1 }]);
+    const totalUsedBulk = Object.entries(nearFull.inventory).reduce(
+      (s, [id, q]) => s + q * (RESOURCES[id]?.sizeClass ?? 1),
+      0,
+    );
+    expect(totalUsedBulk).toBe(250);
+    expect(nearFull.inventory.planks).toBe(4);
   });
 });

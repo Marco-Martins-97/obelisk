@@ -579,6 +579,10 @@ export function getBuildingAoePreview({ buildingId, tier, x, y, territory }) {
     if (!tile) continue;
     if (buildingId === 'watchtower') {
       eligibleKeys.add(`${pt.x},${pt.y}`);
+    } else if (buildingId === 'farm') {
+      if (!tile.isWater && tile.buildable && (pt.x !== x || pt.y !== y)) {
+        eligibleKeys.add(`${pt.x},${pt.y}`);
+      }
     } else if (!tile.isWater) {
       if (buildingId === 'timber_camp') {
         if ((tile.forestDensity ?? 0) >= TERRITORY_FOREST_THRESHOLD) {

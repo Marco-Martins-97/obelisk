@@ -1,5 +1,6 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useState } from 'react';
 import { NavLink } from 'react-router';
+import HowToPlayModal from './HowToPlayModal.jsx';
 import { SPEED_OPTIONS } from '../hooks/useStoneAgeVillage.js';
 import { formatClockTime } from '../utils/timeFormat.js';
 
@@ -25,27 +26,6 @@ export default function TopNavbar({
   onResetVillage,
 }) {
   const [guideOpen, setGuideOpen] = useState(false);
-  const guideDialogRef = useRef(null);
-  const guideTitleId = useId();
-
-  useEffect(() => {
-    const dialog = guideDialogRef.current;
-    if (!dialog) return;
-
-    if (guideOpen && !dialog.open) {
-      if (typeof dialog.showModal === 'function') {
-        dialog.showModal();
-      } else {
-        dialog.setAttribute('open', '');
-      }
-    } else if (!guideOpen && dialog.open) {
-      if (typeof dialog.close === 'function') {
-        dialog.close();
-      } else {
-        dialog.removeAttribute('open');
-      }
-    }
-  }, [guideOpen]);
 
   const navLinkClass = ({ isActive }) =>
     `inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-400 ${
@@ -139,78 +119,7 @@ export default function TopNavbar({
         </div>
       </div>
 
-      <dialog
-        ref={guideDialogRef}
-        closedby="any"
-        aria-labelledby={guideTitleId}
-        onClose={() => setGuideOpen(false)}
-        className="m-auto w-full max-w-xl rounded-xl border border-slate-700 bg-slate-900 p-5 text-slate-100 shadow-2xl backdrop:bg-slate-950/75"
-      >
-        {guideOpen ? (
-          <div className="space-y-3 text-xs leading-relaxed">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
-              <h2 id={guideTitleId} className="text-base font-bold text-amber-300">
-                How to Play — Stone &amp; Copper Age Guide
-              </h2>
-              <button
-                type="button"
-                onClick={() => setGuideOpen(false)}
-                className="rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1 text-slate-300 hover:bg-slate-800 hover:text-white"
-              >
-                Close
-              </button>
-            </div>
-
-            <div className="space-y-2.5 text-slate-300">
-              <section>
-                <h3 className="font-semibold text-amber-200">1. Map, Units &amp; Missions</h3>
-                <p>
-                  Left-click <strong>Main Village Hall (12, 12)</strong> to train or dismiss
-                  idle units (Gatherers, Hunters, Builders, Prospectors). Right-click explored tiles
-                  to <strong>Gather</strong>, <strong>Hunt</strong> (watch for Forest Wolves/Bears!),
-                  <strong> Collect Water</strong>, send a <strong>Team</strong>, or open{' '}
-                  <strong>Quick Actions</strong> on placed buildings.
-                </p>
-              </section>
-
-              <section>
-                <h3 className="font-semibold text-amber-200">2. Auto-Feeding, Vessels &amp; Spoilage</h3>
-                <p>
-                  Only <strong>Pop Used</strong> eats 1 food + 1 water bowl per day{' '}
-                  (fastest-spoiling first). Cook or boil Salt at a <strong>Firepit</strong>, craft{' '}
-                  <strong>Woven Baskets</strong> (+15 storage) &amp; <strong>Clay Vessels</strong>{' '}
-                  (+10 water / +20 preserved food), and cure meat on <strong>Drying Racks</strong>.
-                </p>
-              </section>
-
-              <section>
-                <h3 className="font-semibold text-amber-200">3. Starvation, Degradation &amp; Abandonment</h3>
-                <p>
-                  Missing rations stack <strong>Hunger I–III → Sickness → Death</strong>, while
-                  buildings have a 3-day buffer before losing 2%/day (4% Winter; reduced by{' '}
-                  <strong>City Walls</strong>). Use <strong>Repair</strong> / <strong>Repair All</strong>;
-                  below 20% average condition abandons the village (<strong>Start New Village</strong>).
-                </p>
-              </section>
-
-              <section>
-                <h3 className="font-semibold text-amber-200">4. Copper Age, N/P/K Farming &amp; Timers</h3>
-                <p>
-                  All costs show <strong>have/needed</strong> and all durations run in real-time{' '}
-                  <strong>HH:MM:SS</strong>. Smelt a <strong>Copper Ingot</strong> to unlock{' '}
-                  <strong>Smithy</strong> (6 tools), moisture-scaled <strong>Wells</strong>,{' '}
-                  <strong>Farmsteads</strong> (N Manure / P Bone Meal / K Wood Ash),{' '}
-                  <strong>Animal Pens</strong>, Continent Expeditions, and Bronze Age alloying.
-                </p>
-                <p className="mt-1 text-[11px] text-amber-300">
-                  Desktop Note: Built for Desktop mouse controls (left/right-click menus &amp; wheel
-                  zoom); mobile/phone touch browsers are not fully supported yet.
-                </p>
-              </section>
-            </div>
-          </div>
-        ) : null}
-      </dialog>
+      <HowToPlayModal isOpen={guideOpen} onClose={() => setGuideOpen(false)} />
     </header>
   );
 }

@@ -2,14 +2,14 @@ import { RESOURCES } from '@obelisk/shared';
 
 /**
  * Renders a comma-separated resource cost breakdown formatted as `have/needed Resource`,
- * where missing items (or missing water bowls) are highlighted in red (`text-rose-400`)
+ * where missing items (or missing water jars) are highlighted in red (`text-rose-400`)
  * while sufficient entries stay neutral.
  *
  * @param {object} props
  * @param {Record<string, number>} [props.cost={}] - Required resource quantities keyed by resourceId.
  * @param {Record<string, number>} [props.inventory={}] - Available player stockpile counts.
- * @param {number} [props.waterCost=0] - Optional water bowls required (crafting recipes).
- * @param {number} [props.currentWater=0] - Available village water bowls.
+ * @param {number} [props.waterCost=0] - Optional water jars required (crafting recipes).
+ * @param {number} [props.currentWater=0] - Available village water jars.
  * @returns {import('react').JSX.Element} Inline formatted cost breakdown.
  */
 export default function CostInline({
@@ -29,7 +29,7 @@ export default function CostInline({
     entries.push({
       id: 'water',
       qty: waterCost,
-      name: 'Water Bowls',
+      name: 'Water Jars',
       have: currentWater,
     });
   }

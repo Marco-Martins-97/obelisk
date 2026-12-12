@@ -26,6 +26,7 @@ import {
   getBuildingUpgradePreview,
   getMillEfficiencyMultiplier,
   getMillSlotCount,
+  getMillSlotDailyRate,
   getTotalStablesBreedingSlots,
   isLiveAnimalResourceId,
 } from '@obelisk/shared';
@@ -66,6 +67,8 @@ export default function CopperAgeBuildingPanels({
   const [offerResQty, setOfferResQty] = useState(20);
   const [requestResId, setRequestResId] = useState('tin_ore');
   const [requestResQty, setRequestResQty] = useState(10);
+  const [confirmClearCrop, setConfirmClearCrop] = useState(false);
+  const [confirmClearOrchard, setConfirmClearOrchard] = useState(false);
 
   if (!building || building.status !== 'active') return null;
 
@@ -79,6 +82,7 @@ export default function CopperAgeBuildingPanels({
   const localBarterIds = Object.keys(RESOURCES).filter(
     (id) =>
       RESOURCES[id]?.category !== 'livestock' &&
+      id !== 'water_barrel' &&
       id !== 'ancient_blueprint' &&
       id !== 'obelisk_blueprint',
   );
@@ -375,6 +379,52 @@ export default function CopperAgeBuildingPanels({
             </button>
           )}
 
+          {plot.status !== 'empty' && village.clearCropPlotAction && (
+            plot.status === 'withered' ? (
+              <button
+                type="button"
+                disabled={isAbandoned}
+                onClick={() => {
+                  village.clearCropPlotAction({ x: building.x, y: building.y });
+                  setConfirmClearCrop(false);
+                }}
+                className="rounded border border-rose-700/70 bg-rose-950/60 px-2.5 py-1 font-semibold text-rose-200 hover:bg-rose-900/70 disabled:opacity-40"
+              >
+                Clear Dead Crop
+              </button>
+            ) : !confirmClearCrop ? (
+              <button
+                type="button"
+                disabled={isAbandoned}
+                onClick={() => setConfirmClearCrop(true)}
+                className="rounded border border-rose-700/70 bg-rose-950/60 px-2.5 py-1 font-semibold text-rose-200 hover:bg-rose-900/70 disabled:opacity-40"
+              >
+                Clear Field
+              </button>
+            ) : (
+              <div className="inline-flex items-center gap-1">
+                <button
+                  type="button"
+                  disabled={isAbandoned}
+                  onClick={() => {
+                    village.clearCropPlotAction({ x: building.x, y: building.y });
+                    setConfirmClearCrop(false);
+                  }}
+                  className="rounded bg-rose-600 px-2 py-1 font-semibold text-white hover:bg-rose-500"
+                >
+                  Confirm Clear
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmClearCrop(false)}
+                  className="rounded border border-slate-700 px-2 py-1 text-slate-300 hover:bg-slate-800"
+                >
+                  Cancel
+                </button>
+              </div>
+            )
+          )}
+
           {Object.entries(FERTILIZER_TO_NUTRIENT).map(([itemId, nKey]) => (
             <button
               key={itemId}
@@ -451,7 +501,8 @@ export default function CopperAgeBuildingPanels({
             }
             className="rounded bg-emerald-600 px-2.5 py-1 font-semibold text-white hover:bg-emerald-500 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500"
           >
-            Plant {RESOURCES[tree.saplingItemId]?.name ?? 'Saplings'} ({saplingsAvail} avail)
+            Plant {RESOURCES[tree.saplingItemId]?.name ?? 'Saplings'} ({saplingsAvail} avail
+            {plot.survivingSlots > 0 && plot.grownDays > 0 ? ', resets age' : ''})
           </button>
           <button
             type="button"
@@ -461,6 +512,39 @@ export default function CopperAgeBuildingPanels({
           >
             Harvest {RESOURCES[tree.fruitItemId]?.name ?? 'Fruit'} ({tree.harvestSeasons.join('/')})
           </button>
+          {(plot.survivingSlots > 0 || plot.plantedSlots > 0) && village.clearOrchardPlotAction && (
+            !confirmClearOrchard ? (
+              <button
+                type="button"
+                disabled={isAbandoned}
+                onClick={() => setConfirmClearOrchard(true)}
+                className="rounded border border-rose-700/70 bg-rose-950/60 px-2.5 py-1 font-semibold text-rose-200 hover:bg-rose-900/70 disabled:opacity-40"
+              >
+                Clear Orchard
+              </button>
+            ) : (
+              <div className="inline-flex items-center gap-1">
+                <button
+                  type="button"
+                  disabled={isAbandoned}
+                  onClick={() => {
+                    village.clearOrchardPlotAction({ x: building.x, y: building.y });
+                    setConfirmClearOrchard(false);
+                  }}
+                  className="rounded bg-rose-600 px-2 py-1 font-semibold text-white hover:bg-rose-500"
+                >
+                  Confirm Clear
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmClearOrchard(false)}
+                  className="rounded border border-slate-700 px-2 py-1 text-slate-300 hover:bg-slate-800"
+                >
+                  Cancel
+                </button>
+              </div>
+            )
+          )}
         </div>
       </section>
     );
@@ -969,11 +1053,11 @@ export default function CopperAgeBuildingPanels({
     );
   };
 
-  // 8. Windmill & Watermill Automated Recipe Slots (1 slot per level)
+  // 8. Windmill & Watermill Automated Recipe Slots (1 parallel slot per level)
   const renderMillAutomationSection = () => {
     if (building.buildingId !== 'windmill' && building.buildingId !== 'watermill') return null;
     const slotCount = getMillSlotCount(building);
-    const millEff = getMillEfficiencyMultiplier(building, tile);
+    const millEff = getMillEfficiencyMultiplier(building, tile, village.climateModifiers);
     const effPct = Math.round(millEff * 100);
     const unlockedSet = new Set(state.unlockedTechs ?? []);
     const availableRecipes = Object.values(RECIPES).filter(
@@ -987,7 +1071,7 @@ export default function CopperAgeBuildingPanels({
       <section className="space-y-2 rounded-lg border border-cyan-800/60 bg-slate-950/70 p-3">
         <div className="flex items-center justify-between">
           <h3 className="font-semibold text-cyan-300">
-            Automated Mill Slots ({slotCount}/{def.maxLevel})
+            Automated Mill Slots ({slotCount}/{def.maxLevel} Parallel)
           </h3>
           <span className="font-mono text-[11px] text-emerald-300">
             Speed: {effPct}% {building.buildingId === 'windmill' ? '(Elevation Bonus)' : '(Stable River Flow)'}
@@ -997,9 +1081,28 @@ export default function CopperAgeBuildingPanels({
           {Array.from({ length: slotCount }, (_, slotIdx) => {
             const currentId = assigned[slotIdx] ?? '';
             const activeRecipe = currentId ? RECIPES[currentId] : null;
-            const batchesPerDay = activeRecipe
-              ? Math.round(((24 * millEff) / activeRecipe.craftTimeHours) * 10) / 10
-              : 0;
+            const rate = activeRecipe
+              ? getMillSlotDailyRate({
+                  building,
+                  tile,
+                  recipe: activeRecipe,
+                  climateModifiers: village.climateModifiers,
+                  efficiencyPenalty: state.efficiencyPenalty ?? 0,
+                  isCapital: Boolean(state.isCapital),
+                })
+              : null;
+            const batchesPerDay = rate ? Math.round(rate.batchesPerDay * 10) / 10 : 0;
+            const primaryOutId =
+              activeRecipe?.primaryOutputId ?? Object.keys(activeRecipe?.outputs ?? {})[0];
+            const primaryOutQty =
+              rate && primaryOutId ? Math.round((rate.outputsPerDay[primaryOutId] ?? 0) * 10) / 10 : 0;
+            const primaryOutName = primaryOutId ? (RESOURCES[primaryOutId]?.name ?? primaryOutId) : '';
+            const canCurrentlyRun = activeRecipe
+              ? (state.water ?? 0) >= (activeRecipe.waterCostBowls ?? 0) &&
+                Object.entries(activeRecipe.inputs ?? {}).every(
+                  ([id, q]) => (state.inventory?.[id] ?? 0) >= q,
+                )
+              : false;
             return (
               <div
                 key={slotIdx}
@@ -1028,8 +1131,12 @@ export default function CopperAgeBuildingPanels({
                 </select>
                 {activeRecipe && (
                   <span className="font-mono text-[10px] text-amber-300">
-                    ~{batchesPerDay}/day
+                    ~{batchesPerDay}×/d
+                    {primaryOutName ? ` (+${primaryOutQty}/d ${primaryOutName})` : ''}
                   </span>
+                )}
+                {activeRecipe && !canCurrentlyRun && (
+                  <span className="font-mono text-[10px] text-rose-400">Needs inputs</span>
                 )}
               </div>
             );
@@ -1042,6 +1149,39 @@ export default function CopperAgeBuildingPanels({
   return (
     <>
       {renderWallSection()}
+      {building.buildingId === 'cistern' && (() => {
+        const barrels = state.inventory?.water_barrel ?? 0;
+        const wCap = village.waterCapacity ?? 0;
+        const hasWaterSpace = (state.water ?? 0) < wCap;
+        return (
+          <section className="space-y-2 rounded-lg border border-sky-800/60 bg-slate-950/70 p-3">
+            <div className="flex items-center justify-between">
+              <h3 className="font-semibold text-sky-300">Cistern Reserve &amp; Water Barrels</h3>
+              <span className="font-mono text-[11px] text-slate-300">
+                {state.water ?? 0}/{wCap} Water Jars · Barrels: {barrels}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-[11px]">
+              <button
+                type="button"
+                disabled={isAbandoned || barrels < 1 || !hasWaterSpace || !village.unpackWaterBarrelsAction}
+                onClick={() => village.unpackWaterBarrelsAction(1)}
+                className="rounded bg-sky-500 px-2.5 py-1 font-semibold text-slate-950 hover:bg-sky-400 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500"
+              >
+                Empty 1 Barrel (+100 Jars)
+              </button>
+              <button
+                type="button"
+                disabled={isAbandoned || barrels < 1 || !hasWaterSpace || !village.unpackWaterBarrelsAction}
+                onClick={() => village.unpackWaterBarrelsAction('fill')}
+                className="rounded border border-sky-600/70 bg-sky-950/60 px-2.5 py-1 font-semibold text-sky-200 hover:bg-sky-900/70 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                Fill Cistern
+              </button>
+            </div>
+          </section>
+        );
+      })()}
       {renderProductionSection()}
       {renderMillAutomationSection()}
       {renderFarmSection()}

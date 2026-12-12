@@ -65,12 +65,15 @@ import {
   canBuildOrUpgradeBuilding,
   canDemolishBuilding,
   canStartStablesBreeding,
+  clearCropPlot,
+  clearOrchardPlot,
   consumeStoredFoodFEFO,
   createBreedingJob,
   createEmptyCropPlot,
   createEmptyOrchardPlot,
   createInitialTerritoryFog,
   createPrng,
+  createSandboxClimateEvent,
   fertilizeCropPlot,
   getAcademyBlueprintOptions,
   getActiveClimateEvents,
@@ -78,6 +81,7 @@ import {
   getAmbientTemperatureCelsius,
   getAnimalHousingRemainingForSpecies,
   getAnimalHousingStatus,
+  getBuildingCraftLines,
   getBuildingTierConfig,
   getBuildingTierUpgradeRule,
   getBuildingWorkersRequired,
@@ -111,6 +115,7 @@ import {
   slaughterLivestock,
   trimUnitsBalanced,
   unlockContinentRingIfTerritoryComplete,
+  unpackWaterBarrels,
   validateBuildingPlacement,
 } from '@obelisk/shared';
 
@@ -139,8 +144,152 @@ function getDispatchTravelMult(prev, spawnTile) {
       dayIndex,
       coords: spawnTile,
       continentSize: prev.continentSize,
+      forcedEvents: prev.forcedClimateEvents ?? [],
     }).travelSpeedMult ?? 1
   );
+}
+
+/**
+ * Assigns queued craft items to free parallel processing lanes (`1` T1–T3, `2` Iron T4, `3` Steel T5)
+ * for all crafting buildings, maintaining one shared FIFO queue per building.
+ *
+ * @param {Array<object>} tasks - Current village task array.
+ * @param {Array<object>} buildings - Village building instances.
+ * @param {number} nowMs - Timestamp at which newly activated lanes start crafting.
+ * @param {{ next: number }} seqBox - Mutable sequence counter `{ next }`.
+ * @returns {Array<object>} Updated task array with active lanes refilled and queue ETAs projected.
+ */
+function refillMultiLineCraftSlots(tasks, buildings, nowMs, seqBox) {
+  const updated = tasks.map((t) => ({ ...t }));
+  const craftBuildings = (buildings ?? []).filter(
+    (b) => (!b.status || b.status === 'active') && getBuildingCraftLines(b.buildingId, b.tier ?? 1) > 1,
+  );
+
+  for (const bld of craftBuildings) {
+    const maxLines = getBuildingCraftLines(bld.buildingId, bld.tier ?? 1);
+    const bId = bld.instanceId;
+
+    // Migrate any legacy non-lane active craft task on a T4/T5 building into lane slots if needed.
+    const activeLanes = updated.filter(
+      (t) =>
+        t.kind === 'craft' &&
+        !t.resolvedCraft &&
+        t.buildingInstanceId === bId &&
+        t.craftState === 'active',
+    );
+    const usedLanes = new Set(activeLanes.map((t) => t.laneIndex ?? 0));
+
+    while (usedLanes.size < maxLines) {
+      const qIdx = updated.findIndex(
+        (t) =>
+          t.kind === 'craft' &&
+          !t.resolvedCraft &&
+          t.buildingInstanceId === bId &&
+          t.craftState === 'queued' &&
+          (t.quantity ?? 0) > 0,
+      );
+      if (qIdx < 0) break;
+
+      let freeLane = 0;
+      while (usedLanes.has(freeLane) && freeLane < maxLines) {
+        freeLane += 1;
+      }
+      if (freeLane >= maxLines) break;
+      usedLanes.add(freeLane);
+
+      const qTask = updated[qIdx];
+      const remQty = Math.max(1, Math.floor(qTask.quantity ?? 1));
+      const recipe = RECIPES[qTask.recipeId];
+      const unitC = qTask.unitCost ?? recipe?.inputs ?? scaleCostMap(qTask.cost, 1 / remQty);
+      const unitW = qTask.unitWaterCost ?? recipe?.waterCostBowls ?? (qTask.waterSpent ?? 0) / remQty;
+      const unitOut = qTask.unitOutputs ?? recipe?.outputs ?? scaleCostMap(qTask.outputs, 1 / remQty);
+      const singleMs = Math.max(1, Math.round(qTask.singleDurationMs ?? 1000));
+
+      const activeLaneTask = {
+        id: `craft-${seqBox.next++}`,
+        kind: 'craft',
+        craftState: 'active',
+        laneIndex: freeLane,
+        buildingInstanceId: bId,
+        recipeId: qTask.recipeId,
+        quantity: 1,
+        unitCost: { ...unitC },
+        unitWaterCost: unitW,
+        unitOutputs: { ...unitOut },
+        cost: { ...unitC },
+        waterSpent: Math.round(unitW),
+        outputs: { ...unitOut },
+        singleDurationMs: singleMs,
+        startedAtMs: nowMs,
+        currentItemStartedAtMs: nowMs,
+        nextItemCompletedAtMs: nowMs + singleMs,
+        completedAtMs: nowMs + singleMs,
+        resolvedCraft: false,
+      };
+
+      const nextQty = remQty - 1;
+      if (nextQty <= 0) {
+        updated.splice(qIdx, 1);
+      } else {
+        updated[qIdx] = {
+          ...qTask,
+          quantity: nextQty,
+          cost: scaleCostMap(unitC, nextQty),
+          waterSpent: Math.max(0, Math.round(unitW * nextQty)),
+          outputs: scaleCostMap(unitOut, nextQty),
+        };
+      }
+      updated.push(activeLaneTask);
+    }
+
+    // Project estimated queue start/end timestamps onto waiting entries so UI/cancellation work cleanly.
+    const laneEnds = updated
+      .filter(
+        (t) =>
+          t.kind === 'craft' &&
+          !t.resolvedCraft &&
+          t.buildingInstanceId === bId &&
+          t.craftState === 'active',
+      )
+      .map((t) => Math.max(nowMs + 1, t.nextItemCompletedAtMs ?? t.completedAtMs))
+      .sort((a, b) => a - b);
+
+    const simEnds =
+      laneEnds.length > 0 ? [...laneEnds] : [nowMs + 1];
+
+    for (let i = 0; i < updated.length; i += 1) {
+      const t = updated[i];
+      if (
+        t.kind !== 'craft' ||
+        t.resolvedCraft ||
+        t.buildingInstanceId !== bId ||
+        t.craftState !== 'queued'
+      ) {
+        continue;
+      }
+      const qCount = Math.max(1, Math.floor(t.quantity ?? 1));
+      const sMs = Math.max(1, Math.round(t.singleDurationMs ?? 1000));
+      let firstStart = Infinity;
+      let lastEnd = nowMs + 1;
+      for (let itemIdx = 0; itemIdx < qCount; itemIdx += 1) {
+        simEnds.sort((a, b) => a - b);
+        const start = Math.max(nowMs + 1, simEnds[0]);
+        if (start < firstStart) firstStart = start;
+        const end = start + sMs;
+        simEnds[0] = end;
+        if (end > lastEnd) lastEnd = end;
+      }
+      updated[i] = {
+        ...t,
+        startedAtMs: firstStart,
+        currentItemStartedAtMs: firstStart,
+        nextItemCompletedAtMs: firstStart + sMs,
+        completedAtMs: lastEnd,
+      };
+    }
+  }
+
+  return updated;
 }
 
 const BUILDING_QUEUE_KINDS = new Set(['craft', 'train_unit', 'research', 'academy_blueprint']);
@@ -480,6 +629,7 @@ export function createInitialVillageState({
     territorySize,
     speedFactor: 6,
     testMode: false,
+    forcedClimateEvents: [],
     virtualTimeMs: 0,
     lastSurvivalDay: 0,
     nextSeq: STARTER_LAYOUT.length,
@@ -575,21 +725,35 @@ function advanceVillageSimulation(
   const newLogs = [];
   const currentCal = getCalendarState(nextVirtualTimeMs);
   const currentDayIndex = Math.floor(nextVirtualTimeMs / REAL_MS_PER_INGAME_DAY);
+  const activeForcedClimateEvents = (prev.forcedClimateEvents ?? []).filter(
+    (ev) => ev && currentDayIndex <= (ev.endDay ?? -1),
+  );
   const currentClimate = getTerritoryClimateModifiers({
     seed: prev.seed,
     dayIndex: currentDayIndex,
     coords: spawnTile,
     continentSize: prev.continentSize,
+    forcedEvents: activeForcedClimateEvents,
   });
 
   // 1. Resolve in-progress tasks chronologically.
-  const nextTasks = [];
+  let nextTasks = [];
   const sortedTasks = [...prev.tasks].sort(
     (a, b) => (a.completedAtMs ?? a.returnsAtMs) - (b.completedAtMs ?? b.returnsAtMs),
   );
 
   for (const rawTask of sortedTasks) {
     const task = { ...rawTask };
+
+    if (
+      task.kind === 'craft' &&
+      (task.craftState === 'active' || task.craftState === 'queued')
+    ) {
+      if (!task.resolvedCraft) {
+        nextTasks.push(task);
+      }
+      continue;
+    }
 
     if (task.kind === 'build' && !task.resolvedBuild && nextVirtualTimeMs >= task.completedAtMs) {
       task.resolvedBuild = true;
@@ -1082,7 +1246,7 @@ function advanceVillageSimulation(
       if (outcome.waterBowls > 0) {
         const maxWater = calculateWaterCapacity(buildings, inventory);
         water = Math.min(maxWater, water + outcome.waterBowls);
-        logParts.push(`+${outcome.waterBowls} water bowls (${water}/${maxWater})`);
+        logParts.push(`+${outcome.waterBowls} water jars (${water}/${maxWater})`);
       }
       if (Object.keys(outcome.items).length > 0) {
         const maxStorage = calculateStorageCapacity(buildings, inventory).totalCapacity;
@@ -1172,6 +1336,61 @@ function advanceVillageSimulation(
     }
   }
 
+  // 1a. Resolve parallel multi-line craft lanes (Iron T4: 2 lines, Steel T5: 3 lines) chronologically.
+  const seqBox = { next: nextSeq };
+  nextTasks = refillMultiLineCraftSlots(nextTasks, buildings, nextVirtualTimeMs, seqBox);
+  let craftLoopGuard = 0;
+  while (craftLoopGuard < 2000) {
+    craftLoopGuard += 1;
+    let earliestIdx = -1;
+    let earliestEndMs = Infinity;
+    for (let i = 0; i < nextTasks.length; i += 1) {
+      const t = nextTasks[i];
+      if (t.kind === 'craft' && !t.resolvedCraft && t.craftState === 'active') {
+        const endMs = t.nextItemCompletedAtMs ?? t.completedAtMs;
+        if (endMs <= nextVirtualTimeMs && endMs < earliestEndMs) {
+          earliestEndMs = endMs;
+          earliestIdx = i;
+        }
+      }
+    }
+    if (earliestIdx < 0) break;
+
+    const doneTask = nextTasks[earliestIdx];
+    const recipe = RECIPES[doneTask.recipeId];
+    const unitOut = doneTask.unitOutputs ?? recipe?.outputs ?? doneTask.outputs ?? {};
+    const maxStorage = calculateStorageCapacity(buildings, inventory).totalCapacity;
+    const added = addItemsWithinCapacity(inventory, unitOut, maxStorage);
+    inventory = added.inventory;
+
+    for (const [outId, outQty] of Object.entries(unitOut)) {
+      craftedCounts[outId] = (craftedCounts[outId] ?? 0) + outQty;
+    }
+    if (recipe?.unlocksTech && !unlockedTechs.includes(recipe.unlocksTech)) {
+      if (
+        isTechTriggerSatisfied(recipe.unlocksTech, {
+          builtBuildings: buildings,
+          craftedCounts,
+          unlockedBlueprints,
+        })
+      ) {
+        unlockedTechs.push(recipe.unlocksTech);
+        newLogs.push(`Discovered ${TECHNOLOGIES[recipe.unlocksTech].name} trigger!`);
+      }
+    }
+    if (recipe) {
+      newLogs.push(`Crafted ${recipe.name}${added.dropped ? ' (storage full)' : ''}.`);
+    }
+
+    nextTasks = refillMultiLineCraftSlots(
+      nextTasks.filter((_, idx) => idx !== earliestIdx),
+      buildings,
+      earliestEndMs,
+      seqBox,
+    );
+  }
+  nextSeq = seqBox.next;
+
   // 1b. Continuous Tribal-Wars-style production (Mine, Timber Camp, Quarry, Clay Pit, Well) & Mill Automation.
   const deltaVirtualMs = Math.max(0, nextVirtualTimeMs - prev.virtualTimeMs);
   if (deltaVirtualMs > 0) {
@@ -1242,6 +1461,7 @@ function advanceVillageSimulation(
         dayIndex,
         coords: spawnTile,
         continentSize: prev.continentSize,
+        forcedEvents: activeForcedClimateEvents,
       });
       const ambientTempC =
         getAmbientTemperatureCelsius(spawnTile.temperature ?? 0.5, dayCal) +
@@ -1269,6 +1489,33 @@ function advanceVillageSimulation(
           { honeycomb: apiaryTick.honeycombProduced },
           maxStorage,
         ).inventory;
+      }
+
+      // Auto-unpack Water Barrels in emergencies before livestock/villager water consumption runs dry
+      const popUsedBeforeFeed = calculatePopUsed({ units, buildings, tasks: nextTasks });
+      const activeLivestockCount = Object.values(animals ?? {}).reduce(
+        (sum, q) => sum + Math.max(0, Math.floor(q ?? 0)),
+        0,
+      );
+      const estDailyWaterNeed =
+        Math.max(0, Math.round(popUsedBeforeFeed * (dayClimate.waterConsumptionMult ?? 1))) +
+        activeLivestockCount;
+      if (water < estDailyWaterNeed && (inventory.water_barrel ?? 0) > 0) {
+        const deficit = estDailyWaterNeed - water;
+        const barrelsNeeded = Math.max(1, Math.ceil(deficit / 100));
+        const unpacked = unpackWaterBarrels({
+          inventory,
+          water,
+          waterCapacity: calculateWaterCapacity(buildings, inventory),
+          count: barrelsNeeded,
+        });
+        if (unpacked.unpackedCount > 0) {
+          inventory = unpacked.inventory;
+          water = unpacked.water;
+          newLogs.push(
+            `Auto-emptied ${unpacked.unpackedCount} Water Barrel(s) (+${unpacked.waterAdded} Water Jars) to prevent dehydration.`,
+          );
+        }
       }
 
       const breedTick = advanceDailyBreedingJobs({
@@ -1454,6 +1701,7 @@ function advanceVillageSimulation(
     unlockedTechs,
     unlockedBlueprints,
     craftedCounts,
+    forcedClimateEvents: activeForcedClimateEvents,
     activeMythicSteel,
     unitMythicSteels,
     deployedSupport,
@@ -1493,6 +1741,9 @@ function loadSavedOrFreshState(storageKey, worldParams) {
           foodCarry: parsed.foodCarry ?? 0,
           spoilageCarry: parsed.spoilageCarry ?? {},
           testMode: Boolean(parsed.testMode),
+          forcedClimateEvents: Array.isArray(parsed.forcedClimateEvents)
+            ? parsed.forcedClimateEvents
+            : [],
           starvationDays: parsed.starvationDays ?? 0,
           efficiencyPenalty: parsed.efficiencyPenalty ?? 0,
           starvationPopLoss: parsed.starvationPopLoss ?? 0,
@@ -1874,8 +2125,9 @@ export function useStoneAgeVillage({
         seed,
         dayIndex: currentDayIndex,
         continentSize,
+        forcedEvents: state.forcedClimateEvents ?? [],
       }),
-    [seed, currentDayIndex, continentSize],
+    [seed, currentDayIndex, continentSize, state.forcedClimateEvents],
   );
   const climateModifiers = useMemo(
     () =>
@@ -1884,8 +2136,9 @@ export function useStoneAgeVillage({
         dayIndex: currentDayIndex,
         coords: spawnTile,
         continentSize,
+        forcedEvents: state.forcedClimateEvents ?? [],
       }),
-    [seed, currentDayIndex, spawnTile, continentSize],
+    [seed, currentDayIndex, spawnTile, continentSize, state.forcedClimateEvents],
   );
   const isCapital = Boolean(state.isCapital);
   const territoryFogMask = useMemo(() => new Uint8Array(state.territoryFog), [state.territoryFog]);
@@ -3103,53 +3356,111 @@ export function useStoneAgeVillage({
           1,
           Math.round((craftHours / efficiencyMult) * REAL_MS_PER_INGAME_HOUR),
         );
-        const { lastTaskIndex, lastTask, queueTailMs } = getBuildingWorkQueueTail(
-          prev.tasks,
-          buildingInstanceId,
-          prev.virtualTimeMs,
-        );
-
+        const craftLines = getBuildingCraftLines(building.buildingId, building.tier ?? 1);
         let nextTasks;
-        let nextSeq = prev.nextSeq;
-        if (lastTask && lastTask.kind === 'craft' && lastTask.recipeId === recipeId) {
-          const updated = {
-            ...lastTask,
-            quantity: (lastTask.quantity ?? 1) + batchQty,
-            unitCost: lastTask.unitCost ?? { ...recipe.inputs },
-            unitWaterCost: lastTask.unitWaterCost ?? unitWater,
-            unitOutputs: lastTask.unitOutputs ?? { ...recipe.outputs },
-            cost: mergeCostMaps(lastTask.cost, scaledInputs),
-            waterSpent: (lastTask.waterSpent ?? 0) + waterCost,
-            outputs: mergeCostMaps(lastTask.outputs, scaledOutputs),
-            singleDurationMs: lastTask.singleDurationMs ?? singleDurationMs,
-            completedAtMs: lastTask.completedAtMs + batchQty * singleDurationMs,
-          };
-          nextTasks = prev.tasks.map((t, idx) => (idx === lastTaskIndex ? updated : t));
+        const seqBox = { next: prev.nextSeq };
+
+        if (craftLines > 1) {
+          const lastQueuedIdx = prev.tasks.findLastIndex(
+            (t) =>
+              t.kind === 'craft' &&
+              !t.resolvedCraft &&
+              t.buildingInstanceId === buildingInstanceId &&
+              t.craftState === 'queued',
+          );
+          const lastQueued = lastQueuedIdx >= 0 ? prev.tasks[lastQueuedIdx] : null;
+          let workingTasks;
+          if (lastQueued && lastQueued.recipeId === recipeId) {
+            const merged = {
+              ...lastQueued,
+              quantity: (lastQueued.quantity ?? 1) + batchQty,
+              unitCost: lastQueued.unitCost ?? { ...recipe.inputs },
+              unitWaterCost: lastQueued.unitWaterCost ?? unitWater,
+              unitOutputs: lastQueued.unitOutputs ?? { ...recipe.outputs },
+              cost: mergeCostMaps(lastQueued.cost, scaledInputs),
+              waterSpent: (lastQueued.waterSpent ?? 0) + waterCost,
+              outputs: mergeCostMaps(lastQueued.outputs, scaledOutputs),
+              singleDurationMs: lastQueued.singleDurationMs ?? singleDurationMs,
+            };
+            workingTasks = prev.tasks.map((t, idx) => (idx === lastQueuedIdx ? merged : t));
+          } else {
+            workingTasks = [
+              ...prev.tasks,
+              {
+                id: `craft-${seqBox.next++}`,
+                kind: 'craft',
+                craftState: 'queued',
+                buildingInstanceId,
+                recipeId,
+                quantity: batchQty,
+                unitCost: { ...recipe.inputs },
+                unitWaterCost: unitWater,
+                unitOutputs: { ...recipe.outputs },
+                cost: scaledInputs,
+                waterSpent: waterCost,
+                outputs: scaledOutputs,
+                singleDurationMs,
+                startedAtMs: prev.virtualTimeMs + 1,
+                currentItemStartedAtMs: prev.virtualTimeMs + 1,
+                nextItemCompletedAtMs: prev.virtualTimeMs + 1 + singleDurationMs,
+                completedAtMs: prev.virtualTimeMs + 1 + batchQty * singleDurationMs,
+                resolvedCraft: false,
+              },
+            ];
+          }
+          nextTasks = refillMultiLineCraftSlots(
+            workingTasks,
+            prev.buildings,
+            prev.virtualTimeMs,
+            seqBox,
+          );
         } else {
-          nextSeq += 1;
-          nextTasks = [
-            ...prev.tasks,
-            {
-              id: `craft-${prev.nextSeq}`,
-              kind: 'craft',
-              buildingInstanceId,
-              recipeId,
-              quantity: batchQty,
-              unitCost: { ...recipe.inputs },
-              unitWaterCost: unitWater,
-              unitOutputs: { ...recipe.outputs },
-              cost: scaledInputs,
-              waterSpent: waterCost,
-              outputs: scaledOutputs,
-              singleDurationMs,
-              startedAtMs: queueTailMs,
-              currentItemStartedAtMs: queueTailMs,
-              nextItemCompletedAtMs: queueTailMs + singleDurationMs,
-              completedAtMs: queueTailMs + batchQty * singleDurationMs,
-              resolvedCraft: false,
-            },
-          ];
+          const { lastTaskIndex, lastTask, queueTailMs } = getBuildingWorkQueueTail(
+            prev.tasks,
+            buildingInstanceId,
+            prev.virtualTimeMs,
+          );
+
+          if (lastTask && lastTask.kind === 'craft' && lastTask.recipeId === recipeId) {
+            const updated = {
+              ...lastTask,
+              quantity: (lastTask.quantity ?? 1) + batchQty,
+              unitCost: lastTask.unitCost ?? { ...recipe.inputs },
+              unitWaterCost: lastTask.unitWaterCost ?? unitWater,
+              unitOutputs: lastTask.unitOutputs ?? { ...recipe.outputs },
+              cost: mergeCostMaps(lastTask.cost, scaledInputs),
+              waterSpent: (lastTask.waterSpent ?? 0) + waterCost,
+              outputs: mergeCostMaps(lastTask.outputs, scaledOutputs),
+              singleDurationMs: lastTask.singleDurationMs ?? singleDurationMs,
+              completedAtMs: lastTask.completedAtMs + batchQty * singleDurationMs,
+            };
+            nextTasks = prev.tasks.map((t, idx) => (idx === lastTaskIndex ? updated : t));
+          } else {
+            nextTasks = [
+              ...prev.tasks,
+              {
+                id: `craft-${seqBox.next++}`,
+                kind: 'craft',
+                buildingInstanceId,
+                recipeId,
+                quantity: batchQty,
+                unitCost: { ...recipe.inputs },
+                unitWaterCost: unitWater,
+                unitOutputs: { ...recipe.outputs },
+                cost: scaledInputs,
+                waterSpent: waterCost,
+                outputs: scaledOutputs,
+                singleDurationMs,
+                startedAtMs: queueTailMs,
+                currentItemStartedAtMs: queueTailMs,
+                nextItemCompletedAtMs: queueTailMs + singleDurationMs,
+                completedAtMs: queueTailMs + batchQty * singleDurationMs,
+                resolvedCraft: false,
+              },
+            ];
+          }
         }
+        const nextSeq = seqBox.next;
 
         return {
           ...prev,
@@ -3942,18 +4253,34 @@ export function useStoneAgeVillage({
         const nextFoodCarry =
           task.foodSpent > 0 ? (prev.foodCarry ?? 0) + task.foodSpent : (prev.foodCarry ?? 0);
 
-        const freedMs = BUILDING_QUEUE_KINDS.has(task.kind)
-          ? Math.max(0, task.completedAtMs - Math.max(prev.virtualTimeMs, task.startedAtMs ?? prev.virtualTimeMs))
-          : 0;
-        const remainingTasks = shiftFollowingQueueTasks(
-          prev.tasks.filter((t) => t.id !== taskId),
-          task.buildingInstanceId,
-          task.completedAtMs,
-          freedMs,
-        );
+        const isMultiLineCraft =
+          task.kind === 'craft' && (task.craftState === 'active' || task.craftState === 'queued');
+        let nextSeq = prev.nextSeq;
+        let remainingTasks;
+        if (isMultiLineCraft) {
+          const seqBox = { next: prev.nextSeq };
+          remainingTasks = refillMultiLineCraftSlots(
+            prev.tasks.filter((t) => t.id !== taskId),
+            nextBuildings,
+            prev.virtualTimeMs,
+            seqBox,
+          );
+          nextSeq = seqBox.next;
+        } else {
+          const freedMs = BUILDING_QUEUE_KINDS.has(task.kind)
+            ? Math.max(0, task.completedAtMs - Math.max(prev.virtualTimeMs, task.startedAtMs ?? prev.virtualTimeMs))
+            : 0;
+          remainingTasks = shiftFollowingQueueTasks(
+            prev.tasks.filter((t) => t.id !== taskId),
+            task.buildingInstanceId,
+            task.completedAtMs,
+            freedMs,
+          );
+        }
 
         return {
           ...prev,
+          nextSeq,
           buildings: nextBuildings,
           wall: nextWall,
           inventory: refundedInv,
@@ -4069,11 +4396,81 @@ export function useStoneAgeVillage({
     [updateSessionState],
   );
 
+  const clearCropPlotAction = useCallback(
+    ({ x, y }) => {
+      updateSessionState((prev) => {
+        if (prev.isAbandoned) return prev;
+        const key = `${x},${y}`;
+        const detail = prev.tileDetails?.[key] ?? {};
+        if (!detail.cropPlot || detail.cropPlot.status === 'empty') return prev;
+        return {
+          ...prev,
+          tileDetails: {
+            ...(prev.tileDetails ?? {}),
+            [key]: { ...detail, cropPlot: clearCropPlot(detail.cropPlot) },
+          },
+          logs: [`Cleared Crop Field (${x}, ${y}); N/P/K soil nutrients preserved.`, ...prev.logs].slice(0, 24),
+        };
+      });
+    },
+    [updateSessionState],
+  );
+
+  const clearOrchardPlotAction = useCallback(
+    ({ x, y }) => {
+      updateSessionState((prev) => {
+        if (prev.isAbandoned) return prev;
+        const key = `${x},${y}`;
+        const detail = prev.tileDetails?.[key] ?? {};
+        const plot = detail.orchardPlot;
+        if (!plot || ((plot.survivingSlots ?? 0) === 0 && (plot.plantedSlots ?? 0) === 0)) {
+          return prev;
+        }
+        return {
+          ...prev,
+          tileDetails: {
+            ...(prev.tileDetails ?? {}),
+            [key]: { ...detail, orchardPlot: clearOrchardPlot() },
+          },
+          logs: [`Cleared Orchard (${x}, ${y}) for replanting.`, ...prev.logs].slice(0, 24),
+        };
+      });
+    },
+    [updateSessionState],
+  );
+
+  const unpackWaterBarrelsAction = useCallback(
+    (count = 1) => {
+      updateSessionState((prev) => {
+        if (prev.isAbandoned) return prev;
+        const waterCapacity = calculateWaterCapacity(prev.buildings, prev.inventory);
+        const res = unpackWaterBarrels({
+          inventory: prev.inventory,
+          water: prev.water ?? 0,
+          waterCapacity,
+          count,
+        });
+        if (res.unpackedCount <= 0) return prev;
+        return {
+          ...prev,
+          inventory: res.inventory,
+          water: res.water,
+          logs: [
+            `Emptied ${res.unpackedCount} Water Barrel(s): +${res.waterAdded} Water Jars (${res.water}/${waterCapacity}).`,
+            ...prev.logs,
+          ].slice(0, 24),
+        };
+      });
+    },
+    [updateSessionState],
+  );
+
   const tradeMarketResources = useCallback(
     ({ giveId, giveQty = 1, receiveId }) => {
       updateSessionState((prev) => {
         if (prev.isAbandoned || !giveId || !receiveId || giveId === receiveId) return prev;
         if (!prev.buildings.some((b) => b.buildingId === 'market' && b.status === 'active')) return prev;
+        if (giveId === 'water_barrel' || receiveId === 'water_barrel') return prev;
         const qty = Math.floor(Number(giveQty));
         if (!Number.isFinite(qty) || qty <= 0 || (prev.inventory[giveId] ?? 0) < qty) return prev;
         if (!RESOURCES[receiveId] || RESOURCES[receiveId].category === 'livestock') return prev;
@@ -4555,7 +4952,7 @@ export function useStoneAgeVillage({
           return {
             ...prev,
             water: (prev.water ?? 0) + qty,
-            logs: [`Sandbox: Added +${qty} Water Bowls.`, ...(prev.logs ?? [])].slice(0, 24),
+            logs: [`Sandbox: Added +${qty} Water Jars.`, ...(prev.logs ?? [])].slice(0, 24),
           };
         }
         const def = RESOURCES[resourceId];
@@ -4582,6 +4979,84 @@ export function useStoneAgeVillage({
     },
     [updateSessionState],
   );
+
+  const triggerSandboxClimateEvent = useCallback(
+    (eventId = 'random') => {
+      updateSessionState((prev) => {
+        const dayIndex = Math.floor((prev.virtualTimeMs ?? 0) / REAL_MS_PER_INGAME_DAY);
+        const created = createSandboxClimateEvent({
+          eventId,
+          dayIndex,
+          coords: spawnTile,
+          seed: prev.seed ?? seed,
+          seq: prev.nextSeq ?? 0,
+        });
+        if (!created) return prev;
+        const remaining = (prev.forcedClimateEvents ?? []).filter(
+          (ev) => ev && ev.id !== created.id && dayIndex <= (ev.endDay ?? -1),
+        );
+        return {
+          ...prev,
+          nextSeq: (prev.nextSeq ?? 0) + 1,
+          forcedClimateEvents: [...remaining, created],
+          logs: [
+            `Sandbox: Triggered ${created.name} (${created.endDay - created.startDay + 1} days).`,
+            ...(prev.logs ?? []),
+          ].slice(0, 24),
+        };
+      });
+    },
+    [updateSessionState, spawnTile, seed],
+  );
+
+  const clearSandboxClimateEvents = useCallback(() => {
+    updateSessionState((prev) => ({
+      ...prev,
+      forcedClimateEvents: [],
+      logs: ['Sandbox: Cleared forced Climate Events.', ...(prev.logs ?? [])].slice(0, 24),
+    }));
+  }, [updateSessionState]);
+
+  const reviveVillage = useCallback(() => {
+    updateSessionState((prev) => {
+      if (!prev.isAbandoned) return prev;
+      const repairedBuildings = (prev.buildings ?? []).map((b) => ({
+        ...b,
+        condition: 100,
+        graceDaysRemaining: BUILDING_DEGRADATION_GRACE_DAYS,
+      }));
+      const popNow = calculatePopUsed({
+        units: prev.units,
+        buildings: repairedBuildings,
+        tasks: [],
+      });
+      const minFood = Math.max(20, popNow * 2);
+      const minWater = Math.max(20, popNow * 2);
+      const nextInv = { ...(prev.inventory ?? {}) };
+      const curFood = calculateTotalStoredFood(nextInv, prev.foodCarry ?? 0);
+      if (curFood < minFood) {
+        const deficit = Math.ceil(minFood - curFood);
+        const breadNeed = Math.ceil(deficit / (RESOURCES.bread?.foodValue ?? 4));
+        nextInv.bread = (nextInv.bread ?? 0) + breadNeed;
+      }
+      const waterCap = calculateWaterCapacity(repairedBuildings, nextInv);
+      const nextWater = Math.min(waterCap, Math.max(prev.water ?? 0, minWater));
+      return {
+        ...prev,
+        isAbandoned: false,
+        starvationDays: 0,
+        efficiencyPenalty: 0,
+        starvationPopLoss: 0,
+        buildings: repairedBuildings,
+        inventory: nextInv,
+        water: nextWater,
+        logs: [
+          'Sandbox: Revived abandoned village, repaired all buildings (100%), and added emergency rations.',
+          ...(prev.logs ?? []),
+        ].slice(0, 24),
+      };
+    });
+  }, [updateSessionState]);
 
   const promoteToCapital = useCallback(() => {
     updateSessionState((prev) => {
@@ -4868,8 +5343,11 @@ export function useStoneAgeVillage({
     plantCropPlotAction,
     harvestCropPlotAction,
     fertilizeCropPlotAction,
+    clearCropPlotAction,
     plantOrchardAction,
     harvestOrchardAction,
+    clearOrchardPlotAction,
+    unpackWaterBarrelsAction,
     startStablesBreeding,
     populateApiaryHive,
     tradeMarketResources,
@@ -4884,5 +5362,8 @@ export function useStoneAgeVillage({
     unlockAllContinentFog,
     jumpSimulationDays,
     grantSandboxResource,
+    triggerSandboxClimateEvent,
+    clearSandboxClimateEvents,
+    reviveVillage,
   };
 }

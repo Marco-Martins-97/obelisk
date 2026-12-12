@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { DAYS_PER_MONTH, DAYS_PER_YEAR, ORES, RESOURCES } from '@obelisk/shared';
+import { ALL_CLIMATE_EVENT_DEFS, DAYS_PER_MONTH, DAYS_PER_YEAR, ORES, RESOURCES } from '@obelisk/shared';
 
 const BASE_DEV_LAYERS = [
   { id: 'biome', label: 'Biome' },
@@ -75,10 +75,16 @@ export default function MapControls({
   onGrantResource,
   testMode = false,
   onToggleTestMode,
+  isAbandoned = false,
+  onReviveVillage,
+  onTriggerClimateEvent,
+  onClearClimateEvents,
+  activeForcedClimateCount = 0,
 }) {
   const [draftSeed, setDraftSeed] = useState(seed);
   const [selectedResourceId, setSelectedResourceId] = useState('sticks');
   const [resourceAmount, setResourceAmount] = useState(50);
+  const [selectedClimateId, setSelectedClimateId] = useState('random');
 
   if (draftSeed !== seed && document.activeElement?.id !== 'world-seed-input') {
     setDraftSeed(seed);
@@ -281,7 +287,7 @@ export default function MapControls({
         </div>
       )}
 
-      {(onUnlockTerritory || onUnlockContinent || onSpawnColony || onToggleTestMode || onJumpDays || onGrantResource) && (
+      {(onUnlockTerritory || onUnlockContinent || onSpawnColony || onToggleTestMode || onJumpDays || onGrantResource || onTriggerClimateEvent || (isAbandoned && onReviveVillage)) && (
         <div
           aria-label="Sandbox cheat tools"
           className="mx-auto mt-2.5 flex max-w-7xl flex-wrap items-center gap-2 border-t border-slate-800 pt-2.5 text-xs"
@@ -298,6 +304,15 @@ export default function MapControls({
               }`}
             >
               Test Mode: {testMode ? 'ON (Free & Instant)' : 'OFF'}
+            </button>
+          )}
+          {isAbandoned && onReviveVillage && (
+            <button
+              type="button"
+              onClick={onReviveVillage}
+              className="rounded-md border border-emerald-500 bg-emerald-500 px-2.5 py-1 font-semibold text-slate-950 hover:bg-emerald-400"
+            >
+              Revive Village
             </button>
           )}
           {onUnlockTerritory && (
@@ -367,7 +382,7 @@ export default function MapControls({
                     {res.name}
                   </option>
                 ))}
-                <option value="water">Water Bowls</option>
+                <option value="water">Water Jars</option>
               </select>
               <input
                 type="number"
@@ -387,6 +402,40 @@ export default function MapControls({
               >
                 Add Resource
               </button>
+            </div>
+          )}
+
+          {onTriggerClimateEvent && (
+            <div className="flex flex-wrap items-center gap-1.5 border-l border-slate-800 pl-2">
+              <select
+                aria-label="Sandbox climate event"
+                value={selectedClimateId}
+                onChange={(e) => setSelectedClimateId(e.target.value)}
+                className="rounded-md border border-slate-700 bg-slate-950 px-2 py-1 text-slate-100"
+              >
+                <option value="random">Random Climate Event</option>
+                {ALL_CLIMATE_EVENT_DEFS.map((ev) => (
+                  <option key={ev.id} value={ev.id}>
+                    {ev.name} ({ev.scope})
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={() => onTriggerClimateEvent(selectedClimateId)}
+                className="rounded-md border border-cyan-600/70 bg-cyan-950/60 px-2.5 py-1 font-semibold text-cyan-200 hover:bg-cyan-900/70"
+              >
+                Trigger Event
+              </button>
+              {activeForcedClimateCount > 0 && onClearClimateEvents && (
+                <button
+                  type="button"
+                  onClick={onClearClimateEvents}
+                  className="rounded-md border border-slate-700 bg-slate-950 px-2 py-1 text-slate-300 hover:bg-slate-800"
+                >
+                  Clear Events ({activeForcedClimateCount})
+                </button>
+              )}
             </div>
           )}
         </div>

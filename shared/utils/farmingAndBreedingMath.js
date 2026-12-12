@@ -6,7 +6,7 @@
 
 import { BUILDINGS, getBuildingTierConfig } from '../config/buildings.js';
 import { CROPS, LIVESTOCK, ORCHARD_TREES } from '../config/farming.js';
-import { BREEDING_BALANCE, FARMING_BALANCE } from '../config/gameBalance.js';
+import { BREEDING_BALANCE, FARMING_BALANCE, WATER_BARREL_BALANCE } from '../config/gameBalance.js';
 import { GRAIN_ITEM_IDS } from '../config/resources.js';
 import { HOURS_PER_INGAME_DAY } from '../config/worldConstants.js';
 import { calculateScaledActionHours, calculateTierLevelValue, getBestUnlockedTool } from './stoneAgeMath.js';
@@ -682,6 +682,78 @@ export function plantCropPlot({ plot, cropId, availableSeedQty, buildingTier = 2
 }
 
 /**
+ * Clears all live or withered crops from a Crop Field plot while preserving current N/P/K soil nutrients.
+ *
+ * @param {object | null} plot - Existing Crop Field plot state.
+ * @returns {object} Empty Crop Field plot with preserved nutrients.
+ */
+export function clearCropPlot(plot) {
+  const nutrients = normalizeCropNutrients(plot?.nutrients);
+  return {
+    cropId: null,
+    plantedSlots: 0,
+    survivingSlots: 0,
+    grownDays: 0,
+    matureDays: 0,
+    status: 'empty',
+    pausedByNutrient: false,
+    nutrients,
+  };
+}
+
+/**
+ * Clears all live or dead trees from an Orchard plot so a new species or fresh grove can be planted.
+ *
+ * @returns {object} Fresh empty Orchard plot state.
+ */
+export function clearOrchardPlot() {
+  return createEmptyOrchardPlot();
+}
+
+/**
+ * Unpacks sealed Water Barrels from inventory into active village water storage (`water`).
+ * Consumes only barrels that contribute > 0 water (stops when storage hits `waterCapacity`).
+ *
+ * @param {object} params
+ * @param {Record<string, number>} [params.inventory={}]
+ * @param {number} [params.water=0]
+ * @param {number} [params.waterCapacity=0]
+ * @param {number | 'fill'} [params.count=1]
+ * @returns {{ inventory: Record<string, number>, water: number, unpackedCount: number, waterAdded: number }}
+ */
+export function unpackWaterBarrels({ inventory = {}, water = 0, waterCapacity = 0, count = 1 }) {
+  const perBarrel = WATER_BARREL_BALANCE.waterPerBarrel ?? 100;
+  const owned = Math.max(0, Math.floor(Number(inventory?.water_barrel) || 0));
+  const freeWaterSpace = Math.max(0, Math.floor((waterCapacity ?? 0) - (water ?? 0)));
+  if (owned <= 0 || freeWaterSpace <= 0) {
+    return { inventory, water, unpackedCount: 0, waterAdded: 0 };
+  }
+
+  const maxUsefulBarrels = Math.ceil(freeWaterSpace / perBarrel);
+  const requested = count === 'fill' ? owned : Math.max(1, Math.floor(Number(count) || 1));
+  const unpackedCount = Math.min(owned, requested, maxUsefulBarrels);
+  if (unpackedCount <= 0) {
+    return { inventory, water, unpackedCount: 0, waterAdded: 0 };
+  }
+
+  const nextInventory = { ...(inventory ?? {}) };
+  const remainingBarrels = owned - unpackedCount;
+  if (remainingBarrels > 0) {
+    nextInventory.water_barrel = remainingBarrels;
+  } else {
+    delete nextInventory.water_barrel;
+  }
+
+  const waterAdded = Math.min(freeWaterSpace, unpackedCount * perBarrel);
+  return {
+    inventory: nextInventory,
+    water: (water ?? 0) + waterAdded,
+    unpackedCount,
+    waterAdded,
+  };
+}
+
+/**
  * Applies 1 organic fertilizer item (`manure -> N`, `bone_meal -> P`, `wood_ash -> K`).
  */
 export function fertilizeCropPlot(plot, itemId = 'manure') {
@@ -727,6 +799,11 @@ export function plantOrchardPlot({
       treeId: tree.id,
       plantedSlots: current.plantedSlots + planted,
       survivingSlots: current.survivingSlots + planted,
+      // Reset growth cycle whenever new saplings are added so mature trees don't instant-mature new ones
+      grownDays: 0,
+      stressedDays: 0,
+      deepFreezeDays: 0,
+      lastHarvestYear: 0,
     },
   };
 }
