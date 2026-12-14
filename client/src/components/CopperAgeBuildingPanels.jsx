@@ -31,6 +31,7 @@ import {
   isLiveAnimalResourceId,
 } from '@obelisk/shared';
 import CostInline from './CostInline.jsx';
+import SpriteIcon from './SpriteIcon.jsx';
 import { formatRealDurationHMS, formatRealHoursHMS } from '../utils/timeFormat.js';
 
 /**
@@ -583,8 +584,11 @@ export default function CopperAgeBuildingPanels({
             return (
               <div key={spec.id} className="rounded border border-slate-800 bg-slate-900 px-2 py-1.5">
                 <div className="flex items-center justify-between gap-2 text-slate-100">
-                  <span>
-                    {spec.name}: <strong>{count}</strong>
+                  <span className="inline-flex items-center gap-1.5">
+                    <SpriteIcon sheet="items" name={spec.id} size={16} />
+                    <span>
+                      {spec.name}: <strong>{count}</strong>
+                    </span>
                   </span>
                   <button
                     type="button"
@@ -644,8 +648,11 @@ export default function CopperAgeBuildingPanels({
             return (
               <div key={spec.id} className="rounded border border-slate-800 bg-slate-900 px-2 py-1.5">
                 <div className="flex items-center justify-between gap-2 text-slate-100">
-                  <span>
-                    {spec.name}: <strong>{count}</strong>
+                  <span className="inline-flex items-center gap-1.5">
+                    <SpriteIcon sheet="items" name={spec.id} size={16} />
+                    <span>
+                      {spec.name}: <strong>{count}</strong>
+                    </span>
                   </span>
                   <button
                     type="button"
@@ -1156,7 +1163,10 @@ export default function CopperAgeBuildingPanels({
         return (
           <section className="space-y-2 rounded-lg border border-sky-800/60 bg-slate-950/70 p-3">
             <div className="flex items-center justify-between">
-              <h3 className="font-semibold text-sky-300">Cistern Reserve &amp; Water Barrels</h3>
+              <h3 className="flex items-center gap-1.5 font-semibold text-sky-300">
+                <SpriteIcon sheet="items" name="water_barrel" size={16} />
+                <span>Cistern Reserve &amp; Water Barrels</span>
+              </h3>
               <span className="font-mono text-[11px] text-slate-300">
                 {state.water ?? 0}/{wCap} Water Jars · Barrels: {barrels}
               </span>

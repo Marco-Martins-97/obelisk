@@ -12,6 +12,7 @@ import {
   groupBuildingRecipesByOutput,
 } from '@obelisk/shared';
 import CostInline from './CostInline.jsx';
+import SpriteIcon from './SpriteIcon.jsx';
 import { formatRealHoursHMS } from '../utils/timeFormat.js';
 
 const MENU_MARGIN_PX = 8;
@@ -79,6 +80,7 @@ const FILTER_TABS = Object.freeze([
  */
 function UnitQuantityRow({
   label,
+  icon = null,
   accentClass = 'text-slate-100',
   value,
   min,
@@ -99,16 +101,20 @@ function UnitQuantityRow({
           role="menuitem"
           disabled={executeDisabled}
           onClick={onExecute}
-          className={`flex-1 truncate text-left font-semibold transition ${
+          className={`flex flex-1 items-center gap-1.5 truncate text-left font-semibold transition ${
             executeDisabled
               ? 'cursor-not-allowed text-slate-500'
               : `${accentClass} hover:underline`
           }`}
         >
-          {label}
+          {icon && <SpriteIcon sheet="overlays" name={icon} size={14} />}
+          <span>{label}</span>
         </button>
       ) : (
-        <span className={`truncate font-medium ${accentClass}`}>{label}</span>
+        <span className={`inline-flex items-center gap-1.5 truncate font-medium ${accentClass}`}>
+          {icon && <SpriteIcon sheet="overlays" name={icon} size={14} />}
+          <span>{label}</span>
+        </span>
       )}
 
       <div className="flex shrink-0 items-center gap-0.5 font-mono text-[10px]">
@@ -716,6 +722,7 @@ export default function TileActionMenu({
 
       <UnitQuantityRow
         label="Gather"
+        icon="action_gather"
         accentClass="text-sky-300"
         value={safeQuickG}
         min={0}
@@ -734,6 +741,7 @@ export default function TileActionMenu({
 
       <UnitQuantityRow
         label="Hunt"
+        icon="action_hunt"
         accentClass="text-red-400"
         value={safeQuickH}
         min={0}
@@ -753,6 +761,7 @@ export default function TileActionMenu({
       {isWaterTile && (
         <UnitQuantityRow
           label="Collect Water"
+          icon="action_water"
           accentClass="text-cyan-300"
           value={safeQuickW}
           min={0}
@@ -919,7 +928,14 @@ export default function TileActionMenu({
               }}
               className={`flex w-full items-center justify-between gap-1.5 rounded border px-2 py-1 text-left transition ${styleClass}`}
             >
-              <span className="truncate font-medium">{building.name}</span>
+              <span className="flex min-w-0 items-center gap-1.5 truncate font-medium">
+                <SpriteIcon
+                  sheet="buildings"
+                  name={`${building.id}_t${building.selectedTier ?? 1}`}
+                  size={20}
+                />
+                <span className="truncate">{building.name}</span>
+              </span>
               <span className="flex shrink-0 items-center gap-1 font-mono text-[10px] text-slate-400">
                 {building.aoeTiles ? (
                   <span className="rounded bg-emerald-950/80 px-1 text-emerald-300">
@@ -934,27 +950,38 @@ export default function TileActionMenu({
         })}
       </div>
 
-      {inspectedOption && (
-        <div className="rounded border border-slate-800 bg-slate-950/90 px-2 py-1.5 text-[11px] leading-snug">
-          <div className="flex items-center justify-between gap-2 font-semibold text-slate-100">
-            <span className="truncate">{inspectedOption.building.name}</span>
-            <span className="font-mono text-[10px] text-amber-300">
-              T{inspectedOption.building.selectedTier ?? 1}
-              {inspectedOption.building.aoeTiles
-                ? ` · AoE ${inspectedOption.building.aoeTiles}`
-                : ''}
-            </span>
-          </div>
-          <div className="text-slate-300">
-            <CostInline cost={inspectedOption.building.cost} inventory={inventory} /> ·{' '}
-            {formatRealHoursHMS(inspectedOption.building.buildTimeHours, activeSpeed, effPenalty)}
-          </div>
-          {inspectedOption.reason &&
-            inspectedOption.reason !== 'Insufficient resources.' && (
-              <div className="text-[10px] text-rose-400">{inspectedOption.reason}</div>
-            )}
-        </div>
-      )}
+      <div className="h-28 shrink-0 overflow-y-auto rounded border border-slate-800 bg-slate-950/90 px-2 py-1.5 text-[11px] leading-snug">
+        {inspectedOption ? (
+          <>
+            <div className="flex items-center justify-between gap-2 font-semibold text-slate-100">
+              <span className="flex min-w-0 items-center gap-1.5 truncate">
+                <SpriteIcon
+                  sheet="buildings"
+                  name={`${inspectedOption.building.id}_t${inspectedOption.building.selectedTier ?? 1}`}
+                  size={18}
+                />
+                <span className="truncate">{inspectedOption.building.name}</span>
+              </span>
+              <span className="shrink-0 font-mono text-[10px] text-amber-300">
+                T{inspectedOption.building.selectedTier ?? 1}
+                {inspectedOption.building.aoeTiles
+                  ? ` · AoE ${inspectedOption.building.aoeTiles}`
+                  : ''}{' '}
+                · {formatRealHoursHMS(inspectedOption.building.buildTimeHours, activeSpeed, effPenalty)}
+              </span>
+            </div>
+            <div className="mt-1 text-slate-300">
+              <CostInline cost={inspectedOption.building.cost} inventory={inventory} layout="chips" />
+            </div>
+            {inspectedOption.reason &&
+              inspectedOption.reason !== 'Insufficient resources.' && (
+                <div className="mt-1 text-[10px] text-rose-400">{inspectedOption.reason}</div>
+              )}
+          </>
+        ) : (
+          <div className="text-[10px] text-slate-500">Hover a building to inspect its costs.</div>
+        )}
+      </div>
     </div>
   );
 

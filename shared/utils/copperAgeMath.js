@@ -2028,6 +2028,7 @@ export function advanceMillAutoCrafting({
  * buildable Continent tile (`1 Builder` + transport capacity + `2x` food/water + starter bundle).
  *
  * @param {object} params
+ * @param {Array<{ x: number, y: number }>} [params.occupiedCoords=[]] - Existing neutral/ally/enemy occupied coordinates.
  * @returns {{
  *   allowed: boolean,
  *   reason: string | null,
@@ -2044,11 +2045,16 @@ export function calculateColonizationPlan({
   water = 0,
   ownedCoords = [],
   abandonedCoords = [],
+  occupiedCoords = [],
   nowMs = 0,
   efficiencyPenalty = 0,
 }) {
-  if (!targetTile?.buildable || targetTile?.isObelisk) {
-    return { allowed: false, reason: 'Target tile is not colonizable.', plan: null };
+  if (!targetTile?.buildable || targetTile?.isObelisk || targetTile?.isRuin) {
+    return {
+      allowed: false,
+      reason: 'Cannot colonize Obelisk, Ancient Ruins, or unbuildable terrain.',
+      plan: null,
+    };
   }
   const key = `${to.x},${to.y}`;
   if ((ownedCoords ?? []).some((c) => `${c.x},${c.y}` === key)) {
@@ -2056,6 +2062,9 @@ export function calculateColonizationPlan({
   }
   if ((abandonedCoords ?? []).some((c) => `${c.x},${c.y}` === key)) {
     return { allowed: false, reason: 'Abandoned villages must be conquered with a Knight.', plan: null };
+  }
+  if ((occupiedCoords ?? []).some((c) => `${c.x},${c.y}` === key)) {
+    return { allowed: false, reason: 'Territory is already occupied by another settlement.', plan: null };
   }
   if ((units.builder ?? 0) < 1) {
     return { allowed: false, reason: 'Requires at least 1 Builder.', plan: null };

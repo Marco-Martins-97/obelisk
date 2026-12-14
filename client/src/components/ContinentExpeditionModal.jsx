@@ -64,6 +64,9 @@ export default function ContinentExpeditionModal({
   ownedTerritories = [],
   abandonedCoords = [],
   abandonedTiers = {},
+  otherVillages = [],
+  continentSize = 100,
+  showFog = true,
   onClose,
 }) {
   const dialogRef = useRef(null);
@@ -100,12 +103,26 @@ export default function ContinentExpeditionModal({
   const distTiles = Math.hypot(targetTile.x - spawnTile.x, targetTile.y - spawnTile.y);
   const selectedTotal = Object.values(unitSelection).reduce((s, q) => s + q, 0);
   const coordKey = `${targetTile.x},${targetTile.y}`;
+  const isTargetExplored =
+    !showFog ||
+    !village?.continentFogMask ||
+    village.continentFogMask[targetTile.y * continentSize + targetTile.x] === 1;
   const isSelfTile = targetTile.x === spawnTile.x && targetTile.y === spawnTile.y;
   const isAbandonedTarget = (abandonedCoords ?? []).some((a) => `${a.x},${a.y}` === coordKey);
+  const visibleAbandonedTarget = isTargetExplored && isAbandonedTarget;
   const isOwnedTarget = (ownedTerritories ?? []).some((t) => `${t.x},${t.y}` === coordKey);
+  const otherVillageTarget =
+    (otherVillages ?? []).find((v) => `${v.x},${v.y}` === coordKey) ?? null;
+  const visibleOtherVillageTarget = isTargetExplored ? otherVillageTarget : null;
   const isOtherOwnedTarget = isOwnedTarget && !isSelfTile;
   const canColonizeTile =
-    Boolean(targetTile.buildable) && !targetTile.isObelisk && !isOwnedTarget && !isAbandonedTarget;
+    Boolean(targetTile.buildable) &&
+    isTargetExplored &&
+    !targetTile.isObelisk &&
+    !targetTile.isRuin &&
+    !isOwnedTarget &&
+    !isAbandonedTarget &&
+    !otherVillageTarget;
   const abandonedMainTier = abandonedTiers?.[coordKey] ?? 2;
 
   let activeMission = missionType;
@@ -190,6 +207,7 @@ export default function ContinentExpeditionModal({
         water: state.water ?? 0,
         ownedCoords: ownedTerritories,
         abandonedCoords,
+        occupiedCoords: otherVillages,
         nowMs: state.virtualTimeMs,
         efficiencyPenalty: state.efficiencyPenalty ?? 0,
         travelSpeedMult,
@@ -309,9 +327,23 @@ export default function ContinentExpeditionModal({
           </div>
         )}
 
-        {isAbandonedTarget && (
+        {visibleAbandonedTarget && (
           <div className="rounded border border-rose-700/70 bg-rose-950/40 p-2 text-[11px] text-rose-200">
             <strong>Abandoned Village (Tier {abandonedMainTier}):</strong> Occupied by Bandits (Defense {abandonedMainTier * 40}). Send troops + 1 Knight to conquer &amp; revive.
+          </div>
+        )}
+
+        {visibleOtherVillageTarget && (
+          <div className="rounded border border-slate-600/80 bg-slate-900/75 p-2 text-[11px] text-slate-200">
+            <strong>
+              {visibleOtherVillageTarget.relation === 'ally'
+                ? 'Allied Village'
+                : visibleOtherVillageTarget.relation === 'enemy'
+                  ? 'Enemy Village'
+                  : 'Neutral Village'}
+              {visibleOtherVillageTarget.isCapital ? ' (Capital)' : ''}:
+            </strong>{' '}
+            Occupied territory cannot be colonized. Send scouts or raiders to interact.
           </div>
         )}
 

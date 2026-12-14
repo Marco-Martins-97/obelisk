@@ -37,6 +37,7 @@ import {
 } from '@obelisk/shared';
 import CopperAgeBuildingPanels from './CopperAgeBuildingPanels.jsx';
 import CostInline from './CostInline.jsx';
+import SpriteIcon from './SpriteIcon.jsx';
 import {
   formatRealDurationHMS,
   formatRealHoursHMS,
@@ -291,7 +292,14 @@ export default function BuildingModal({
       {building && def ? (
         <>
           <div className="flex items-start justify-between gap-3 border-b border-slate-800 pb-3">
-            <div>
+            <div className="flex items-start gap-2.5">
+              <SpriteIcon
+                sheet="buildings"
+                name={`${building.buildingId}_t${activeTier}`}
+                size={36}
+                className="rounded border border-slate-700 bg-slate-950 p-0.5"
+              />
+              <div>
               <h2 id={titleId} className="text-base font-bold text-amber-300">
                 {tierConfig?.name ?? def.name} · ({building.x}, {building.y})
               </h2>
@@ -312,6 +320,7 @@ export default function BuildingModal({
                 </span>
                 {graceDays > 0 ? ` (${graceDays}d buffer)` : ''}
               </p>
+              </div>
             </div>
 
             <button
@@ -587,6 +596,7 @@ export default function BuildingModal({
                             <div className="flex items-center justify-between gap-2">
                               <div>
                                 <div className="flex items-center gap-1.5 font-medium text-slate-100">
+                                  <SpriteIcon sheet="units" name={unitId} size={22} />
                                   <span className="text-white">
                                     {u.name} (
                                     <span
@@ -900,6 +910,7 @@ export default function BuildingModal({
                         >
                           <div>
                             <div className="flex flex-wrap items-center gap-1.5 font-medium text-amber-200">
+                              <SpriteIcon sheet="overlays" name={`tech_${techId}`} size={16} />
                               <span>{tech.name}</span>
                               {tech.unlocksRecipe && (
                                 <span className="rounded bg-sky-500/20 px-1.5 py-0.5 text-[10px] text-sky-300">
@@ -1044,6 +1055,7 @@ export default function BuildingModal({
                         >
                           <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-center gap-1.5 font-medium text-slate-100">
+                              <SpriteIcon sheet="items" name={group.primaryOutputId} size={18} />
                               <span>{displayLabel}</span>
                               {chosenRecipe.unlocksTech && (
                                 <span className="rounded bg-orange-500/20 px-1.5 py-0.5 text-[10px] capitalize text-orange-300">

@@ -32,6 +32,7 @@ import {
   advanceMillAutoCrafting,
   calculateBuildTimestamps,
   calculateBuildingRepairCost,
+  calculateColonizationPlan,
   calculateConquerAbandonedPlan,
   calculateFarmMaxAttachments,
   calculateLevelUpgradeCost,
@@ -73,6 +74,7 @@ import {
   isTileInCityZone,
   plantCropPlot,
   plantOrchardPlot,
+  pickStarterSpawnTile,
   resolveAcademyBlueprintUnlock,
   resolveCropHarvest,
   resolveOrchardHarvest,
@@ -1089,5 +1091,81 @@ describe('Stage 8 Extraction AoE, Farming, Apiary, Stables Breeding, Academy & C
     );
     expect(totalUsedBulk).toBe(250);
     expect(nearFull.inventory.planks).toBe(4);
+  });
+
+  it('blocks starter spawn and colony creation on Obelisk and Ruin tiles', () => {
+    const baseColonize = {
+      from: { x: 10, y: 10 },
+      to: { x: 12, y: 12 },
+      units: { builder: 2, caravan: 2 },
+      inventory: {
+        wood_logs: 100,
+        small_stones: 100,
+        sticks: 100,
+        straw: 100,
+        clay: 100,
+        planks: 100,
+        stone_blocks: 100,
+        copper_ingot: 50,
+      },
+      storedFood: 2000,
+      water: 2000,
+    };
+
+    const obeliskTry = calculateColonizationPlan({
+      ...baseColonize,
+      targetTile: { x: 12, y: 12, buildable: true, isObelisk: true, isRuin: false },
+    });
+    expect(obeliskTry.allowed).toBe(false);
+
+    const ruinTry = calculateColonizationPlan({
+      ...baseColonize,
+      targetTile: { x: 12, y: 12, buildable: true, isObelisk: false, isRuin: true },
+    });
+    expect(ruinTry.allowed).toBe(false);
+
+    const occupiedTry = calculateColonizationPlan({
+      ...baseColonize,
+      targetTile: { x: 12, y: 12, buildable: true, isObelisk: false, isRuin: false },
+      occupiedCoords: [{ x: 12, y: 12 }],
+    });
+    expect(occupiedTry.allowed).toBe(false);
+    expect(occupiedTry.reason).toMatch(/occupied/i);
+
+    const mockContinent = {
+      size: 6,
+      obeliskCoords: { x: 2, y: 2 },
+      tiles: Array.from({ length: 36 }, (_, idx) => {
+        const x = idx % 6;
+        const y = Math.floor(idx / 6);
+        const isObelisk = x === 2 && y === 2;
+        const isRuin = x === 3 && y === 3;
+        return { x, y, buildable: true, isObelisk, isRuin };
+      }),
+    };
+    const safeExcluded = [];
+    for (let y = 0; y < 6; y += 1) {
+      for (let x = 0; x < 6; x += 1) {
+        if ((x === 2 && y === 2) || (x === 3 && y === 3) || (x === 5 && y === 5)) continue;
+        safeExcluded.push({ x, y });
+      }
+    }
+    const picked = pickStarterSpawnTile(mockContinent, 'no-ruin-spawn', safeExcluded);
+    expect(picked.isObelisk).toBe(false);
+    expect(picked.isRuin).toBe(false);
+    expect({ x: picked.x, y: picked.y }).toEqual({ x: 5, y: 5 });
+
+    // Only Obelisk + Ruin remaining -> throws rather than placing settlement on them
+    const onlyPois = {
+      size: 2,
+      obeliskCoords: { x: 0, y: 0 },
+      tiles: [
+        { x: 0, y: 0, buildable: true, isObelisk: true, isRuin: false },
+        { x: 1, y: 0, buildable: true, isObelisk: false, isRuin: true },
+        { x: 0, y: 1, buildable: false, isObelisk: false, isRuin: false },
+        { x: 1, y: 1, buildable: true, isObelisk: false, isRuin: true },
+      ],
+    };
+    expect(() => pickStarterSpawnTile(onlyPois, 'only-pois')).toThrow();
   });
 });

@@ -2240,6 +2240,8 @@ describe('Stage 7 Steel Age UI: Smithy Mythic Infusion, Barracks Mythic Refits, 
     );
     fireEvent.click(screen.getByRole('button', { name: 'Empty 1 Barrel (+100 Jars)' }));
     expect(unpackWaterBarrelsAction).toHaveBeenCalledWith(1);
+    expect(document.querySelector('[data-sprite-sheet="buildings"][data-sprite-name="cistern_t4"]')).not.toBeNull();
+    expect(document.querySelector('[data-sprite-sheet="items"][data-sprite-name="water_barrel"]')).not.toBeNull();
 
     rerender(
       <BuildingModal

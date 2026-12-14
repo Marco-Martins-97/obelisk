@@ -31,6 +31,7 @@ import {
   VillageSidebarPanels,
 } from './components/VillageHud.jsx';
 import { createInitialVillageState, useStoneAgeVillage } from './hooks/useStoneAgeVillage.js';
+import { loadOtherContinentVillages } from './utils/continentVillages.js';
 
 const DEFAULT_SANDBOX_CONFIG = {
   seed: 'obelisk-alpha',
@@ -269,6 +270,7 @@ function PlayableVillageWorkspace({
   abandonedCoords = [],
   abandonedTiers = {},
   ownedTerritories = [],
+  otherVillages = [],
   onSelectTerritory = null,
   marketStorageKey = null,
   hasExistingCapital = false,
@@ -419,7 +421,8 @@ function PlayableVillageWorkspace({
               isCapital={village.isCapital}
               wall={village.state.wall}
               tileDetails={village.state.tileDetails}
-              activeTasks={village.state.tasks.filter((t) => typeof t.x === 'number')}
+              activeTasks={village.state.tasks}
+              calendar={village.calendar}
               selectedTileCoords={tileMenu ? { x: tileMenu.x, y: tileMenu.y } : null}
               aoePreview={activeAoePreview}
               onHoverSubTile={onHoverSubTile}
@@ -450,7 +453,10 @@ function PlayableVillageWorkspace({
               villageCoords={spawnTile}
               ownedTerritories={ownedTerritories}
               abandonedCoords={abandonedCoords}
+              otherVillages={otherVillages}
               activeClimateEvents={village.activeClimateEvents}
+              activeTasks={village.state.tasks}
+              isCapital={village.isCapital}
               selectedCoords={{ x: selectedTile.x, y: selectedTile.y }}
               onSelectTile={onSelectContinentTile}
               onOpenTileMenu={(payload) => setContinentMenuTile(payload.tile)}
@@ -558,6 +564,9 @@ function PlayableVillageWorkspace({
         ownedTerritories={ownedTerritories}
         abandonedCoords={abandonedCoords}
         abandonedTiers={abandonedTiers}
+        otherVillages={otherVillages}
+        continentSize={continent.size}
+        showFog={isOnline || showFog}
         onClose={() => setContinentMenuTile(null)}
       />
 
@@ -633,7 +642,29 @@ function OnlinePage() {
     return generateTerritory(activeTile.tileSeed, context, { size: DEFAULT_TERRITORY_SIZE });
   }, [continent, activeCoords.x, activeCoords.y, activeTile.tileSeed]);
 
+  const otherVillages = useMemo(
+    () =>
+      loadOtherContinentVillages({
+        mode: 'online',
+        seed,
+        continent,
+        ownedTerritories: [...ownedTerritories, activeCoords],
+        abandonedCoords: abandonedVillages,
+      }),
+    [seed, continent, ownedTerritories, activeCoords, abandonedVillages],
+  );
+
   const handleColonizeComplete = ({ x, y }) => {
+    const targetTile = continent.tiles?.[y * continent.size + x];
+    if (
+      !targetTile?.buildable ||
+      targetTile?.isObelisk ||
+      targetTile?.isRuin ||
+      abandonedVillages.some((a) => a.x === x && a.y === y) ||
+      otherVillages.some((v) => v.x === x && v.y === y)
+    ) {
+      return;
+    }
     const targetKey = getStorageKey(x, y);
     try {
       if (!window.localStorage.getItem(targetKey)) {
@@ -734,6 +765,7 @@ function OnlinePage() {
       abandonedCoords={abandonedVillages}
       abandonedTiers={abandonedTiers}
       ownedTerritories={ownedTerritories}
+      otherVillages={otherVillages}
       onSelectTerritory={setSelectedCoords}
       hasExistingCapital={hasExistingCapital}
       onColonizeComplete={handleColonizeComplete}
@@ -797,7 +829,14 @@ function SandboxPage() {
       `${config.seed}:colony:${ownedTerritories.length}`,
       exclude,
     );
-    if (exclude.some((t) => t.x === nextColony.x && t.y === nextColony.y)) return;
+    if (
+      !nextColony?.buildable ||
+      nextColony?.isObelisk ||
+      nextColony?.isRuin ||
+      exclude.some((t) => t.x === nextColony.x && t.y === nextColony.y)
+    ) {
+      return;
+    }
     const nextExtras = [...extraColonies, { x: nextColony.x, y: nextColony.y }];
     saveAbandonedVillages(sandboxColoniesKey, nextExtras);
     setColoniesMap((prev) => ({ ...prev, [sandboxColoniesKey]: nextExtras }));
@@ -823,34 +862,6 @@ function SandboxPage() {
   const getSandboxStorageKey = (x, y) =>
     `obelisk_sandbox_village_${SAVE_STORAGE_VERSION}_${config.seed}_${x}_${y}`;
   const sandboxMarketKey = `obelisk_sandbox_market_${config.seed}_${SAVE_STORAGE_VERSION}`;
-
-  const handleColonizeComplete = ({ x, y }) => {
-    const targetKey = getSandboxStorageKey(x, y);
-    try {
-      if (!window.localStorage.getItem(targetKey)) {
-        const techsRaw = window.localStorage.getItem(`${sandboxMarketKey}:techs`);
-        const bpsRaw = window.localStorage.getItem(`${sandboxMarketKey}:blueprints`);
-        const colonyState = createInitialVillageState({
-          sessionKey: `${targetKey}|${config.seed}|${x},${y}|${continent.size}|${config.territorySize}`,
-          seed: config.seed,
-          spawnTile: { x, y },
-          continentSize: continent.size,
-          territorySize: config.territorySize,
-          globalUnlockedTechs: techsRaw ? JSON.parse(techsRaw) : null,
-          globalUnlockedBlueprints: bpsRaw ? JSON.parse(bpsRaw) : null,
-          startAsCopperColony: true,
-        });
-        window.localStorage.setItem(targetKey, JSON.stringify(colonyState));
-      }
-    } catch {
-      // Ignore storage errors cleanly.
-    }
-    const nextExtras = extraColonies.some((c) => c.x === x && c.y === y)
-      ? extraColonies
-      : [...extraColonies, { x, y }];
-    saveAbandonedVillages(sandboxColoniesKey, nextExtras);
-    setColoniesMap((prev) => ({ ...prev, [sandboxColoniesKey]: nextExtras }));
-  };
 
   const handleConquerComplete = ({ x, y }) => {
     const nextAbandoned = abandonedVillages.filter((c) => !(c.x === x && c.y === y));
@@ -976,6 +987,56 @@ function SandboxPage() {
     />
   );
 
+  const otherVillages = useMemo(
+    () =>
+      loadOtherContinentVillages({
+        mode: 'sandbox',
+        seed: config.seed,
+        continent,
+        ownedTerritories: [...ownedTerritories, activeCoords],
+        abandonedCoords: abandonedVillages,
+      }),
+    [config.seed, continent, ownedTerritories, activeCoords, abandonedVillages],
+  );
+
+  const handleColonizeComplete = ({ x, y }) => {
+    const targetTile = continent.tiles?.[y * continent.size + x];
+    if (
+      !targetTile?.buildable ||
+      targetTile?.isObelisk ||
+      targetTile?.isRuin ||
+      abandonedVillages.some((a) => a.x === x && a.y === y) ||
+      otherVillages.some((v) => v.x === x && v.y === y)
+    ) {
+      return;
+    }
+    const targetKey = getSandboxStorageKey(x, y);
+    try {
+      if (!window.localStorage.getItem(targetKey)) {
+        const techsRaw = window.localStorage.getItem(`${sandboxMarketKey}:techs`);
+        const bpsRaw = window.localStorage.getItem(`${sandboxMarketKey}:blueprints`);
+        const colonyState = createInitialVillageState({
+          sessionKey: `${targetKey}|${config.seed}|${x},${y}|${continent.size}|${config.territorySize}`,
+          seed: config.seed,
+          spawnTile: { x, y },
+          continentSize: continent.size,
+          territorySize: config.territorySize,
+          globalUnlockedTechs: techsRaw ? JSON.parse(techsRaw) : null,
+          globalUnlockedBlueprints: bpsRaw ? JSON.parse(bpsRaw) : null,
+          startAsCopperColony: true,
+        });
+        window.localStorage.setItem(targetKey, JSON.stringify(colonyState));
+      }
+    } catch {
+      // Ignore storage errors cleanly.
+    }
+    const nextExtras = extraColonies.some((c) => c.x === x && c.y === y)
+      ? extraColonies
+      : [...extraColonies, { x, y }];
+    saveAbandonedVillages(sandboxColoniesKey, nextExtras);
+    setColoniesMap((prev) => ({ ...prev, [sandboxColoniesKey]: nextExtras }));
+  };
+
   return (
     <PlayableVillageWorkspace
       key="sandbox"
@@ -995,10 +1056,16 @@ function SandboxPage() {
       showFog={config.showFog}
       hoveredSubTile={hoveredSubTile}
       onHoverSubTile={setHoveredSubTile}
-      onSelectContinentTile={setSelectedCoords}
+      onSelectContinentTile={(coords) => {
+        if (!coords) return;
+        const clickedTile = continent.tiles?.[coords.y * continent.size + coords.x];
+        if (!clickedTile?.buildable || clickedTile.isObelisk || clickedTile.isRuin) return;
+        setSelectedCoords(coords);
+      }}
       abandonedCoords={abandonedVillages}
       abandonedTiers={abandonedTiers}
       ownedTerritories={ownedTerritories}
+      otherVillages={otherVillages}
       onSelectTerritory={setSelectedCoords}
       hasExistingCapital={hasExistingCapital}
       onColonizeComplete={handleColonizeComplete}

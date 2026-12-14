@@ -2,7 +2,7 @@
 
 > **An asynchronous, browser-based MMORTS** combining *Tribal Wars*-style world exploration and marketplace trading with *TerraFirmaCraft*-inspired geological scarcity, prospecting, and seasonal survival.
 
-**Current Version:** `v0.7.0` *(Stages 0–7 Complete — Stone, Copper, Bronze, Iron & Steel Age Vertical Slices, Tier 5 Evolving Buildings, Black/Red/Blue Mythic Steel Alloys, 3-Depth Obelisk Expeditions & Inter-Settlement Support/Resource Convoys)*  
+**Current Version:** `v0.8.0` *(Stages 0–8 Complete — Stone through Steel Age Vertical Slices, Stage 8 Economy & Endgame Rebalance, Parallel Multi-Line Crafting & 5-Slot Mills, Water Barrels & Jars, Contextual AoE & Timber Finds, 3/4 Hybrid PNG Sprite Atlases, 4-Stage Tile Depletion & Continent Neutral Settlements)*  
 **Platform Note:** Built for **Desktop web browsers** (left/right-click context menus, tile hover tooltips, and scroll-wheel map zoom); some interactions do not work on phones or small touch screens yet.  
 **Tech Stack:** React 19 · React Router 8 · Vite 8 · Tailwind CSS v4 · Pure ES6+ ESM Workspaces · Vitest · ESLint *(Backend Stage 5+: Node.js, Express, MongoDB, Socket.io, BullMQ)*
 
@@ -33,7 +33,7 @@
 ### 4. High-Performance HTML5 Canvas Viewport (`/client`)
 - **Viewport Frustum Culling (`getVisibleTileRange`):** Renders only on-screen tiles `+ 1` tile margin, keeping draw cost bounded by screen pixels regardless of map size, paired with clamped pan and cursor-anchored zoom.
 - **Dual Map Modes:**
-  - **Gameplay View:** Cached `16×16` offscreen surface sprites for biomes, water, forest canopies, Ruin markers, yellow overlays across Age-scaled City footprints (`0 / 1×1 / 3×3 / 5×5 / 7×7`) and `Watchtower` (`3×3`) auras, tier-colored outer `City Wall` borders (`Wood`/`Stone`/`Brick`), distinct building badges (`BUILDING_COLORS` across Stone through Iron structures; `BLD` while constructing), and team markers (`Blue` Gatherer, `Red` Hunter, `Orange` Mixed).
+  - **Gameplay View:** Deterministic PNG sprite atlases (`48×48` buildings/terrain, `32×32` units & smooth 106-icon items, `16×16` overlays in `client/public/sprites/`) rendering biomes, treeless woodland floors vs 4-stage Forest & worked Quarry/Mine/Clay Pit depletion overlays, contextual radial City zones (`1 / 5 / 9 / 13 / 21 / 49` Capital) and `Watchtower` (`9 / 13 / 21`) protection auras, crenellated `wall_edge_t2..t5` City Wall perimeters, 3/4 tiered building silhouettes + plot states, stackable `2×2` action/status/mission badges (including `Depleted`), and Neutral/Ally/Enemy Continent villages.
   - **Dev View:** Data layer heatmaps (`Biome`, grayscale `Elevation`, `Temperature`, `Moisture`, `Stone`, `Forest`, and dynamic per-ore layers), `10×` local contrast amplification on Territory gradients, an **Unbuildable (60% Red)** overlay toggle, and hex `tileSeed` inspection.
 
 ### 5. Stone, Copper, Bronze & Iron Age Playable Loop, Survival & Offline Mode (`/shared` & `/client`)
@@ -41,7 +41,7 @@
 - **Real-Time Timers (`HH:MM:SS`), Sequential Building Queues & Waiting Cancel Safeguard:** Sticky status header colors `Storage`/`Pop` (`>90%` orange, `100%` red) and `Food`/`Water` by active `popUsed` ration days (`< 1 day` red, `< 3 days` orange). Right sidebar displays **Production (`/day`) → Units** (white unit names, color-coded `{free}/{total}` counters, idle `-1` dismissal) **→ Active Timers** (`Conclusion: HH:MM:SS`, phase badge `Queued`/`Traveling`/`Working`/`Returning` + countdown, and **`Cancel`**). Crafting and Unit Training inside a building execute sequentially **1 item/unit at a time** with consecutive same-item stacking, upfront resource deduction, `10%` cancellation on the active 1st item, and full refund (`Cancel Queued`) for waiting items `2..N`.
 - **Strict Fog of War:** Territory starts at `7×7` explored and Continent starts at `1` village tile; Offline hover tooltips show coordinates `(x, y)` only, expanding the `3×3` frontier once returning teams/builders arrive back at `MAIN`.
 - **`MAIN` Age Controller & Evolving Multi-Tier Buildings:** `MAIN` Tier (`1..5`) controls village Age, while newly built structures spawn automatically at the current `MAIN` Age Tier (capped by `def.maxTier`, displayed relatively as `MainTier - UnlockAgeTier + 1`, so at `MAIN` T3 Bronze `House` starts at T3 `Wood House`, `Smithy` at T2 `Bronze Forge`, and `Watchtower` at T1 `Wood Watchtower`) and evolve Tier-by-Tier directly from any level (`House` `Tent`→`Brick House`, `Warehouse` `Storage Pit`→`Brick Warehouse`, `Firepit` `T1`→`T5 Steel Culinary Kitchen`, `Kiln` `T1`→`T5 Crucible Furnace`, `Smithy` `T2`→`T5 Steel Master Arsenal`, `Watchtower` `T3`→`T5 Steel Watchtower`).
-- **FEFO Auto-Feeding, Fractional Spoilage (`S1`), Salt & 5-Stage Starvation Debuffs:** Active `popUsed` consumes `1 food + 1 water bowl` per day automatically in **fastest-spoiling-first (`FEFO`)** order with multi-ration `foodCarry`; leftovers accumulate per-type fractional spoilage (`spoilageCarry`). Deficits progress through **Hunger I (-10%) → Hunger II (-30%) → Hunger III (-50%) → Sickness (-80%) → Death (-80% + -10% maxPop/day)** with balanced highest-pop whole-unit casualties until **Abandoned** at `0` maxPop, recovering **`+20%` efficiency** and **`+10%` maxPop/day** when fed.
+- **FEFO Auto-Feeding, Fractional Spoilage (`S1`), Salt & 5-Stage Starvation Debuffs:** Active `popUsed` consumes `1 food + 1 water jar` per day automatically in **fastest-spoiling-first (`FEFO`)** order with multi-ration `foodCarry`; leftovers accumulate per-type fractional spoilage (`spoilageCarry`). Deficits progress through **Hunger I (-10%) → Hunger II (-30%) → Hunger III (-50%) → Sickness (-80%) → Death (-80% + -10% maxPop/day)** with balanced highest-pop whole-unit casualties until **Abandoned** at `0` maxPop, recovering **`+20%` efficiency** and **`+10%` maxPop/day** when fed.
 - **Iron Age Techs, Ruins, Mills, Colonization & Conquest ([shared/utils/copperAgeMath.js](./shared/utils/copperAgeMath.js)):**
   - **Iron Metallurgy & Units:** All `9` tool branches upgrade to Iron alongside `iron_sword`, `iron_shield`, `iron_armor`, `longbow`, Blueprint-gated `crossbow` (`Archer` T5 refit), Coal/Charcoal smelting variants, `steel_ingot` (`steel_age`), `Knight`, `Heavy Wagon`, and `Merchant Ship`.
   - **50 Ruins & Automated Mills:** Continent expeditions loot `50` Ruins repeatedly for treasure and max `1` of each Blueprint (`blueprint_crossbow`, `blueprint_windmill`, `blueprint_watermill`); `Windmill` (`50%–150%` elevation scaling) and `Watermill` (`100%` steady) rotate **1 craft at a time** across `1–3` configured slots with upfront resource deduction.
@@ -54,16 +54,18 @@
 ```text
 Obelisk/
 ├── client/                  # @obelisk/client — React 19 + React Router 8 + Vite + Tailwind v4
+│   ├── public/sprites/      # Generated 5-sheet PNG atlases (buildings, terrain, items, units, overlays)
 │   └── src/
-│       ├── components/      # TopNavbar, VillageHud, TerritoryCanvas, ContinentCanvas, TileActionMenu, BuildingModal, CopperAgeBuildingPanels, ContinentExpeditionModal, CostInline, MapControls, TileInspector
+│       ├── components/      # TopNavbar, VillageHud, TerritoryCanvas, ContinentCanvas, TileActionMenu, BuildingModal, CopperAgeBuildingPanels, ContinentExpeditionModal, HowToPlayModal, CostInline, SpriteIcon, MapControls, TileInspector
 │       ├── hooks/           # useStoneAgeVillage (localStorage persistence & virtual time loop)
-│       └── utils/           # mapViewport, mapColors, tileSprites, timeFormat
+│       └── utils/           # spriteAtlas, spriteManifest, continentVillages, mapViewport, mapColors, tileSprites, timeFormat
+├── scripts/                 # Zero-dependency deterministic sprite atlas generator (`generateSprites.js`)
 ├── shared/                  # @obelisk/shared — Isomorphic ES6+ (zero Node/DOM APIs)
-│   ├── config/              # worldConstants, worldGeology, resources, units, buildings, recipes, technologies, farming
+│   ├── config/              # gameBalance, worldConstants, worldGeology, resources, units, buildings, recipes, technologies, farming
 │   ├── generators/          # prng.js, noise.js, continentGenerator.js, territoryGenerator.js
-│   ├── utils/               # stoneAgeMath.js, copperAgeMath.js (calendar, timers, yields, fog math, farming, continuous production, expeditions)
-│   └── tests/               # Vitest determinism, invariant, Stone Age, and benchmark suites
-├── server/                  # @obelisk/server — Backend workspace (Stage 5+)
+│   ├── utils/               # tileMasks, stoneAgeMath, extractionMath, farmingAndBreedingMath, climateEvents, copperAgeMath
+│   └── tests/               # Vitest determinism, invariant, Stone Age, Stage 8 calibration, and benchmark suites
+├── server/                  # @obelisk/server — Backend workspace (Stage 9+)
 ├── docs/                    # Tracked domain specifications & player guide
 │   ├── how_to_play.md
 │   ├── architecture_spec.md
@@ -84,16 +86,19 @@ Obelisk/
 # 1. Install workspace dependencies from the repository root
 npm install
 
-# 2. Run all unit & UI component tests (87 tests across 7 suites)
+# 2. Run all unit & UI component tests (110+ tests across 9 suites)
 npm test
 
-# 3. Run ESLint across shared, client, and server
+# 3. Regenerate deterministic PNG sprite sheets (when modifying scripts/generateSprites.js)
+npm run generate:sprites
+
+# 4. Run ESLint across shared, client, and server
 npm run lint
 
-# 4. Launch the client locally (Offline + Sandbox views)
+# 5. Launch the client locally (Offline + Sandbox views)
 npm run dev:client
 
-# 5. Build production frontend bundle
+# 6. Build production frontend bundle
 npm run build:client
 ```
 
@@ -116,7 +121,7 @@ npm run build:client
 | **Stage 5** | Bronze Age vertical slice (`Watchtower` `3×3` aura, `Port`, `Barracks` Option B refits, 2-tab `Market` + Sandbox `+ Spawn Colony`), dynamic City/Wall canvas overlays, timed recruitment, HUD thresholds & `10%` task cancellation | Complete (`v0.5.0`) |
 | **Stage 6** | Iron Age vertical slice: evolving multi-tier buildings, `50` Ruins & Blueprints, Windmill/Watermill auto-crafting, Coal & Steel smelting (`steel_age`), Iron tools/`longbow`/`crossbow`, `Knight`/`Heavy Wagon`/`Merchant Ship`, Colonization, Abandoned Village Conquest & 1-Capital rule | Complete (`v0.6.0`) |
 | **Stage 7** | Steel Age vertical slice: Tier 5 buildings & units, Steel tools, Black/Red/Blue Mythic Steel alloys, 3-Depth Obelisk expeditions, Tribal-Wars Support/Resource convoys, Sandbox Test Mode & HUD/spawn-tier polish (`/shared` + `/client`) | Complete (`v0.7.0`) |
-| **Stage 8** | Economy, costs, durations & progression calibration + new resources, items, recipes & buildings (`/shared` + `/client`) | Planned (Pre-Backend) |
+| **Stage 8** | Stage 8 economy/capacity rebalance, `gameBalance.js`, parallel crafting & 5-slot mills, Water Barrels, Forest finds, Stables, Obelisk difficulty scaling, Hybrid 3/4 sprite atlases, 4-stage resource depletion & Neutral Continent villages (`/shared` + `/client`) | Complete (`v0.8.0`) |
 | **Stage 9** | Express API, MongoDB sparse deltas, Socket.io live sync, BullMQ expeditions & Multiplayer PvP Conquest (`/server`) | Planned |
 
 See [GAME_OVERVIEW.md](./GAME_OVERVIEW.md) and [`docs/`](./docs/) for full specifications.

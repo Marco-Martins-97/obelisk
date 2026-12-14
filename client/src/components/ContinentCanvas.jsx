@@ -8,6 +8,12 @@ import {
   screenToTile,
   zoomAtPoint,
 } from '../utils/mapViewport.js';
+import {
+  aggregateContinentTileMissions,
+  drawAtlasSprite,
+  drawStackedOverlayBadges,
+  subscribeSpritesReady,
+} from '../utils/spriteAtlas.js';
 import { drawGameplayMarker, drawSurfaceTile } from '../utils/tileSprites.js';
 
 const CANVAS_SIZE = 672;
@@ -89,7 +95,10 @@ export default function ContinentCanvas({
   villageCoords = null,
   ownedTerritories = [],
   abandonedCoords = [],
+  otherVillages = [],
   activeClimateEvents = [],
+  activeTasks = [],
+  isCapital = false,
   selectedCoords,
   onSelectTile,
   onOpenTileMenu,
@@ -101,6 +110,9 @@ export default function ContinentCanvas({
   const minTileSize = CANVAS_SIZE / continent.size;
   const [manualViewport, setManualViewport] = useState(null);
   const [hoveredTile, setHoveredTile] = useState(null);
+  const [spriteTick, setSpriteTick] = useState(0);
+
+  useEffect(() => subscribeSpritesReady(() => setSpriteTick((t) => t + 1)), []);
 
   const exploredBounds = useMemo(
     () => (showFog && continentFog ? getExploredBounds(continentFog, continent.size) : null),
@@ -134,6 +146,9 @@ export default function ContinentCanvas({
     });
 
     const { tileSize, offsetX, offsetY } = viewport;
+    const otherVillageMap = new Map(
+      (otherVillages ?? []).map((v) => [`${v.x},${v.y}`, v]),
+    );
 
     for (let y = startY; y <= endY; y += 1) {
       const dy = Math.floor(offsetY + y * tileSize);
@@ -152,8 +167,10 @@ export default function ContinentCanvas({
           showFog && continentFog && continentFog[idx] !== 1 && !isOwnedTile && !isAbandonedTile;
 
         if (isShrouded) {
-          ctx.fillStyle = '#090e1a';
-          ctx.fillRect(dx, dy, w, h);
+          if (!drawAtlasSprite(ctx, 'terrain', 'fog', dx, dy, w, h)) {
+            ctx.fillStyle = '#090e1a';
+            ctx.fillRect(dx, dy, w, h);
+          }
           ctx.strokeStyle = '#1e293b';
           ctx.lineWidth = 1;
           ctx.strokeRect(dx, dy, w, h);
@@ -163,11 +180,17 @@ export default function ContinentCanvas({
         const tile = continent.tiles[idx];
 
         if (viewMode === 'gameplay') {
-          drawSurfaceTile(ctx, tile.biome, dx, dy, Math.max(w, h));
+          if (!drawAtlasSprite(ctx, 'terrain', tile.biome, dx, dy, w, h)) {
+            drawSurfaceTile(ctx, tile.biome, dx, dy, Math.max(w, h));
+          }
           if (tile.isObelisk) {
-            drawGameplayMarker(ctx, 'obelisk', dx, dy, Math.max(w, h));
+            if (!drawAtlasSprite(ctx, 'terrain', 'obelisk', dx, dy, w, h)) {
+              drawGameplayMarker(ctx, 'obelisk', dx, dy, Math.max(w, h));
+            }
           } else if (tile.isRuin) {
-            drawGameplayMarker(ctx, 'ruin', dx, dy, Math.max(w, h));
+            if (!drawAtlasSprite(ctx, 'terrain', 'ruin', dx, dy, w, h)) {
+              drawGameplayMarker(ctx, 'ruin', dx, dy, Math.max(w, h));
+            }
           }
         } else {
           ctx.fillStyle = getDevTileColor(tile, continentLayer);
@@ -190,36 +213,68 @@ export default function ContinentCanvas({
         }
 
         if (villageCoords && x === villageCoords.x && y === villageCoords.y) {
-          const pad = Math.max(2, Math.floor(Math.min(w, h) * 0.16));
-          const mw = Math.max(4, w - pad * 2);
-          const mh = Math.max(4, h - pad * 2);
-          ctx.fillStyle = '#fbbf24';
-          ctx.fillRect(dx + pad, dy + pad, mw, mh);
-          ctx.strokeStyle = '#020617';
-          ctx.lineWidth = 1.5;
-          ctx.strokeRect(dx + pad, dy + pad, mw, mh);
-          if (w >= 12) {
-            ctx.fillStyle = '#020617';
-            ctx.font = `bold ${Math.max(8, Math.floor(w * 0.45))}px monospace`;
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'middle';
-            ctx.fillText('V', dx + w / 2, dy + h / 2);
+          const poiKey = isCapital ? 'capital' : 'village';
+          if (!drawAtlasSprite(ctx, 'terrain', poiKey, dx, dy, w, h)) {
+            const pad = Math.max(2, Math.floor(Math.min(w, h) * 0.16));
+            const mw = Math.max(4, w - pad * 2);
+            const mh = Math.max(4, h - pad * 2);
+            ctx.fillStyle = '#fbbf24';
+            ctx.fillRect(dx + pad, dy + pad, mw, mh);
+            ctx.strokeStyle = '#020617';
+            ctx.lineWidth = 1.5;
+            ctx.strokeRect(dx + pad, dy + pad, mw, mh);
+            if (w >= 12) {
+              ctx.fillStyle = '#020617';
+              ctx.font = `bold ${Math.max(8, Math.floor(w * 0.45))}px monospace`;
+              ctx.textAlign = 'center';
+              ctx.textBaseline = 'middle';
+              ctx.fillText('V', dx + w / 2, dy + h / 2);
+            }
           }
         } else if (isOwnedTile) {
-          const pad = Math.max(2, Math.floor(Math.min(w, h) * 0.16));
-          const mw = Math.max(4, w - pad * 2);
-          const mh = Math.max(4, h - pad * 2);
-          ctx.fillStyle = '#10b981';
-          ctx.fillRect(dx + pad, dy + pad, mw, mh);
-          ctx.strokeStyle = '#020617';
-          ctx.lineWidth = 1.5;
-          ctx.strokeRect(dx + pad, dy + pad, mw, mh);
-          if (w >= 12) {
-            ctx.fillStyle = '#020617';
-            ctx.font = `bold ${Math.max(8, Math.floor(w * 0.45))}px monospace`;
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'middle';
-            ctx.fillText('C', dx + w / 2, dy + h / 2);
+          if (!drawAtlasSprite(ctx, 'terrain', 'colony', dx, dy, w, h)) {
+            const pad = Math.max(2, Math.floor(Math.min(w, h) * 0.16));
+            const mw = Math.max(4, w - pad * 2);
+            const mh = Math.max(4, h - pad * 2);
+            ctx.fillStyle = '#10b981';
+            ctx.fillRect(dx + pad, dy + pad, mw, mh);
+            ctx.strokeStyle = '#020617';
+            ctx.lineWidth = 1.5;
+            ctx.strokeRect(dx + pad, dy + pad, mw, mh);
+            if (w >= 12) {
+              ctx.fillStyle = '#020617';
+              ctx.font = `bold ${Math.max(8, Math.floor(w * 0.45))}px monospace`;
+              ctx.textAlign = 'center';
+              ctx.textBaseline = 'middle';
+              ctx.fillText('C', dx + w / 2, dy + h / 2);
+            }
+          }
+        } else {
+          const otherVillage = otherVillageMap.get(`${x},${y}`);
+          if (otherVillage) {
+            const relationConfig = {
+              neutral: { sprite: 'neutral_village', fill: '#cbd5e1', letter: 'N' },
+              ally: { sprite: 'ally_village', fill: '#38bdf8', letter: 'AL' },
+              enemy: { sprite: 'enemy_village', fill: '#ef4444', letter: 'EN' },
+            };
+            const rel = relationConfig[otherVillage.relation] ?? relationConfig.neutral;
+            if (!drawAtlasSprite(ctx, 'terrain', rel.sprite, dx, dy, w, h)) {
+              const pad = Math.max(2, Math.floor(Math.min(w, h) * 0.16));
+              const mw = Math.max(4, w - pad * 2);
+              const mh = Math.max(4, h - pad * 2);
+              ctx.fillStyle = rel.fill;
+              ctx.fillRect(dx + pad, dy + pad, mw, mh);
+              ctx.strokeStyle = '#020617';
+              ctx.lineWidth = 1.5;
+              ctx.strokeRect(dx + pad, dy + pad, mw, mh);
+              if (w >= 12) {
+                ctx.fillStyle = '#020617';
+                ctx.font = `bold ${Math.max(7, Math.floor(w * (rel.letter.length > 1 ? 0.36 : 0.45)))}px monospace`;
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(rel.letter, dx + w / 2, dy + h / 2);
+              }
+            }
           }
         }
       }
@@ -236,20 +291,22 @@ export default function ContinentCanvas({
         const ay = Math.floor(offsetY + ruined.y * tileSize);
         const aw = Math.max(1, Math.floor(offsetX + (ruined.x + 1) * tileSize) - ax);
         const ah = Math.max(1, Math.floor(offsetY + (ruined.y + 1) * tileSize) - ay);
-        const pad = Math.max(2, Math.floor(Math.min(aw, ah) * 0.16));
-        const mw = Math.max(4, aw - pad * 2);
-        const mh = Math.max(4, ah - pad * 2);
-        ctx.fillStyle = '#475569';
-        ctx.fillRect(ax + pad, ay + pad, mw, mh);
-        ctx.strokeStyle = '#dc2626';
-        ctx.lineWidth = 2;
-        ctx.strokeRect(ax + pad, ay + pad, mw, mh);
-        if (aw >= 12) {
-          ctx.fillStyle = '#fecaca';
-          ctx.font = `bold ${Math.max(8, Math.floor(aw * 0.45))}px monospace`;
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText('A', ax + aw / 2, ay + ah / 2);
+        if (!drawAtlasSprite(ctx, 'terrain', 'abandoned', ax, ay, aw, ah)) {
+          const pad = Math.max(2, Math.floor(Math.min(aw, ah) * 0.16));
+          const mw = Math.max(4, aw - pad * 2);
+          const mh = Math.max(4, ah - pad * 2);
+          ctx.fillStyle = '#475569';
+          ctx.fillRect(ax + pad, ay + pad, mw, mh);
+          ctx.strokeStyle = '#dc2626';
+          ctx.lineWidth = 2;
+          ctx.strokeRect(ax + pad, ay + pad, mw, mh);
+          if (aw >= 12) {
+            ctx.fillStyle = '#fecaca';
+            ctx.font = `bold ${Math.max(8, Math.floor(aw * 0.45))}px monospace`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('A', ax + aw / 2, ay + ah / 2);
+          }
         }
       }
     }
@@ -296,6 +353,38 @@ export default function ContinentCanvas({
       ctx.lineWidth = 1.5;
       ctx.stroke();
       ctx.restore();
+      const iconSize = Math.max(12, Math.min(20, Math.floor(tileSize * 0.4)));
+      drawAtlasSprite(ctx, 'overlays', `climate_${ev.id}`, cx - iconSize / 2, cy - iconSize / 2, iconSize, iconSize);
+    }
+
+    // Draw dashed march routes & stackable mission badges (Explore, Obelisk, Colonize, Conquer, Convoy, Support)
+    const missionTargets = new Map();
+    for (const task of activeTasks ?? []) {
+      if (task.kind !== 'expedition' && task.kind !== 'support_return') continue;
+      const tx = task.toX ?? task.targetX;
+      const ty = task.toY ?? task.targetY;
+      if (typeof tx !== 'number' || typeof ty !== 'number') continue;
+      missionTargets.set(`${tx},${ty}`, { x: tx, y: ty });
+      if (villageCoords) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.setLineDash([4, 4]);
+        ctx.strokeStyle = 'rgba(251, 191, 36, 0.55)';
+        ctx.lineWidth = 1.5;
+        ctx.moveTo(offsetX + (villageCoords.x + 0.5) * tileSize, offsetY + (villageCoords.y + 0.5) * tileSize);
+        ctx.lineTo(offsetX + (tx + 0.5) * tileSize, offsetY + (ty + 0.5) * tileSize);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+    for (const pt of missionTargets.values()) {
+      if (pt.x < startX || pt.x > endX || pt.y < startY || pt.y > endY) continue;
+      const mx = Math.floor(offsetX + pt.x * tileSize);
+      const my = Math.floor(offsetY + pt.y * tileSize);
+      const mw = Math.max(1, Math.floor(offsetX + (pt.x + 1) * tileSize) - mx);
+      const mh = Math.max(1, Math.floor(offsetY + (pt.y + 1) * tileSize) - my);
+      const badges = aggregateContinentTileMissions({ x: pt.x, y: pt.y, activeTasks });
+      drawStackedOverlayBadges(ctx, badges, mx, my, mw, mh);
     }
 
     if (
@@ -324,38 +413,49 @@ export default function ContinentCanvas({
     villageCoords,
     ownedTerritories,
     abandonedCoords,
+    otherVillages,
     activeClimateEvents,
+    activeTasks,
+    isCapital,
     selectedCoords,
     viewport,
+    spriteTick,
   ]);
 
-  const handleWheel = (e) => {
-    e.preventDefault();
-    const rect = canvasRef.current.getBoundingClientRect();
-    const anchorX = rect.width > 0 ? ((e.clientX - rect.left) / rect.width) * CANVAS_SIZE : e.clientX;
-    const anchorY = rect.height > 0 ? ((e.clientY - rect.top) / rect.height) * CANVAS_SIZE : e.clientY;
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return undefined;
+    const onNativeWheel = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const rect = canvas.getBoundingClientRect();
+      const anchorX = rect.width > 0 ? ((e.clientX - rect.left) / rect.width) * CANVAS_SIZE : e.clientX;
+      const anchorY = rect.height > 0 ? ((e.clientY - rect.top) / rect.height) * CANVAS_SIZE : e.clientY;
 
-    const factor = e.deltaY < 0 ? 1.2 : 0.85;
-    const nextTileSize = Math.max(
-      minTileSize,
-      Math.min(MAX_TILE_SIZE, Math.round(viewport.tileSize * factor * 100) / 100),
-    );
-    if (nextTileSize === viewport.tileSize) return;
+      const factor = e.deltaY < 0 ? 1.2 : 0.85;
+      const nextTileSize = Math.max(
+        minTileSize,
+        Math.min(MAX_TILE_SIZE, Math.round(viewport.tileSize * factor * 100) / 100),
+      );
+      if (nextTileSize === viewport.tileSize) return;
 
-    const nextOffsets = zoomAtPoint({
-      prevTileSize: viewport.tileSize,
-      nextTileSize,
-      offsetX: viewport.offsetX,
-      offsetY: viewport.offsetY,
-      anchorX,
-      anchorY,
-      canvasWidth: CANVAS_SIZE,
-      canvasHeight: CANVAS_SIZE,
-      gridSize: continent.size,
-    });
+      const nextOffsets = zoomAtPoint({
+        prevTileSize: viewport.tileSize,
+        nextTileSize,
+        offsetX: viewport.offsetX,
+        offsetY: viewport.offsetY,
+        anchorX,
+        anchorY,
+        canvasWidth: CANVAS_SIZE,
+        canvasHeight: CANVAS_SIZE,
+        gridSize: continent.size,
+      });
 
-    setManualViewport({ tileSize: nextTileSize, ...nextOffsets });
-  };
+      setManualViewport({ tileSize: nextTileSize, ...nextOffsets });
+    };
+    canvas.addEventListener('wheel', onNativeWheel, { passive: false });
+    return () => canvas.removeEventListener('wheel', onNativeWheel);
+  }, [viewport, minTileSize, continent.size]);
 
   const handleMouseMove = (e) => {
     const rect = canvasRef.current.getBoundingClientRect();
@@ -452,6 +552,9 @@ export default function ContinentCanvas({
   const hoveredAbandoned =
     hoveredTile &&
     (abandonedCoords ?? []).some((a) => a.x === hoveredTile.x && a.y === hoveredTile.y);
+  const hoveredOtherVillage = hoveredTile
+    ? (otherVillages ?? []).find((v) => v.x === hoveredTile.x && v.y === hoveredTile.y) ?? null
+    : null;
   const hoveredShrouded =
     hoveredTile &&
     showFog &&
@@ -508,7 +611,6 @@ export default function ContinentCanvas({
             width={CANVAS_SIZE}
             height={CANVAS_SIZE}
             aria-label="Continent Map Canvas"
-            onWheel={handleWheel}
             onMouseDown={(e) => {
               if (e.button !== 0) return;
               dragRef.current = {
@@ -527,7 +629,7 @@ export default function ContinentCanvas({
               dragRef.current.active = false;
               setHoveredTile(null);
             }}
-            className="block aspect-square w-full max-w-[672px] cursor-crosshair select-none"
+            className="block aspect-square w-full max-w-[672px] cursor-crosshair select-none overscroll-contain"
           />
 
           {hoveredTile && (
@@ -546,7 +648,13 @@ export default function ContinentCanvas({
                 ? ' · Active Village'
                 : hoveredOwned
                   ? ' · Colony (Owned)'
-                  : ''}
+                  : !hoveredShrouded && hoveredOtherVillage
+                    ? hoveredOtherVillage.relation === 'ally'
+                      ? ' · Allied Village'
+                      : hoveredOtherVillage.relation === 'enemy'
+                        ? ' · Enemy Village'
+                        : ' · Neutral Village'
+                    : ''}
               {hoveredAbandoned && ' · Abandoned'}
               {coordsOnlyTooltip && hoveredShrouded ? ' · Fog' : ''}
             </div>

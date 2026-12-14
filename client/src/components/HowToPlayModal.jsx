@@ -207,11 +207,12 @@ export default function HowToPlayModal({ isOpen, onClose }) {
                 <section>
                   <h3 className="font-semibold text-amber-200">2. Continent Expeditions, Ruins &amp; The Obelisk</h3>
                   <p>
-                    Right-click Continent tiles to scout, raid <strong>50 Ruins</strong>, colonize empty land, or
-                    conquer Bandit-held Abandoned Villages (<strong>1 Knight</strong> + rising T1–T5 attack power).
-                    <strong>The Obelisk</strong> features 3 endgame raid depths (<strong>10,000 / 35,000 / 80,000</strong>{' '}
-                    Guardian Power) requiring full Steel/Mythic armies and Cistern water logistics—underpowered
-                    squads are wiped out.
+                    Right-click Continent tiles to scout, raid <strong>50 Ruins</strong>, colonize empty buildable
+                    land (<strong>Obelisks</strong>, <strong>Ruins</strong>, and occupied <strong>Neutral/Allied/Enemy</strong>{' '}
+                    settlements cannot be colonized), or conquer Bandit-held Abandoned Villages (<strong>1 Knight</strong>{' '}
+                    + rising T1–T5 attack power). <strong>The Obelisk</strong> features 3 endgame raid depths (
+                    <strong>10,000 / 35,000 / 80,000</strong> Guardian Power) requiring full Steel/Mythic armies and
+                    Cistern water logistics—underpowered squads are wiped out.
                   </p>
                 </section>
                 <section>

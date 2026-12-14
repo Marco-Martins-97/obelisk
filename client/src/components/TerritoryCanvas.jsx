@@ -17,16 +17,20 @@ import {
   screenToTile,
   zoomAtPoint,
 } from '../utils/mapViewport.js';
+import {
+  aggregateTerritoryTileOverlays,
+  drawAtlasSprite,
+  drawCityWallEdges,
+  drawStackedOverlayBadges,
+  resolveBuildingSpriteKey,
+  resolveExcavationSpriteKey,
+  resolveForestSpriteKey,
+  subscribeSpritesReady,
+} from '../utils/spriteAtlas.js';
 import { drawGameplayMarker, drawSurfaceTile } from '../utils/tileSprites.js';
 
 const CANVAS_SIZE = 672;
 const MAX_TILE_SIZE = 72;
-
-const TEAM_MARKER_COLORS = {
-  gatherer: '#38bdf8', // Blue
-  hunter: '#ef4444',   // Red
-  mixed: '#f97316',    // Orange
-};
 
 const AOE_OVERLAY_STYLES = {
   timber_camp: { fill: 'rgba(16, 185, 129, 0.24)', stroke: '#34d399' },
@@ -98,6 +102,7 @@ export default function TerritoryCanvas({
   wall = null,
   tileDetails = {},
   activeTasks = [],
+  calendar = null,
   selectedTileCoords = null,
   aoePreview = null,
   onHoverSubTile,
@@ -112,6 +117,9 @@ export default function TerritoryCanvas({
   const centerCoord = Math.floor(territory.size / 2);
   const [manualViewport, setManualViewport] = useState(null);
   const [hoveredTile, setHoveredTile] = useState(null);
+  const [spriteTick, setSpriteTick] = useState(0);
+
+  useEffect(() => subscribeSpritesReady(() => setSpriteTick((t) => t + 1)), []);
 
   const mainBuilding = useMemo(
     () => buildings.find((b) => b.buildingId === 'main'),
@@ -220,8 +228,10 @@ export default function TerritoryCanvas({
         const isShrouded = showFog && territoryFog && territoryFog[idx] !== 1;
 
         if (isShrouded) {
-          ctx.fillStyle = '#090e1a';
-          ctx.fillRect(dx, dy, w, h);
+          if (!drawAtlasSprite(ctx, 'terrain', 'fog', dx, dy, w, h)) {
+            ctx.fillStyle = '#090e1a';
+            ctx.fillRect(dx, dy, w, h);
+          }
           ctx.strokeStyle = '#1e293b';
           ctx.lineWidth = 1;
           ctx.strokeRect(dx, dy, w, h);
@@ -234,13 +244,35 @@ export default function TerritoryCanvas({
         }
 
         const subTile = territory.tiles[idx];
+        const tileDetail = tileDetails?.[`${x},${y}`] ?? null;
+        const building = buildingByCoord.get(`${x},${y}`);
 
         if (viewMode === 'gameplay') {
-          const surfaceKey = subTile.isWater ? subTile.waterType : territory.biome;
-          drawSurfaceTile(ctx, surfaceKey, dx, dy, Math.max(w, h));
+          const groundBiome =
+            territory.biome === 'temperate_forest' ||
+            territory.biome === 'taiga' ||
+            territory.biome === 'tropical_forest'
+              ? `ground_${territory.biome}`
+              : territory.biome;
+          const surfaceKey = subTile.isWater ? subTile.waterType : groundBiome;
+          if (!drawAtlasSprite(ctx, 'terrain', surfaceKey, dx, dy, w, h)) {
+            drawSurfaceTile(ctx, surfaceKey, dx, dy, Math.max(w, h));
+          }
 
-          if (!subTile.isWater && subTile.forestDensity >= 0.52) {
-            drawGameplayMarker(ctx, 'timber', dx, dy, Math.max(w, h));
+          const forestKey = resolveForestSpriteKey(territory.biome, subTile, tileDetail);
+          if (forestKey) {
+            if (!drawAtlasSprite(ctx, 'terrain', forestKey, dx, dy, w, h)) {
+              if (!forestKey.endsWith('_zero')) {
+                drawGameplayMarker(ctx, 'timber', dx, dy, Math.max(w, h));
+              }
+            }
+          }
+
+          if (!building) {
+            const excavationKey = resolveExcavationSpriteKey(subTile, tileDetail);
+            if (excavationKey) {
+              drawAtlasSprite(ctx, 'terrain', excavationKey, dx, dy, w, h);
+            }
           }
         } else {
           const enriched = {
@@ -277,97 +309,63 @@ export default function TerritoryCanvas({
           ctx.fillRect(dx, dy, w, h);
         }
 
-        // Draw placed building marker or under-construction build mark on tile
-        const building = buildingByCoord.get(`${x},${y}`);
+        // Draw placed building sprite (with constructing & Crop/Orchard states) or clean fallback badge
         if (building) {
-          const meta = BUILDING_COLORS[building.buildingId] ?? { fill: '#e2e8f0', badge: 'B' };
-          const pad = Math.max(2, Math.floor(Math.min(w, h) * 0.14));
-          ctx.fillStyle = building.status === 'constructing' ? 'rgba(245, 158, 11, 0.45)' : meta.fill;
-          ctx.fillRect(dx + pad, dy + pad, Math.max(2, w - pad * 2), Math.max(2, h - pad * 2));
-          ctx.strokeStyle = building.status === 'constructing' ? '#fbbf24' : '#020617';
-          ctx.lineWidth = 2;
-          ctx.strokeRect(dx + pad, dy + pad, Math.max(2, w - pad * 2), Math.max(2, h - pad * 2));
+          const spriteKey = resolveBuildingSpriteKey(building, tileDetail, calendar);
+          const drewSprite = drawAtlasSprite(ctx, 'buildings', spriteKey, dx, dy, w, h);
+          if (!drewSprite) {
+            const meta = BUILDING_COLORS[building.buildingId] ?? { fill: '#e2e8f0', badge: 'B' };
+            const pad = Math.max(2, Math.floor(Math.min(w, h) * 0.14));
+            ctx.fillStyle = building.status === 'constructing' ? 'rgba(245, 158, 11, 0.45)' : meta.fill;
+            ctx.fillRect(dx + pad, dy + pad, Math.max(2, w - pad * 2), Math.max(2, h - pad * 2));
+            ctx.strokeStyle = building.status === 'constructing' ? '#fbbf24' : '#020617';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(dx + pad, dy + pad, Math.max(2, w - pad * 2), Math.max(2, h - pad * 2));
 
-          if (w >= 14) {
-            ctx.fillStyle = building.status === 'constructing' ? '#fef3c7' : '#020617';
-            ctx.font = `bold ${Math.max(8, Math.floor(w * 0.28))}px monospace`;
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'middle';
-            const label = building.status === 'constructing' ? 'BLD' : meta.badge;
-            ctx.fillText(label, dx + w / 2, dy + h / 2);
+            if (w >= 14) {
+              ctx.fillStyle = building.status === 'constructing' ? '#fef3c7' : '#020617';
+              ctx.font = `bold ${Math.max(8, Math.floor(w * 0.28))}px monospace`;
+              ctx.textAlign = 'center';
+              ctx.textBaseline = 'middle';
+              const label = building.status === 'constructing' ? 'BLD' : meta.badge;
+              ctx.fillText(label, dx + w / 2, dy + h / 2);
+            }
           }
         }
 
-        // Outline outer City perimeter when City Wall is built (colored by Wall Tier)
+        // Outline outer City perimeter with crenellated pixel-art City Wall edges by Wall Tier
         if (inCityZone && wall && (wall.level ?? 0) > 0) {
-          const borderThickness = Math.max(2, Math.floor(Math.min(w, h) * 0.12));
-          const wallTier = wall.tier ?? 1;
-          ctx.fillStyle = wallTier >= 3 ? '#f59e0b' : wallTier === 2 ? '#e2e8f0' : '#b45309';
-          if (
-            !isTileInCityZone({
-              x,
-              y: y - 1,
+          const wallTier = wall.tier ?? 2;
+          const isCityAt = (tx, ty) =>
+            isTileInCityZone({
+              x: tx,
+              y: ty,
               buildings,
               mainTier: effectiveMainTier,
               isCapital,
               centerX: centerCoord,
               centerY: centerCoord,
-            })
-          ) {
-            ctx.fillRect(dx, dy, w, borderThickness);
-          }
-          if (
-            !isTileInCityZone({
-              x,
-              y: y + 1,
-              buildings,
-              mainTier: effectiveMainTier,
-              isCapital,
-              centerX: centerCoord,
-              centerY: centerCoord,
-            })
-          ) {
-            ctx.fillRect(dx, dy + h - borderThickness, w, borderThickness);
-          }
-          if (
-            !isTileInCityZone({
-              x: x - 1,
-              y,
-              buildings,
-              mainTier: effectiveMainTier,
-              isCapital,
-              centerX: centerCoord,
-              centerY: centerCoord,
-            })
-          ) {
-            ctx.fillRect(dx, dy, borderThickness, h);
-          }
-          if (
-            !isTileInCityZone({
-              x: x + 1,
-              y,
-              buildings,
-              mainTier: effectiveMainTier,
-              isCapital,
-              centerX: centerCoord,
-              centerY: centerCoord,
-            })
-          ) {
-            ctx.fillRect(dx + w - borderThickness, dy, borderThickness, h);
-          }
+            });
+          drawCityWallEdges(ctx, dx, dy, w, h, wallTier, {
+            N: !isCityAt(x, y - 1),
+            S: !isCityAt(x, y + 1),
+            W: !isCityAt(x - 1, y),
+            E: !isCityAt(x + 1, y),
+          });
         }
 
-        // Highlight tiles with active dispatched teams (blue=gatherer, red=hunter, orange=mix)
-        const tileTasks = activeTasks.filter((t) => t.x === x && t.y === y);
-        const unitTask = tileTasks.find((t) => t.kind === 'unit_action');
-        if (unitTask) {
-          const markerSize = Math.max(6, Math.floor(Math.min(w, h) * 0.28));
-          ctx.fillStyle = TEAM_MARKER_COLORS[unitTask.teamType ?? 'gatherer'] ?? '#38bdf8';
-          ctx.fillRect(dx + 2, dy + 2, markerSize, markerSize);
-          ctx.strokeStyle = '#020617';
-          ctx.lineWidth = 1;
-          ctx.strokeRect(dx + 2, dy + 2, markerSize, markerSize);
-        }
+        // Render all stackable active dispatches (Gather, Hunt, Team, Water, Prospect, Build) + plot/building statuses
+        const tileBadges = aggregateTerritoryTileOverlays({
+          x,
+          y,
+          building,
+          tileDetail,
+          activeTasks,
+          calendar,
+          territory,
+          tileDetails,
+        });
+        drawStackedOverlayBadges(ctx, tileBadges, dx, dy, w, h);
 
         if (selectedTileCoords && selectedTileCoords.x === x && selectedTileCoords.y === y) {
           ctx.strokeStyle = '#000000';
@@ -422,10 +420,12 @@ export default function TerritoryCanvas({
     tileDetails,
     buildingByCoord,
     activeTasks,
+    calendar,
     selectedTileCoords,
     activeAoe,
     viewport,
     territoryBaseline,
+    spriteTick,
   ]);
 
   const toCoords = (e) => {
@@ -443,32 +443,39 @@ export default function TerritoryCanvas({
     });
   };
 
-  const handleWheel = (e) => {
-    e.preventDefault();
-    const rect = canvasRef.current.getBoundingClientRect();
-    const anchorX = rect.width > 0 ? ((e.clientX - rect.left) / rect.width) * CANVAS_SIZE : e.clientX;
-    const anchorY = rect.height > 0 ? ((e.clientY - rect.top) / rect.height) * CANVAS_SIZE : e.clientY;
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return undefined;
+    const onNativeWheel = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const rect = canvas.getBoundingClientRect();
+      const anchorX = rect.width > 0 ? ((e.clientX - rect.left) / rect.width) * CANVAS_SIZE : e.clientX;
+      const anchorY = rect.height > 0 ? ((e.clientY - rect.top) / rect.height) * CANVAS_SIZE : e.clientY;
 
-    const factor = e.deltaY < 0 ? 1.2 : 0.85;
-    const nextTileSize = Math.max(
-      minTileSize,
-      Math.min(MAX_TILE_SIZE, Math.round(viewport.tileSize * factor * 100) / 100),
-    );
-    if (nextTileSize === viewport.tileSize) return;
+      const factor = e.deltaY < 0 ? 1.2 : 0.85;
+      const nextTileSize = Math.max(
+        minTileSize,
+        Math.min(MAX_TILE_SIZE, Math.round(viewport.tileSize * factor * 100) / 100),
+      );
+      if (nextTileSize === viewport.tileSize) return;
 
-    const nextOffsets = zoomAtPoint({
-      prevTileSize: viewport.tileSize,
-      nextTileSize,
-      offsetX: viewport.offsetX,
-      offsetY: viewport.offsetY,
-      anchorX,
-      anchorY,
-      canvasWidth: CANVAS_SIZE,
-      canvasHeight: CANVAS_SIZE,
-      gridSize: territory.size,
-    });
-    setManualViewport({ tileSize: nextTileSize, ...nextOffsets });
-  };
+      const nextOffsets = zoomAtPoint({
+        prevTileSize: viewport.tileSize,
+        nextTileSize,
+        offsetX: viewport.offsetX,
+        offsetY: viewport.offsetY,
+        anchorX,
+        anchorY,
+        canvasWidth: CANVAS_SIZE,
+        canvasHeight: CANVAS_SIZE,
+        gridSize: territory.size,
+      });
+      setManualViewport({ tileSize: nextTileSize, ...nextOffsets });
+    };
+    canvas.addEventListener('wheel', onNativeWheel, { passive: false });
+    return () => canvas.removeEventListener('wheel', onNativeWheel);
+  }, [viewport, minTileSize, territory.size]);
 
   const handleMouseMove = (e) => {
     const rect = canvasRef.current.getBoundingClientRect();
@@ -588,7 +595,6 @@ export default function TerritoryCanvas({
             width={CANVAS_SIZE}
             height={CANVAS_SIZE}
             aria-label="Territory Map Canvas"
-            onWheel={handleWheel}
             onMouseDown={(e) => {
               if (e.button !== 0) return;
               dragRef.current = {
@@ -608,7 +614,7 @@ export default function TerritoryCanvas({
               setHoveredTile(null);
               onHoverSubTile?.(null);
             }}
-            className="block aspect-square w-full max-w-[672px] cursor-crosshair select-none"
+            className="block aspect-square w-full max-w-[672px] cursor-crosshair select-none overscroll-contain"
           />
 
           {hoveredTile && (
@@ -637,6 +643,21 @@ export default function TerritoryCanvas({
                     return aoeCnt ? ` · AoE ${aoeCnt}` : '';
                   })()}
                   {hoveredTile.isWater ? ` · Water (${hoveredTile.waterType})` : ''}
+                  {(() => {
+                    const hoveredOverlays = aggregateTerritoryTileOverlays({
+                      x: hoveredTile.x,
+                      y: hoveredTile.y,
+                      building: buildingByCoord.get(`${hoveredTile.x},${hoveredTile.y}`) ?? null,
+                      tileDetail: tileDetails?.[`${hoveredTile.x},${hoveredTile.y}`] ?? null,
+                      activeTasks,
+                      calendar,
+                    });
+                    if (hoveredOverlays.length === 0) return null;
+                    const txt = hoveredOverlays
+                      .map((o) => `${o.label}${o.count > 1 ? ` ×${o.count}` : ''}`)
+                      .join(' · ');
+                    return ` · [${txt}]`;
+                  })()}
                   {viewMode === 'dev' && (() => {
                     const rem = getTileRemainingResources(
                       hoveredTile,

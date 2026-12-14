@@ -2361,10 +2361,10 @@ export function pickStarterSpawnTile(continent, seed = 'obelisk-alpha', excluded
   const maxY = Math.max(minY, Math.ceil(size * 0.7) - 1);
   const excludedSet = new Set((excludedCoords ?? []).map((c) => `${c.x},${c.y}`));
 
-  const isEligible = (tile, ignoreExcluded = false, allowRuin = false) =>
+  const isEligible = (tile, ignoreExcluded = false) =>
     Boolean(tile?.buildable) &&
     !tile.isObelisk &&
-    (allowRuin || !tile.isRuin) &&
+    !tile.isRuin &&
     !(obeliskCoords && tile.x === obeliskCoords.x && tile.y === obeliskCoords.y) &&
     (ignoreExcluded || !excludedSet.has(`${tile.x},${tile.y}`));
 
@@ -2376,12 +2376,10 @@ export function pickStarterSpawnTile(continent, seed = 'obelisk-alpha', excluded
       ? bandCandidates
       : tiles.filter((t) => isEligible(t)).length > 0
         ? tiles.filter((t) => isEligible(t))
-        : tiles.filter((t) => isEligible(t, false, true)).length > 0
-          ? tiles.filter((t) => isEligible(t, false, true))
-          : tiles.filter((t) => isEligible(t, true, true));
+        : tiles.filter((t) => isEligible(t, true));
 
   if (pool.length === 0) {
-    throw new Error('No buildable non-Obelisk Continent tile available for starter spawn.');
+    throw new Error('No buildable non-Obelisk, non-Ruin Continent tile available for starter spawn.');
   }
 
   const rng = createPrng(hashSeed(`${String(seed)}:starter_spawn`));

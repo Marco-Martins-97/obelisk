@@ -21,6 +21,7 @@ function buildSprite(key) {
   const ctx = canvas.getContext('2d');
 
   // Base fill
+  const cleanKey = key.startsWith('ground_') ? key.slice(7) : key;
   const baseColor =
     key === 'lake'
       ? '#1d4ed8'
@@ -28,7 +29,7 @@ function buildSprite(key) {
         ? '#0284c7'
         : key === 'spring'
           ? '#38bdf8'
-          : (BIOMES[key]?.color ?? '#475569');
+          : (BIOMES[cleanKey]?.color ?? '#475569');
 
   ctx.fillStyle = baseColor;
   ctx.fillRect(0, 0, SPRITE_SIZE, SPRITE_SIZE);

@@ -14,6 +14,8 @@ import {
   getTaskPhase,
   getVillageDailyProductionSummary,
 } from '@obelisk/shared';
+import SpriteIcon from './SpriteIcon.jsx';
+import { getTaskOverlayKind } from '../utils/spriteAtlas.js';
 import {
   formatRealConclusionTimeHMS,
   formatRealDurationHMS,
@@ -183,9 +185,10 @@ export function VillageHeaderBar({
             return (
               <span
                 title={`${evs.map((e) => `${e.name}: ${e.description}`).join('\n')}${summaryParts.length > 0 ? `\nEffects: ${summaryParts.join(', ')}` : ''}`}
-                className="rounded border border-cyan-600/70 bg-cyan-950/70 px-2 py-0.5 font-mono text-[11px] text-cyan-200"
+                className="inline-flex items-center gap-1 rounded border border-cyan-600/70 bg-cyan-950/70 px-2 py-0.5 font-mono text-[11px] text-cyan-200"
               >
-                {evs.map((e) => e.name).join(' · ')}
+                <SpriteIcon sheet="overlays" name={`climate_${evs[0]?.id}`} size={13} />
+                <span>{evs.map((e) => e.name).join(' · ')}</span>
               </span>
             );
           })()}
@@ -280,7 +283,8 @@ export function VillageHeaderBar({
               {formattedFood}
             </strong>
           </span>
-          <span className="text-slate-200">
+          <span className="inline-flex items-center gap-1 text-slate-200">
+            <SpriteIcon sheet="items" name="water" size={14} />
             Water:{' '}
             <strong className={getReserveLowColorClass(state.water, popUsed, 'text-sky-300')}>
               {state.water}/{waterCapacity}
@@ -372,7 +376,8 @@ export function VillageSidebarPanels({ village, territory = null }) {
                   key={entry.resourceId}
                   className="flex items-center justify-between gap-2 rounded border border-slate-800 bg-slate-950/70 px-2.5 py-1.5"
                 >
-                  <div className="min-w-0">
+                  <SpriteIcon sheet="items" name={entry.resourceId} size={18} />
+                  <div className="min-w-0 flex-1">
                     <div className="truncate font-semibold text-slate-200">{entry.name}</div>
                     <div className="truncate text-[10px] text-slate-400">
                       {entry.sources.join(', ')}
@@ -412,6 +417,7 @@ export function VillageSidebarPanels({ village, territory = null }) {
                 key={unitId}
                 className="flex flex-col items-center justify-between rounded border border-slate-800 bg-slate-950/70 px-2 py-1.5 text-center"
               >
+                <SpriteIcon sheet="units" name={unitId} size={22} className="mb-0.5" />
                 <div className="text-[10px] text-white">{UNITS[unitId].name}</div>
                 <div className="flex items-center justify-center gap-1.5 font-bold">
                   <span className={availabilityColorClass}>
@@ -447,6 +453,7 @@ export function VillageSidebarPanels({ village, territory = null }) {
             <ul className="space-y-1.5 font-mono text-[11px]">
               {state.tasks.map((t) => {
                 const phaseInfo = getTaskPhase(t, state.virtualTimeMs);
+                const overlayKey = getTaskOverlayKind(t);
                 const markerKey =
                   t.kind === 'unit_action' || t.kind === 'expedition'
                     ? (t.teamType ?? 'gatherer')
@@ -544,14 +551,16 @@ export function VillageSidebarPanels({ village, territory = null }) {
                     <div className="flex items-center justify-between gap-2 text-slate-200">
                       <span className="shrink-0 font-semibold text-amber-300">{coordsLabel}</span>
                       <span className="flex items-center gap-1.5 truncate font-semibold">
-                        {markerKey && (
+                        {overlayKey ? (
+                          <SpriteIcon sheet="overlays" name={overlayKey} size={14} />
+                        ) : markerKey ? (
                           <span
                             className={`inline-block h-2 w-2 shrink-0 rounded-full ${
                               TEAM_MARKER_STYLES[markerKey] ?? 'bg-slate-400'
                             }`}
                             aria-hidden="true"
                           />
-                        )}
+                        ) : null}
                         <span className="truncate">{rightLabel}</span>
                       </span>
                     </div>
@@ -665,22 +674,6 @@ export function VillageSidebarPanels({ village, territory = null }) {
       )}
     </div>
   );
-}
-
-/**
- * Generates a short 2-3 character emblem tag for an item's placeholder icon tile inside Stockpile.
- */
-function getItemMonogram(name, id) {
-  const words = String(name ?? id ?? '')
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean);
-  if (words.length >= 2) {
-    return `${words[0][0]}${words[1][0]}`.toUpperCase();
-  }
-  return String(name ?? id ?? '?')
-    .slice(0, 2)
-    .toUpperCase();
 }
 
 const STOCKPILE_TABS = [
@@ -806,12 +799,11 @@ export function StockpileModal({ isOpen, village, onClose }) {
                           : 'border-slate-800 bg-slate-950/80 hover:border-slate-700'
                       }`}
                     >
-                      {/* Future item sprite slot */}
                       <div
                         data-item-icon={id}
                         className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-slate-700 bg-slate-900 font-mono text-xs font-bold text-amber-300"
                       >
-                        {getItemMonogram(res?.name, id)}
+                        <SpriteIcon sheet="items" name={id} size={30} />
                       </div>
 
                       <div className="min-w-0 flex-1">

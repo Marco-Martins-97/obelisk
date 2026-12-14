@@ -12,6 +12,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "lint": "eslint .",
+    "generate:sprites": "node scripts/generateSprites.js",
     "dev:client": "npm run dev --workspace=@obelisk/client",
     "build:client": "npm run build --workspace=@obelisk/client"
   },
