@@ -30,8 +30,8 @@ Generates an `M×M` regional grid from `(tileSeed, worldTileContext)`:
 - **Per-Ore Prospecting Layers:** No pre-spawned ore nodes; instead, each ore hosted by the parent tile's `rockType` gets an independent `ores[oreId]` (`0.0`–`1.0`) density field scaled by ore rarity (`common` → broader veins, `very_rare` → tiny concentrated pockets).
 - **Settlement Zone & Spawn Rules:**
   - Reserves a dry, forest-free central `7×7` buildable pad (`inSettlementZone`) at terrain generation time so settlements can expand safely up to `Steel` Tier without hitting lakes or forests.
-  - Active rendered/fortified City bounds scale with `Main Village Hall` Tier (`CITY_SIZE_BY_MAIN_TIER`: `Stone = 0`, `Copper = 1×1`, `Bronze = 3×3`, `Iron = 5×5`, `Steel = 7×7`).
-  - **Player Starter Spawn:** New players spawn in the **central N-S latitude band** (`30%–70%`) across the **full W-E longitude range**, strictly on `buildable` non-Obelisk continent tiles.
+  - Active rendered/fortified City bounds scale radially with `Main Village Hall` Tier (`getCityZoneTileCount`: **`1 → 5 → 9 → 13 → 21`** tiles across Stone–Steel `T1–T5`, expanding to **`49` tiles (`7×7`)** only upon **Capital Promotion**).
+  - **Player Starter Spawn:** New players spawn in the **central N-S latitude band** (`30%–70%`) across the **full W-E longitude range**, strictly on `buildable` non-Obelisk, non-Ruin continent tiles.
   - **Terrain Categories for Stone Age Units:** Territory sub-tiles fall into **Water** (`isWater`), **Forest** (`forestDensity >= 0.52`), or **Fields** (dry open land) for `gatherer` and `hunter` yields.
 
 ### Stage 1 Verification Gate (Vitest)

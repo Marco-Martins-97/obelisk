@@ -28,7 +28,7 @@
 ---
 
 ## 3. Settlements, Map Exploration & Auto-Zoom
-- **Age-Scaled Active City Zone (`CITY_SIZE_BY_MAIN_TIER`):** Terrain generation reserves a dry, forest-free `7×7` central pad (`inSettlementZone`), while the active protected City area centered on `MAIN` scales by `MAIN` Tier: **`Stone` = `0`** (`none`), **`Copper` = `1×1`**, **`Bronze` = `3×3`**, **`Iron` = `5×5`**, **`Steel` = `7×7`**. Built `City Wall` perimeters protect tiles inside this active square; `Watchtower` (`3×3` aura) projects protection around any placement via `max()` overlap.
+- **Age-Scaled Active City Zone & Radial Masks (`getCityZoneTileCount`):** Terrain generation reserves a dry, forest-free `7×7` central pad (`inSettlementZone`), while the active protected City area centered on `MAIN` scales symmetrically across Tiers (**`1 → 5 → 9 → 13 → 21`** tiles across Stone–Steel `T1–T5`), expanding to **`49` tiles (`7×7`)** only upon **Capital Promotion**. Built `City Wall` perimeters protect tiles inside this active zone; `Watchtower` radial auras (**`9 → 13 → 21`** tiles across `T3–T5`) project protection around any placement via `max()` overlap.
 - **Capital (`7×7` grid) vs. Cities (`5×5` grid):** Endgame settlement ownership rules restrict players to **1** upgraded Capital while supporting multiple Colonies / Cities (`+ Spawn Colony` in Sandbox).
 - **Territory Exploration (`25×25`, `1 tile = 500m` [`0.5 km`]):** Starts with the central **`7×7`** revealed (viewport zoomed in to the explored area). Actions target an **already-explored (`1`) tile `x`** and upon the team or builder returning to `MAIN` reveal the **`3×3` box `[x-1..x+1, y-1..y+1]`** around `x` (`[[1,1,1],[1,1,1],[1,1,x]] → [[1,1,1,0],[1,1,1,1],[1,1,x,1],[0,1,1,1]]`), zooming out dynamically.
 - **Continent Exploration (`100×100`, `1 tile = 12.5 km`):** Starts with **`1` tile** (the player's village, zoomed in). Fully exploring all `25×25` tiles of the home Territory unlocks a **`1`-tile ring (`3×3`)** around the village on the Continent. Each subsequent Continent tile explored (via expeditions) unlocks a **`3×3` area** and zooms out dynamically.
@@ -47,7 +47,7 @@
 | **Shared Logic (`/shared`)** | Pure ES6+ JS (no Node/DOM APIs) | Bundled into both `/client` and `/server` |
 | **Backend (`/server`)** | Node.js, Express, Socket.io | **Render** (persistent web service) |
 | **Database** | MongoDB (Mongoose) | **MongoDB Atlas** (M0 512MB) |
-| **Job Queue (Stage 5+)** | BullMQ + Redis | **Upstash** or **Render Redis** |
+| **Job Queue (Stage 9+)** | BullMQ + Redis | **Upstash** or **Render Redis** |
 | **Testing** | Vitest | Local / CI |
 
 ---
