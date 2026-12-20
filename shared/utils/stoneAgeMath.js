@@ -16,7 +16,7 @@ import {
 } from '../config/gameBalance.js';
 import { MYTHIC_STEEL_SPECS, PANNABLE_ORE_IDS, RESOURCES } from '../config/resources.js';
 import { AGES, AGE_TIERS, STARTER_UNLOCKED_TECHS, TECHNOLOGIES } from '../config/technologies.js';
-import { TEAM_ELIGIBLE_UNIT_IDS, UNITS } from '../config/units.js';
+import { TEAM_ELIGIBLE_UNIT_IDS, UNITS, getUnitCarryCapacity } from '../config/units.js';
 import {
   DAYS_PER_MONTH,
   DEFAULT_CONTINENT_SIZE,
@@ -2265,6 +2265,16 @@ export function resolveTeamActionYield({
     if (waterCollectors > 0 && terrain !== 'water') {
       throw new RangeError('Water collection inside a team can only target a water tile.');
     }
+
+    // Effective squad carry capacity (baskets doubles gatherer 16->32 and hunter 14->28).
+    let squadCarryCapacity = 0;
+    for (const [id, rawQty] of Object.entries(units)) {
+      const qty = Math.max(0, Math.floor(rawQty ?? 0));
+      if (qty <= 0) continue;
+      const carryUnitId = id === 'water' ? 'gatherer' : id;
+      squadCarryCapacity += getUnitCarryCapacity(carryUnitId, unlockedTechs) * qty;
+    }
+
     if (waterCollectors > 0) {
       // Legacy explicit role breakdown (kept for backwards compatibility with older callers/tests).
       const gatherRolls = gatherers + otherEligible;
@@ -2272,44 +2282,116 @@ export function resolveTeamActionYield({
       if (hunters > 0) runRolls('hunter', 'hunt', hunters);
       waterBowls = waterCollectors * bowlsPerJar;
       rollsExecuted += waterCollectors;
-    } else if (terrain === 'water') {
-      // Option T1 auto-role on water: every eligible unit collects 1 water jar and pans/gathers.
-      waterBowls = totalAssignedUnits * bowlsPerJar;
-      rollsExecuted += totalAssignedUnits;
-      runRolls('gatherer', 'gather', totalAssignedUnits);
-    } else {
-      // Option T1 auto-role on land: Gatherer -> gather, Hunter -> hunt, Combat -> gather + hunt.
-      if (gatherers > 0) runRolls('gatherer', 'gather', gatherers);
-      if (hunters > 0) runRolls('hunter', 'hunt', hunters);
-      if (combatEscorts > 0) {
-        runRolls('gatherer', 'gather', combatEscorts);
-        runRolls('hunter', 'hunt', combatEscorts);
-      }
-    }
-    applyForestEncounter({ ...units, gatherer: gatherers, hunter: hunters });
+      applyForestEncounter({ ...units, gatherer: gatherers, hunter: hunters });
 
-    // Cap returned loot items by total team carryCapacity (bulk units).
-    let squadCarryCapacity = 0;
-    for (const [id, rawQty] of Object.entries(units)) {
-      const qty = Math.max(0, Math.floor(rawQty ?? 0));
-      if (qty <= 0) continue;
-      const unitDef = id === 'water' ? UNITS.gatherer : UNITS[id];
-      squadCarryCapacity += (unitDef?.carryCapacity ?? 0) * qty;
+      let usedCarry = 0;
+      let carryCapped = false;
+      const cappedItems = {};
+      for (const [resId, rawQty] of Object.entries(items)) {
+        const qty = Math.max(0, Math.floor(rawQty ?? 0));
+        if (qty <= 0) continue;
+        const unitBulk = Math.max(1, RESOURCES[resId]?.sizeClass ?? 1);
+        const fit = Math.floor(Math.max(0, squadCarryCapacity - usedCarry) / unitBulk);
+        if (fit < qty) carryCapped = true;
+        if (fit > 0) {
+          const take = Math.min(qty, fit);
+          cappedItems[resId] = take;
+          usedCarry += take * unitBulk;
+        }
+      }
+      return {
+        terrain,
+        items: cappedItems,
+        waterBowls,
+        rollsExecuted,
+        emptyRolls,
+        encounter,
+        carryCapacity: squadCarryCapacity,
+        carryUsed: usedCarry,
+        carryCapped,
+      };
     }
+
+    // Option 1A Fill-to-Bag: roll up to ceil(unitCarry / 3) attempts per unit, stopping once bag is full.
     let usedCarry = 0;
     let carryCapped = false;
     const cappedItems = {};
-    for (const [resId, rawQty] of Object.entries(items)) {
-      const qty = Math.max(0, Math.floor(rawQty ?? 0));
-      if (qty <= 0) continue;
-      const unitBulk = Math.max(1, RESOURCES[resId]?.sizeClass ?? 1);
-      const fit = Math.floor(Math.max(0, squadCarryCapacity - usedCarry) / unitBulk);
-      if (fit < qty) carryCapped = true;
-      if (fit > 0) {
-        const take = Math.min(qty, fit);
-        cappedItems[resId] = take;
-        usedCarry += take * unitBulk;
+    const fitLootIntoBag = (lootMap) => {
+      for (const [resId, rawQty] of Object.entries(lootMap ?? {})) {
+        const qty = Math.max(0, Math.floor(rawQty ?? 0));
+        if (qty <= 0) continue;
+        const unitBulk = Math.max(1, RESOURCES[resId]?.sizeClass ?? 1);
+        const fit = Math.floor(Math.max(0, squadCarryCapacity - usedCarry) / unitBulk);
+        if (fit < qty) carryCapped = true;
+        if (fit > 0) {
+          const take = Math.min(qty, fit);
+          cappedItems[resId] = (cappedItems[resId] ?? 0) + take;
+          usedCarry += take * unitBulk;
+        }
       }
+    };
+    const runFillRoll = (unitId, rollAction) => {
+      const res = rollTileActionYield({
+        unitId,
+        action: rollAction,
+        tile,
+        biome,
+        season,
+        climateYieldMult,
+        availableOres,
+        unlockedTechs,
+        activeMythicSteel,
+        efficiencyPenalty,
+        rng,
+      });
+      rollsExecuted += 1;
+      if (res.foundNothing) {
+        emptyRolls += 1;
+      } else {
+        fitLootIntoBag(res.items);
+      }
+    };
+
+    const attemptsFor = (uid, qty) =>
+      qty * Math.max(1, Math.ceil(getUnitCarryCapacity(uid, unlockedTechs) / 3));
+
+    const gAttempts = gatherers > 0 ? attemptsFor('gatherer', gatherers) : 0;
+    const hAttempts = hunters > 0 ? attemptsFor('hunter', hunters) : 0;
+    const cAttempts = TEAM_ELIGIBLE_UNIT_IDS.reduce((sum, uid) => {
+      if (uid === 'gatherer' || uid === 'hunter') return sum;
+      const qty = Math.max(0, Math.floor(units[uid] ?? 0));
+      return sum + (qty > 0 ? attemptsFor(uid, qty) : 0);
+    }, 0);
+
+    if (terrain === 'water') {
+      // Option T1 auto-role on water: every eligible unit collects 1 water jar and pans/gathers until bag fills.
+      waterBowls = totalAssignedUnits * bowlsPerJar;
+      rollsExecuted += totalAssignedUnits;
+      const totalAttempts = gAttempts + hAttempts + cAttempts;
+      for (let i = 0; i < totalAttempts && usedCarry < squadCarryCapacity; i += 1) {
+        runFillRoll('gatherer', 'gather');
+      }
+    } else {
+      // Option T1 auto-role on land: Gatherer -> gather, Hunter -> hunt, Combat -> alternating gather/hunt.
+      for (let i = 0; i < gAttempts && usedCarry < squadCarryCapacity; i += 1) {
+        runFillRoll('gatherer', 'gather');
+      }
+      for (let i = 0; i < hAttempts && usedCarry < squadCarryCapacity; i += 1) {
+        runFillRoll('hunter', 'hunt');
+      }
+      for (let i = 0; i < cAttempts && usedCarry < squadCarryCapacity; i += 1) {
+        runFillRoll(i % 2 === 0 ? 'gatherer' : 'hunter', i % 2 === 0 ? 'gather' : 'hunt');
+      }
+    }
+
+    if (terrain === 'forest' && typeof rng === 'function') {
+      encounter = rollForestPredatorEncounter({
+        units: { ...units, gatherer: gatherers, hunter: hunters },
+        unlockedTechs,
+        activeMythicSteel,
+        rng,
+      });
+      fitLootIntoBag(encounter.bonusLoot);
     }
 
     return {

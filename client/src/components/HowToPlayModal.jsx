@@ -134,9 +134,13 @@ export default function HowToPlayModal({ isOpen, onClose }) {
                   <h3 className="font-semibold text-amber-200">1. Age Progression &amp; Previous-Tier Builds</h3>
                   <p>
                     Smelting <strong>Copper → Bronze → Iron → Steel Ingots</strong> unlocks Ages 2–5 on your{' '}
-                    <strong>Main Hall</strong>. New buildings default to your current Age, while the{' '}
+                    <strong>Main Hall</strong>. Research <strong>Woven Baskets</strong> at the{' '}
+                    <strong>Firepit</strong> to double Gatherer/Hunter carry capacity (32/28) and unlock{' '}
+                    <strong>Caravans</strong>. New buildings default to your current Age, while the{' '}
                     <strong>Build</strong> menu&apos;s <strong>T1..T5</strong> pills let you place any earlier unlocked
-                    tier (such as <strong>Workshop T2</strong> without planks) and upgrade later.
+                    tier (such as <strong>Workshop T2</strong> without planks) and upgrade later. Unlocking any tech
+                    displays an achievement toast, and upgrading buildings previews exact speed, line, yield, and
+                    unlock gains.
                   </p>
                 </section>
                 <section>

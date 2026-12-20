@@ -33,6 +33,7 @@ import {
   getEffectiveTileProtection,
   getMainTierChangeRule,
   getTaskCancelInfo,
+  getTechnologyUnlockSummary,
   getUnitCombatStats,
   getUnitMythicRefitRules,
   getUnitRefitRule,
@@ -345,10 +346,17 @@ export default function BuildingModal({
               y: building.y,
             });
             const bonusParts = [
+              cur.actionSpeedPct > 0
+                ? `${upgradePreview?.speedLabel ?? 'Speed'}: ${cur.actionSpeedPct}%`
+                : null,
+              cur.craftLines > 0 ? `Lines: ${cur.craftLines}` : null,
               cur.storage > 0 ? `Storage: +${cur.storage}` : null,
               cur.preservedStorage > 0 ? `Granary: +${cur.preservedStorage}` : null,
               cur.popCap > 0 ? `Pop: +${cur.popCap}` : null,
               cur.waterCap > 0 ? `Water: +${cur.waterCap}` : null,
+              cur.vesselCap > 0 ? `Vessel Cap: ${cur.vesselCap}` : null,
+              cur.cityZoneTiles > 0 ? `City Zone: ${cur.cityZoneTiles} tiles` : null,
+              cur.farmYieldPct > 0 ? `Yield: ${cur.farmYieldPct}%` : null,
               cur.seedVault > 0 ? `Vault: ${cur.seedVault}` : null,
               cur.maxAttachments > 0 ? `Attachments: ${cur.maxAttachments}` : null,
               cur.penCapacity > 0 ? `Pen Cap: ${cur.penCapacity}` : null,
@@ -977,6 +985,32 @@ export default function BuildingModal({
                               Cost: <CostInline cost={tech.cost} inventory={state.inventory} /> ·{' '}
                               {formatRealHoursHMS(scaledResearchHours, activeSpeed, effPenalty)}
                             </div>
+                            {(() => {
+                              const unlockInfo = getTechnologyUnlockSummary(techId);
+                              const chipTone = {
+                                age: 'border-amber-600/60 bg-amber-950/60 text-amber-200',
+                                modifier: 'border-emerald-700/60 bg-emerald-950/60 text-emerald-200',
+                                building: 'border-sky-700/60 bg-sky-950/60 text-sky-200',
+                                unit: 'border-amber-700/60 bg-amber-950/50 text-amber-200',
+                                recipe: 'border-indigo-700/60 bg-indigo-950/60 text-indigo-200',
+                                refit: 'border-violet-700/60 bg-violet-950/60 text-violet-200',
+                              };
+                              return unlockInfo.chips.length > 0 ? (
+                                <div className="mt-1 flex flex-wrap gap-1 font-mono text-[10px]">
+                                  {unlockInfo.chips.map((chip, idx) => (
+                                    <span
+                                      key={`${chip.kind}-${chip.label}-${idx}`}
+                                      title={chip.title}
+                                      className={`rounded border px-1.5 py-0.5 ${chipTone[chip.kind] ?? chipTone.building}`}
+                                    >
+                                      {chip.label}
+                                    </span>
+                                  ))}
+                                </div>
+                              ) : tech.description ? (
+                                <div className="mt-0.5 text-[10px] text-slate-400">{tech.description}</div>
+                              ) : null;
+                            })()}
                           </div>
                           {isResearching ? (
                             <span className="rounded bg-amber-500/20 px-2 py-1 font-mono text-amber-300">
@@ -1467,8 +1501,41 @@ export default function BuildingModal({
                       {tierResetRule.targetName} (Resets Lv 1)
                     </div>
                     {upgradePreview?.nextTier?.summary && (
-                      <div className="text-[11px] font-medium text-emerald-300">
-                        Improves: {upgradePreview.nextTier.summary}
+                      <div className="space-y-1 text-[11px]">
+                        <div className="font-medium text-emerald-300">
+                          Improves: {upgradePreview.nextTier.summary}
+                        </div>
+                        {upgradePreview.nextTier.metrics?.length > 0 && (
+                          <div className="flex flex-wrap gap-1 font-mono text-[10px]">
+                            {upgradePreview.nextTier.metrics.map((m) => (
+                              <span
+                                key={m.key}
+                                className={`rounded border px-1.5 py-0.5 ${
+                                  m.delta > 0
+                                    ? 'border-emerald-700/60 bg-emerald-950/60 text-emerald-200'
+                                    : 'border-amber-700/60 bg-amber-950/60 text-amber-200'
+                                }`}
+                              >
+                                {m.label}: {m.current}
+                                {m.unit} → {m.next}
+                                {m.unit} ({m.delta > 0 ? `+${m.delta}` : m.delta}
+                                {m.unit})
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                        {upgradePreview.nextTier.unlocks?.length > 0 && (
+                          <div className="flex flex-wrap gap-1 text-[10px]">
+                            {upgradePreview.nextTier.unlocks.map((label) => (
+                              <span
+                                key={label}
+                                className="rounded border border-sky-700/60 bg-sky-950/60 px-1.5 py-0.5 text-sky-200"
+                              >
+                                Unlocks: {label}
+                              </span>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     )}
                     <div className="text-[11px] text-slate-300">
@@ -1524,8 +1591,29 @@ export default function BuildingModal({
                   <div>
                     <div className="font-semibold text-slate-100">Upgrade to Level {nextLevel}</div>
                     {upgradePreview?.nextLevel?.summary && (
-                      <div className="text-[11px] font-medium text-emerald-300">
-                        Improves: {upgradePreview.nextLevel.summary}
+                      <div className="space-y-1 text-[11px]">
+                        <div className="font-medium text-emerald-300">
+                          Improves: {upgradePreview.nextLevel.summary}
+                        </div>
+                        {upgradePreview.nextLevel.metrics?.length > 0 && (
+                          <div className="flex flex-wrap gap-1 font-mono text-[10px]">
+                            {upgradePreview.nextLevel.metrics.map((m) => (
+                              <span
+                                key={m.key}
+                                className={`rounded border px-1.5 py-0.5 ${
+                                  m.delta > 0
+                                    ? 'border-emerald-700/60 bg-emerald-950/60 text-emerald-200'
+                                    : 'border-amber-700/60 bg-amber-950/60 text-amber-200'
+                                }`}
+                              >
+                                {m.label}: {m.current}
+                                {m.unit} → {m.next}
+                                {m.unit} ({m.delta > 0 ? `+${m.delta}` : m.delta}
+                                {m.unit})
+                              </span>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     )}
                     <div className="text-[11px] text-slate-400">
@@ -1583,8 +1671,41 @@ export default function BuildingModal({
                           <span className="capitalize">{tierUpRule.targetAge}</span> Age)
                         </div>
                         {upgradePreview?.nextTier?.summary && (
-                          <div className="text-[11px] font-medium text-emerald-300">
-                            Improves: {upgradePreview.nextTier.summary}
+                          <div className="space-y-1 text-[11px]">
+                            <div className="font-medium text-emerald-300">
+                              Improves: {upgradePreview.nextTier.summary}
+                            </div>
+                            {upgradePreview.nextTier.metrics?.length > 0 && (
+                              <div className="flex flex-wrap gap-1 font-mono text-[10px]">
+                                {upgradePreview.nextTier.metrics.map((m) => (
+                                  <span
+                                    key={m.key}
+                                    className={`rounded border px-1.5 py-0.5 ${
+                                      m.delta > 0
+                                        ? 'border-emerald-700/60 bg-emerald-950/60 text-emerald-200'
+                                        : 'border-amber-700/60 bg-amber-950/60 text-amber-200'
+                                    }`}
+                                  >
+                                    {m.label}: {m.current}
+                                    {m.unit} → {m.next}
+                                    {m.unit} ({m.delta > 0 ? `+${m.delta}` : m.delta}
+                                    {m.unit})
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                            {upgradePreview.nextTier.unlocks?.length > 0 && (
+                              <div className="flex flex-wrap gap-1 text-[10px]">
+                                {upgradePreview.nextTier.unlocks.map((label) => (
+                                  <span
+                                    key={label}
+                                    className="rounded border border-sky-700/60 bg-sky-950/60 px-1.5 py-0.5 text-sky-200"
+                                  >
+                                    Unlocks: {label}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
                           </div>
                         )}
                         <div className="text-[11px] text-slate-400">

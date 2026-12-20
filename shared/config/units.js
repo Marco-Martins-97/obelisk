@@ -184,6 +184,7 @@ export const UNITS = Object.freeze({
     tier: 2,
     trainedAt: 'market',
     popCost: 1,
+    requiredTechs: ['baskets'],
     requiredAnimal: { donkey: 1 },
     trainingCost: { wood_logs: 6, pelts: 2, rope: 2 },
     carryCapacity: 150,
@@ -490,6 +491,27 @@ export const TEAM_ELIGIBLE_UNIT_IDS = Object.freeze([
   'cavalry',
   'knight',
 ]);
+
+/**
+ * Returns the effective carry capacity (bulk units) for a unit given `unlockedTechs`.
+ * Researching `baskets` doubles `gatherer` (`16 → 32`) and `hunter` (`14 → 28`).
+ *
+ * @param {string} unitId - Unit template ID inside `UNITS`.
+ * @param {string[]} [unlockedTechs=[]] - Unlocked technology IDs.
+ * @returns {number} Effective carry capacity in bulk units.
+ */
+export function getUnitCarryCapacity(unitId, unlockedTechs = []) {
+  const base = UNITS[unitId]?.carryCapacity ?? 0;
+  if (base <= 0) return 0;
+  if (
+    (unitId === 'gatherer' || unitId === 'hunter') &&
+    Array.isArray(unlockedTechs) &&
+    unlockedTechs.includes('baskets')
+  ) {
+    return base * 2;
+  }
+  return base;
+}
 
 /** Naval vessels counted toward the combined Port vessel cap. */
 export const PORT_VESSEL_UNIT_IDS = Object.freeze([

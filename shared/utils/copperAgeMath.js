@@ -17,8 +17,10 @@ import {
 import {
   ACADEMY_BALANCE,
   BUILDING_SCALING_BALANCE,
+  CITY_ZONE_TILES,
   COMBAT_DIFFICULTY_BALANCE,
   FARMING_BALANCE,
+  SPEED_BALANCE,
 } from '../config/gameBalance.js';
 import {
   COLONY_STARTER_COST,
@@ -27,8 +29,8 @@ import {
   RESOURCES,
 } from '../config/resources.js';
 import { RECIPES } from '../config/recipes.js';
-import { TECHNOLOGIES } from '../config/technologies.js';
-import { UNITS } from '../config/units.js';
+import { AGES, AGE_TIERS, TECHNOLOGIES } from '../config/technologies.js';
+import { UNITS, getUnitCarryCapacity } from '../config/units.js';
 import {
   CONTINENT_TILE_DISTANCE_KM,
   HOURS_PER_INGAME_DAY,
@@ -81,6 +83,7 @@ import {
   calculateStorageUsed,
   calculateTierLevelValue,
   getBestUnlockedTool,
+  getBuildingCraftLines,
   revealBox3x3,
 } from './stoneAgeMath.js';
 
@@ -656,6 +659,7 @@ export function calculateContinentExpeditionPlan({
   to,
   units = {},
   unitMythicSteels = {},
+  unlockedTechs = [],
   nowMs = 0,
   efficiencyPenalty = 0,
   travelSpeedMult = 1,
@@ -687,7 +691,7 @@ export function calculateContinentExpeditionPlan({
     0,
   );
   const carryCapacity = activeEntries.reduce((sum, [id, q]) => {
-    const baseCarry = UNITS[id].carryCapacity ?? 0;
+    const baseCarry = getUnitCarryCapacity(id, unlockedTechs);
     const mythicMult = unitMythicSteels?.[id] === 'blue' ? MYTHIC_STEEL_SPECS.blue.carryMult : 1;
     return sum + Math.floor(q) * Math.round(baseCarry * mythicMult);
   }, 0);
@@ -827,7 +831,7 @@ export function resolveContinentExpedition({
   }
 
   const maxCarryBulk = Object.entries(units ?? {}).reduce((sum, [id, q]) => {
-    const baseCarry = UNITS[id]?.carryCapacity ?? 0;
+    const baseCarry = getUnitCarryCapacity(id, unlockedTechs);
     const mythicMult = unitMythicSteels?.[id] === 'blue' ? MYTHIC_STEEL_SPECS.blue.carryMult : 1;
     return sum + Math.max(0, Math.floor(Number(q) || 0)) * Math.round(baseCarry * mythicMult);
   }, 0);
@@ -951,11 +955,46 @@ function computeBuildingStatsSnapshot(def, tier, level) {
   const transportCap = def.transportCapTierBases
     ? calculateTierLevelValue(def.transportCapTierBases, tier, clampedLevel, maxLv)
     : 0;
-  const cropSlots = def.id === 'crop_field' ? (def.slotsByTier?.[tier] ?? 64) : 0;
+  const cropSlots =
+    def.id === 'crop_field' || def.id === 'greenhouse' ? (def.slotsByTier?.[tier] ?? 64) : 0;
   const orchardSlots = def.id === 'orchard' ? (def.slotsByTier?.[tier] ?? 9) : 0;
   const beehives = def.id === 'apiary' ? (def.beehivesByTier?.[tier] ?? 1) : 0;
   const aoeTiles = def.aoeByTier?.[tier] ?? 0;
   const millSlots = def.autoCraftSlotsPerLevel > 0 ? def.autoCraftSlotsPerLevel * clampedLevel : 0;
+  const vesselCap = def.vesselCapTierBases?.[tier] ?? def.vesselCapByTier?.[tier] ?? 0;
+  const cityZoneTiles = def.id === 'main' ? (CITY_ZONE_TILES[tier] ?? 0) : 0;
+  const deepStoneAccess = def.id === 'mine' && tier >= 4 ? 1 : 0;
+  const hasCraftRecipes = Array.isArray(def.craftsRecipes) && def.craftsRecipes.length > 0;
+  const craftLines = hasCraftRecipes ? getBuildingCraftLines(def.id, tier) : 0;
+  const hasFarmYieldScale =
+    def.id === 'crop_field' || def.id === 'greenhouse' || def.id === 'orchard' || def.id === 'apiary';
+  const farmYieldStep =
+    def.id === 'apiary'
+      ? FARMING_BALANCE.apiaryYieldLevelStep
+      : def.id === 'orchard'
+        ? FARMING_BALANCE.orchardYieldLevelStep
+        : FARMING_BALANCE.cropYieldLevelStep;
+  const farmYieldPct = hasFarmYieldScale
+    ? Math.round((1 + Math.max(0, clampedLevel - 1) * farmYieldStep) * 100)
+    : 0;
+  const hasTimedActions =
+    hasCraftRecipes ||
+    (Array.isArray(def.researchesTechs) && def.researchesTechs.length > 0) ||
+    (Array.isArray(def.trainsUnits) && def.trainsUnits.length > 0) ||
+    def.id === 'main' ||
+    def.id === 'academy' ||
+    def.id === 'stables';
+  const speedFactor = hasTimedActions
+    ? calculateScaledActionHours({
+        baseHours: 1,
+        buildingTier: tier,
+        minTier: def.tier,
+        buildingLevel: clampedLevel,
+      })
+    : 0;
+  const actionSpeedPct = hasTimedActions
+    ? Math.round((1 / Math.max(SPEED_BALANCE.minDurationFactor, speedFactor)) * 100)
+    : 0;
 
   return {
     popCap,
@@ -969,6 +1008,12 @@ function computeBuildingStatsSnapshot(def, tier, level) {
     wallDefensePercent,
     workers,
     transportCap,
+    vesselCap,
+    cityZoneTiles,
+    deepStoneAccess,
+    craftLines,
+    farmYieldPct,
+    actionSpeedPct,
     cropSlots,
     orchardSlots,
     beehives,
@@ -977,16 +1022,74 @@ function computeBuildingStatsSnapshot(def, tier, level) {
   };
 }
 
+function getBuildingSpeedLabel(buildingId) {
+  if (buildingId === 'main') return 'Build Speed';
+  if (buildingId === 'smithy' || buildingId === 'academy') return 'Research Speed';
+  if (
+    buildingId === 'barracks' ||
+    buildingId === 'market' ||
+    buildingId === 'port' ||
+    buildingId === 'expedition_outpost' ||
+    buildingId === 'stables'
+  ) {
+    return 'Train Speed';
+  }
+  return 'Craft Speed';
+}
+
+function computeTierUnlocks(def, targetTier) {
+  const unlocks = [];
+  if (def.id === 'main') {
+    const ageName = AGES[targetTier - 1];
+    if (ageName) {
+      unlocks.push(`${ageName[0].toUpperCase()}${ageName.slice(1)} Age buildings & Tier ${targetTier} upgrades`);
+    }
+  }
+  if (def.id === 'mine' && targetTier === 4) {
+    unlocks.push('Deep Stone Ores');
+  }
+  const newRecipes = (def.craftsRecipes ?? [])
+    .map((id) => RECIPES[id])
+    .filter((r) => r && (r.minTier ?? 1) === targetTier);
+  if (newRecipes.length > 0) {
+    if (newRecipes.length <= 2) {
+      for (const r of newRecipes) unlocks.push(r.name);
+    } else {
+      unlocks.push(`${newRecipes.length} new recipes`);
+    }
+  }
+  const newUnits = (def.trainsUnits ?? [])
+    .map((id) => UNITS[id])
+    .filter((u) => u && (u.tier ?? 1) === targetTier);
+  for (const u of newUnits) unlocks.push(u.name);
+  const newTechs = (def.researchesTechs ?? [])
+    .map((id) => TECHNOLOGIES[id])
+    .filter((t) => t && (AGE_TIERS[t.age] ?? 1) === targetTier);
+  if (newTechs.length > 0) {
+    if (newTechs.length <= 2) {
+      for (const t of newTechs) unlocks.push(t.name);
+    } else {
+      unlocks.push(`${newTechs.length} new techs`);
+    }
+  }
+  return unlocks;
+}
+
 const PREVIEW_METRIC_SPECS = [
+  { key: 'actionSpeedPct', label: 'Speed', unit: '%' },
+  { key: 'craftLines', label: 'Craft Lines', unit: '' },
   { key: 'popCap', label: 'Max Pop', unit: '' },
   { key: 'storage', label: 'Storage', unit: '' },
   { key: 'preservedStorage', label: 'Granary Storage', unit: '' },
   { key: 'waterCap', label: 'Water Cap', unit: ' jars' },
   { key: 'productionPerDay', label: 'Base Output', unit: '/day' },
+  { key: 'farmYieldPct', label: 'Yield Bonus', unit: '%' },
   { key: 'seedVault', label: 'Seed Vault', unit: '' },
   { key: 'maxAttachments', label: 'Farm Attachments', unit: '' },
   { key: 'penCapacity', label: 'Animal Capacity', unit: '' },
   { key: 'transportCap', label: 'Transport Cap', unit: '' },
+  { key: 'vesselCap', label: 'Vessel Cap', unit: '' },
+  { key: 'cityZoneTiles', label: 'City Zone', unit: ' tiles' },
   { key: 'cropSlots', label: 'Crop Slots', unit: '' },
   { key: 'orchardSlots', label: 'Tree Slots', unit: '' },
   { key: 'beehives', label: 'Beehives', unit: '' },
@@ -996,7 +1099,8 @@ const PREVIEW_METRIC_SPECS = [
   { key: 'workers', label: 'Workers', unit: '' },
 ];
 
-function diffBuildingStatSnapshots(currentStats, targetStats) {
+function diffBuildingStatSnapshots(currentStats, targetStats, buildingId = '') {
+  const speedLabel = getBuildingSpeedLabel(buildingId);
   const metrics = [];
   for (const spec of PREVIEW_METRIC_SPECS) {
     const curVal = currentStats[spec.key] ?? 0;
@@ -1005,7 +1109,7 @@ function diffBuildingStatSnapshots(currentStats, targetStats) {
     if (delta !== 0) {
       metrics.push({
         key: spec.key,
-        label: spec.label,
+        label: spec.key === 'actionSpeedPct' ? speedLabel : spec.label,
         current: curVal,
         next: nextVal,
         delta,
@@ -1023,26 +1127,28 @@ function diffBuildingStatSnapshots(currentStats, targetStats) {
 }
 
 /**
- * Computes exact stat deltas (`+pop`, `+storage`, `+water`, `+rate/day`, etc.) for a building's
- * next Level upgrade and next Tier advancement so the UI displays transparent upgrade gains.
+ * Computes exact stat deltas (`+pop`, `+storage`, `+water`, `+rate/day`, speed `%`, craft lines, etc.)
+ * for a building's next Level upgrade and next Tier advancement so the UI displays transparent gains.
  *
  * @param {{ building: { buildingId: string, tier?: number, level?: number } }} params
  * @returns {{
  *   current: Record<string, number>,
+ *   speedLabel: string,
  *   nextLevel: { targetLevel: number, metrics: Array<object>, summary: string } | null,
- *   nextTier: { targetTier: number, resetLevel: number, metrics: Array<object>, summary: string } | null,
+ *   nextTier: { targetTier: number, resetLevel: number, metrics: Array<object>, summary: string, unlocks: string[] } | null,
  * }} Upgrade preview summary.
  */
 export function getBuildingUpgradePreview({ building }) {
   const def = building ? BUILDINGS[building.buildingId] : null;
   if (!building || !def) {
-    return { current: {}, nextLevel: null, nextTier: null };
+    return { current: {}, speedLabel: 'Speed', nextLevel: null, nextTier: null };
   }
 
   const currentTier = building.tier ?? def.tier;
   const currentLevel = building.level ?? 0;
   const curMaxLv = getBuildingTierConfig(def.id, currentTier).maxLevel;
   const current = computeBuildingStatsSnapshot(def, currentTier, currentLevel);
+  const speedLabel = getBuildingSpeedLabel(def.id);
 
   let nextLevel = null;
   if (currentLevel < curMaxLv) {
@@ -1050,7 +1156,7 @@ export function getBuildingUpgradePreview({ building }) {
     const nextStats = computeBuildingStatsSnapshot(def, currentTier, targetLevel);
     nextLevel = {
       targetLevel,
-      ...diffBuildingStatSnapshots(current, nextStats),
+      ...diffBuildingStatSnapshots(current, nextStats, def.id),
     };
   }
 
@@ -1063,11 +1169,12 @@ export function getBuildingUpgradePreview({ building }) {
     nextTier = {
       targetTier,
       resetLevel,
-      ...diffBuildingStatSnapshots(current, nextStats),
+      ...diffBuildingStatSnapshots(current, nextStats, def.id),
+      unlocks: computeTierUnlocks(def, targetTier),
     };
   }
 
-  return { current, nextLevel, nextTier };
+  return { current, speedLabel, nextLevel, nextTier };
 }
 
 /**
@@ -2559,6 +2666,7 @@ export function calculateSendResourcesPlan({
   to,
   units = {},
   unitMythicSteels = {},
+  unlockedTechs = [],
   cargoResources = {},
   inventory = {},
   storedFood = 0,
@@ -2571,6 +2679,7 @@ export function calculateSendResourcesPlan({
     to,
     units,
     unitMythicSteels,
+    unlockedTechs,
     nowMs,
     efficiencyPenalty,
   });
@@ -2699,4 +2808,190 @@ export function resolveAcademyBlueprintUnlock({ poolKey, unlockedTechs = [], rng
   if (remaining.length === 0) return null;
   const idx = typeof rng === 'function' ? Math.floor(rng() * remaining.length) : 0;
   return remaining[idx] ?? remaining[0];
+}
+
+/**
+ * Dynamically summarizes everything unlocked or boosted by a technology from live game configs
+ * (`BUILDINGS`, `UNITS`, `RECIPES`, `TECHNOLOGIES`) so research rows, unlocked tech lists, and
+ * achievement toasts never drift out of sync.
+ *
+ * @param {string} techId - Technology key inside `TECHNOLOGIES`.
+ * @returns {{
+ *   buildings: string[],
+ *   units: string[],
+ *   recipes: string[],
+ *   refits: string[],
+ *   modifiers: string[],
+ *   combatModifiers: string[],
+ *   mainTier: number | null,
+ *   chips: Array<{ kind: 'age' | 'building' | 'unit' | 'recipe' | 'refit' | 'modifier', label: string, title?: string }>,
+ *   summary: string,
+ * }} Structured technology unlock summary.
+ */
+export function getTechnologyUnlockSummary(techId) {
+  const tech = techId ? TECHNOLOGIES[techId] : null;
+  if (!tech) {
+    return {
+      buildings: [],
+      units: [],
+      recipes: [],
+      refits: [],
+      modifiers: [],
+      combatModifiers: [],
+      mainTier: null,
+      chips: [],
+      summary: '',
+    };
+  }
+
+  const buildingSet = new Set();
+  for (const bId of tech.unlocksBuildings ?? []) {
+    if (BUILDINGS[bId]?.name) buildingSet.add(BUILDINGS[bId].name);
+  }
+  for (const b of Object.values(BUILDINGS)) {
+    if ((b.requiredTechs ?? []).includes(techId)) {
+      buildingSet.add(b.name);
+    }
+  }
+
+  const unitIds = new Set();
+  const unitNames = [];
+  for (const u of Object.values(UNITS)) {
+    if ((u.requiredTechs ?? []).includes(techId)) {
+      unitIds.add(u.id);
+      unitNames.push(u.name);
+    }
+  }
+
+  const refitSet = new Set();
+  for (const u of Object.values(UNITS)) {
+    if (unitIds.has(u.id)) continue;
+    const inUpgrades = (u.upgradeTechs ?? []).includes(techId);
+    const inGear = u.equipmentByTier
+      ? Object.values(u.equipmentByTier).some((list) => Array.isArray(list) && list.includes(techId))
+      : false;
+    if (inUpgrades || inGear) {
+      refitSet.add(u.name);
+    }
+  }
+
+  const recipeSet = new Set();
+  if (tech.unlocksRecipe && RECIPES[tech.unlocksRecipe]?.name) {
+    recipeSet.add(RECIPES[tech.unlocksRecipe].name);
+  }
+  for (const r of Object.values(RECIPES)) {
+    if ((r.requiredTechs ?? []).includes(techId)) {
+      recipeSet.add(r.name);
+    }
+  }
+
+  const modifiers = [];
+  const combatModifiers = [];
+  const mods = tech.modifiers ?? {};
+  if ((mods.workSpeedMultiplier ?? 1) > 1) {
+    modifiers.push(`+${Math.round((mods.workSpeedMultiplier - 1) * 100)}% Work Speed`);
+  }
+  if ((mods.yieldBonus ?? 0) > 0) {
+    modifiers.push(`+${mods.yieldBonus} Yield`);
+  }
+  if (mods.nothingWeightMultiplier !== undefined && mods.nothingWeightMultiplier < 1) {
+    modifiers.push(`-${Math.round((1 - mods.nothingWeightMultiplier) * 100)}% Empty Rolls`);
+  }
+  if ((tech.combatStats?.attackBonus ?? 0) > 0) {
+    combatModifiers.push(`+${tech.combatStats.attackBonus} Atk`);
+  }
+  if ((tech.combatStats?.defenseBonus ?? 0) > 0) {
+    combatModifiers.push(`+${tech.combatStats.defenseBonus} Def`);
+  }
+  if (techId === 'baskets') {
+    modifiers.push('2× Gatherer/Hunter Carry (32/28)');
+  }
+  if (techId === 'iron_pickaxe') {
+    modifiers.push('Deep Stone Prospecting');
+  }
+  if (tech.category === 'mythic') {
+    modifiers.push('Mythic Steel Infusion');
+  }
+
+  const buildings = [...buildingSet];
+  const recipes = [...recipeSet];
+  const refits = [...refitSet];
+  const mainTier = tech.unlocksMainTier ?? null;
+  const chips = [];
+
+  if (mainTier) {
+    const ageName = AGES[mainTier - 1];
+    const ageLabel = ageName ? `${ageName[0].toUpperCase()}${ageName.slice(1)} Age` : `Tier ${mainTier}`;
+    chips.push({ kind: 'age', label: `Main Tier ${mainTier} (${ageLabel})` });
+  }
+  for (const m of modifiers) {
+    chips.push({ kind: 'modifier', label: m });
+  }
+  if (buildings.length > 0) {
+    const shown = buildings.slice(0, 3);
+    for (const bName of shown) {
+      chips.push({ kind: 'building', label: `Building: ${bName}` });
+    }
+    if (buildings.length > 3) {
+      chips.push({
+        kind: 'building',
+        label: `+${buildings.length - 3} more`,
+        title: buildings.join(', '),
+      });
+    }
+  }
+  for (const uName of unitNames) {
+    chips.push({ kind: 'unit', label: `Unit: ${uName}` });
+  }
+  if (recipes.length > 0) {
+    const shown = recipes.slice(0, 3);
+    for (const rName of shown) {
+      chips.push({ kind: 'recipe', label: `Recipe: ${rName}` });
+    }
+    if (recipes.length > 3) {
+      chips.push({
+        kind: 'recipe',
+        label: `+${recipes.length - 3} recipes`,
+        title: recipes.join(', '),
+      });
+    }
+  }
+  if (refits.length > 0) {
+    chips.push({
+      kind: 'refit',
+      label: `Refit: ${refits.slice(0, 3).join(', ')}${refits.length > 3 ? ` +${refits.length - 3}` : ''}`,
+      title: refits.join(', '),
+    });
+  }
+
+  const summaryParts = [];
+  if (combatModifiers.length > 0) summaryParts.push(combatModifiers.join(' '));
+  if (modifiers.length > 0) summaryParts.push(modifiers.join(' · '));
+  if (unitNames.length > 0) summaryParts.push(`Unlocks ${unitNames.join(', ')}`);
+  if (buildings.length > 0) {
+    summaryParts.push(
+      `Buildings: ${buildings.slice(0, 2).join(', ')}${buildings.length > 2 ? ` +${buildings.length - 2}` : ''}`,
+    );
+  }
+  if (recipes.length > 0) {
+    summaryParts.push(
+      `Recipes: ${recipes.slice(0, 2).join(', ')}${recipes.length > 2 ? ` +${recipes.length - 2}` : ''}`,
+    );
+  }
+  if (refits.length > 0 && unitNames.length === 0) {
+    summaryParts.push(`Refits: ${refits.slice(0, 2).join(', ')}${refits.length > 2 ? ` +${refits.length - 2}` : ''}`);
+  }
+  const summary = summaryParts.length > 0 ? summaryParts.join(' · ') : tech.description || 'Research completed.';
+
+  return {
+    buildings,
+    units: unitNames,
+    recipes,
+    refits,
+    modifiers,
+    combatModifiers,
+    mainTier,
+    chips,
+    summary,
+  };
 }

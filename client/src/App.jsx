@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BrowserRouter, Route, Routes } from 'react-router';
 import {
   BUILDING_DEGRADATION_GRACE_DAYS,
@@ -8,6 +8,7 @@ import {
   RESOURCES,
   ROCK_TYPES,
   SAVE_STORAGE_VERSION,
+  STARTER_UNLOCKED_TECHS,
   buildProspectionReport,
   generateContinent,
   generateTerritory,
@@ -19,6 +20,7 @@ import BuildingModal from './components/BuildingModal.jsx';
 import ContinentCanvas from './components/ContinentCanvas.jsx';
 import ContinentExpeditionModal from './components/ContinentExpeditionModal.jsx';
 import MapControls from './components/MapControls.jsx';
+import TechAchievementToasts from './components/TechAchievementToasts.jsx';
 import TerritoryCanvas from './components/TerritoryCanvas.jsx';
 import TileActionMenu from './components/TileActionMenu.jsx';
 import TileInspector from './components/TileInspector.jsx';
@@ -334,6 +336,38 @@ function PlayableVillageWorkspace({
   const [activeHudModal, setActiveHudModal] = useState(null);
   const [marketPreselectedItem, setMarketPreselectedItem] = useState(null);
   const [sendPreselectedCargo, setSendPreselectedCargo] = useState(null);
+  const [techToasts, setTechToasts] = useState([]);
+  const prevTechsRef = useRef({
+    storageKey,
+    techs: new Set(village.state.unlockedTechs ?? []),
+  });
+  const toastSeqRef = useRef(0);
+
+  const handleDismissTechToast = useCallback((key) => {
+    setTechToasts((prev) => prev.filter((t) => t.key !== key));
+  }, []);
+
+  useEffect(() => {
+    const currentTechs = village.state.unlockedTechs ?? [];
+    if (prevTechsRef.current.storageKey !== storageKey) {
+      prevTechsRef.current = { storageKey, techs: new Set(currentTechs) };
+      setTechToasts([]);
+      return;
+    }
+    const newlyUnlocked = currentTechs.filter(
+      (id) => !prevTechsRef.current.techs.has(id) && !STARTER_UNLOCKED_TECHS.includes(id),
+    );
+    if (newlyUnlocked.length > 0) {
+      prevTechsRef.current = { storageKey, techs: new Set(currentTechs) };
+      setTechToasts((prev) => {
+        const additions = newlyUnlocked.map((techId) => {
+          toastSeqRef.current += 1;
+          return { key: `${techId}-${toastSeqRef.current}`, techId };
+        });
+        return [...prev, ...additions];
+      });
+    }
+  }, [storageKey, village.state.unlockedTechs]);
 
   const handleOpenMarketWithItem = (resourceId, qty = 1) => {
     const marketBuilding = village.state.buildings.find(
@@ -660,6 +694,8 @@ function PlayableVillageWorkspace({
         logs={village.state.logs}
         onClose={() => setActiveHudModal(null)}
       />
+
+      <TechAchievementToasts toasts={techToasts} onDismiss={handleDismissTechToast} />
     </div>
   );
 }

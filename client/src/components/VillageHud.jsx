@@ -14,6 +14,7 @@ import {
   getBuildingTierConfig,
   getTaskCancelInfo,
   getTaskPhase,
+  getTechnologyUnlockSummary,
   getVillageDailyProductionSummary,
 } from '@obelisk/shared';
 import QuantitySelector from './QuantitySelector.jsx';
@@ -480,6 +481,7 @@ export function VillageSidebarPanels({ village, territory = null, selectedTile =
                   freeCount={freeCount}
                   tier={state.unitTiers?.[unitId] ?? 1}
                   mythicSteel={state.unitMythicSteels?.[unitId] ?? null}
+                  unlockedTechs={state.unlockedTechs ?? []}
                   compact
                 />
               );
@@ -1264,6 +1266,30 @@ export function TechnologiesModal({ isOpen, unlockedTechs, inventory = {}, onClo
                     {tech?.description && (
                       <p className="mt-1 text-[11px] text-slate-400">{tech.description}</p>
                     )}
+                    {(() => {
+                      const unlockInfo = getTechnologyUnlockSummary(techId);
+                      const chipTone = {
+                        age: 'border-amber-600/60 bg-amber-950/60 text-amber-200',
+                        modifier: 'border-emerald-700/60 bg-emerald-950/60 text-emerald-200',
+                        building: 'border-sky-700/60 bg-sky-950/60 text-sky-200',
+                        unit: 'border-amber-700/60 bg-amber-950/50 text-amber-200',
+                        recipe: 'border-indigo-700/60 bg-indigo-950/60 text-indigo-200',
+                        refit: 'border-violet-700/60 bg-violet-950/60 text-violet-200',
+                      };
+                      return unlockInfo.chips.length > 0 ? (
+                        <div className="mt-1.5 flex flex-wrap gap-1 font-mono text-[10px]">
+                          {unlockInfo.chips.map((chip, idx) => (
+                            <span
+                              key={`${chip.kind}-${chip.label}-${idx}`}
+                              title={chip.title}
+                              className={`rounded border px-1.5 py-0.5 ${chipTone[chip.kind] ?? chipTone.building}`}
+                            >
+                              {chip.label}
+                            </span>
+                          ))}
+                        </div>
+                      ) : null;
+                    })()}
                   </div>
                 );
               })

@@ -437,7 +437,7 @@ export const BUILDINGS = Object.freeze({
     buildersRequired: 1,
     cost: { sticks: 5, small_stones: 4, straw: 2 },
     buildTimeHours: 0.75,
-    researchesTechs: ['stone_tools'],
+    researchesTechs: ['stone_tools', 'baskets'],
     craftsRecipes: [
       'cook_meat',
       'cook_fish',

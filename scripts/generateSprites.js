@@ -1390,6 +1390,13 @@ function drawOverlayBadgeSprite(s, id) {
       s.px(5, 3, '#b45309', 2, 10);
       s.px(7, 4, '#f8fafc', 1, 8);
       s.px(8, 7, tierCol, 4, 2);
+    } else if (tid === 'baskets') {
+      s.px(5, 4, '#d97706', 6, 1);
+      s.px(5, 4, '#b45309', 1, 3);
+      s.px(10, 4, '#b45309', 1, 3);
+      s.outlineBox(3, 7, 10, 6, '#b45309', '#451a03', '#fbbf24');
+      s.px(4, 9, '#78350f', 8, 1);
+      s.px(4, 11, '#78350f', 8, 1);
     } else if (tid.includes('_age')) {
       s.outlineBox(5, 4, 6, 8, tierCol, '#111827', '#ffffff');
       s.px(7, 2, '#fbbf24', 2, 2);

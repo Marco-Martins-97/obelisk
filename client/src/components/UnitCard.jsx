@@ -1,4 +1,4 @@
-import { MYTHIC_STEEL_SPECS, RESOURCES, UNITS } from '@obelisk/shared';
+import { MYTHIC_STEEL_SPECS, RESOURCES, UNITS, getUnitCarryCapacity } from '@obelisk/shared';
 import SpriteIcon from './SpriteIcon.jsx';
 import { getUnitAvailabilityColorClass } from '../utils/timeFormat.js';
 
@@ -26,6 +26,7 @@ export default function UnitCard({
   selectedCount = null,
   tier = 1,
   mythicSteel = null,
+  unlockedTechs = [],
   active = false,
   compact = false,
   onClick = null,
@@ -41,7 +42,7 @@ export default function UnitCard({
   const atk = Math.round((def.attack ?? 0) * gearMult + (mythicSpec?.attackBonus ?? 0));
   const defStat = Math.round((def.defense ?? 0) * gearMult + (mythicSpec?.defenseBonus ?? 0));
   const speed = def.speedKmPerHour ?? def.speedTilesPerHour ?? def.speed ?? 0;
-  const carry = def.carryCapacity ?? 0;
+  const carry = getUnitCarryCapacity(unitId, unlockedTechs);
   const gearLabel =
     def.weapon || def.armor
       ? [def.weapon, def.armor].filter(Boolean).join(' / ')

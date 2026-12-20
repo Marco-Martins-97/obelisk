@@ -4,18 +4,25 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import {
+  BUILDINGS,
   RATS_BALANCE,
   REAL_MS_PER_INGAME_DAY,
   TEAM_ELIGIBLE_UNIT_IDS,
+  TECHNOLOGIES,
   UNITS,
   advanceContinuousFarming,
   advanceDailyRats,
   calculateContinentExpeditionPlan,
   createPrng,
+  getBuildingUpgradePreview,
   getFarmingDailyProductionStreams,
+  getTechnologyUnlockSummary,
+  getUnitCarryCapacity,
   resolveTeamActionYield,
 } from '@obelisk/shared';
+import BuildingModal from '../components/BuildingModal.jsx';
 import MapControls from '../components/MapControls.jsx';
+import TechAchievementToasts from '../components/TechAchievementToasts.jsx';
 import TileActionMenu from '../components/TileActionMenu.jsx';
 import TopNavbar from '../components/TopNavbar.jsx';
 import UnitCard from '../components/UnitCard.jsx';
@@ -129,8 +136,182 @@ describe('Stage 9 Fixes — Per-User Persistence, Wipe Seed, Balance & UI', () =
       tile: { isWater: false, buildable: true, forestDensity: 0.7 },
       rng: createPrng(11),
     });
-    expect(landOut.rollsExecuted).toBe(4); // 1G + 1H + (1G+1H from spearman)
+    expect(landOut.rollsExecuted).toBeGreaterThanOrEqual(4); // Option 1A Fill-to-Bag rolls up to bag cap
     expect(landOut.carryCapacity).toBe(16 + 14 + 18);
+    expect(landOut.carryUsed).toBeGreaterThan(0);
+    expect(landOut.carryUsed).toBeLessThanOrEqual(landOut.carryCapacity);
+  });
+
+  it('adds Woven Baskets tech at Firepit, unlocks Caravans, doubles Gatherer/Hunter carry & fills bags (Option 1A)', () => {
+    expect(TECHNOLOGIES.baskets.researchedAt).toBe('firepit');
+    expect(TECHNOLOGIES.baskets.prerequisites).toEqual(['wood_tools']);
+    expect(BUILDINGS.firepit.researchesTechs).toContain('baskets');
+    expect(UNITS.caravan.requiredTechs).toContain('baskets');
+
+    expect(getUnitCarryCapacity('gatherer', ['wood_tools'])).toBe(16);
+    expect(getUnitCarryCapacity('hunter', ['wood_tools'])).toBe(14);
+    expect(getUnitCarryCapacity('gatherer', ['wood_tools', 'baskets'])).toBe(32);
+    expect(getUnitCarryCapacity('hunter', ['wood_tools', 'baskets'])).toBe(28);
+    expect(getUnitCarryCapacity('spearman', ['wood_tools', 'baskets'])).toBe(18);
+
+    const noBasketHaul = resolveTeamActionYield({
+      units: { gatherer: 1 },
+      action: 'team',
+      tile: { isWater: false, buildable: true, forestDensity: 0.8 },
+      unlockedTechs: ['wood_tools', 'stone_tools'],
+      rng: createPrng(99),
+    });
+    const basketHaul = resolveTeamActionYield({
+      units: { gatherer: 1 },
+      action: 'team',
+      tile: { isWater: false, buildable: true, forestDensity: 0.8 },
+      unlockedTechs: ['wood_tools', 'stone_tools', 'baskets'],
+      rng: createPrng(99),
+    });
+    expect(noBasketHaul.carryCapacity).toBe(16);
+    expect(basketHaul.carryCapacity).toBe(32);
+    expect(basketHaul.carryUsed).toBeGreaterThan(noBasketHaul.carryUsed);
+    expect(basketHaul.carryUsed).toBeLessThanOrEqual(32);
+
+    render(
+      <UnitCard
+        unitId="gatherer"
+        count={4}
+        freeCount={4}
+        unlockedTechs={['wood_tools', 'baskets']}
+      />,
+    );
+    expect(screen.getByText('32 bulk')).toBeInTheDocument();
+  });
+
+  it('includes action speed %, craft lines, vessel cap, farm yield %, city zone & unlocks in getBuildingUpgradePreview', () => {
+    const workshopLv1 = getBuildingUpgradePreview({
+      building: { buildingId: 'workshop', tier: 3, level: 1 },
+    });
+    expect(workshopLv1.current.actionSpeedPct).toBeGreaterThanOrEqual(100);
+    expect(workshopLv1.nextLevel.metrics.some((m) => m.key === 'actionSpeedPct' && m.label === 'Craft Speed' && m.delta > 0)).toBe(true);
+    expect(workshopLv1.nextTier.metrics.some((m) => m.key === 'craftLines' && m.next === 2)).toBe(true);
+
+    const smithyLv1 = getBuildingUpgradePreview({
+      building: { buildingId: 'smithy', tier: 2, level: 1 },
+    });
+    expect(smithyLv1.speedLabel).toBe('Research Speed');
+    expect(smithyLv1.nextTier.metrics.some((m) => m.label === 'Research Speed' && m.delta > 0)).toBe(true);
+
+    const cropLv1 = getBuildingUpgradePreview({
+      building: { buildingId: 'crop_field', tier: 2, level: 1 },
+    });
+    expect(cropLv1.nextLevel.metrics.some((m) => m.key === 'farmYieldPct' && m.delta === 10)).toBe(true);
+
+    const portT3 = getBuildingUpgradePreview({
+      building: { buildingId: 'port', tier: 3, level: 1 },
+    });
+    expect(portT3.nextTier.metrics.some((m) => m.key === 'vesselCap' && m.next === 12)).toBe(true);
+
+    const mainT1 = getBuildingUpgradePreview({
+      building: { buildingId: 'main', tier: 1, level: 1 },
+    });
+    expect(mainT1.nextTier.metrics.some((m) => m.key === 'cityZoneTiles' && m.next === 5)).toBe(true);
+    expect(mainT1.nextTier.unlocks.length).toBeGreaterThan(0);
+
+    const mineT3 = getBuildingUpgradePreview({
+      building: { buildingId: 'mine', tier: 3, level: 1 },
+    });
+    expect(mineT3.nextTier.unlocks).toContain('Deep Stone Ores');
+  });
+
+  it('renders up to 3 stacked TechAchievementToasts with manual dismiss and 5s auto-dismiss', () => {
+    vi.useFakeTimers();
+    const onDismiss = vi.fn();
+    render(
+      <TechAchievementToasts
+        toasts={[
+          { key: 't1', techId: 'baskets' },
+          { key: 't2', techId: 'stone_tools' },
+          { key: 't3', techId: 'copper_age' },
+          { key: 't4', techId: 'copper_pickaxe' },
+        ]}
+        onDismiss={onDismiss}
+      />,
+    );
+
+    expect(screen.getAllByRole('status')).toHaveLength(3);
+    expect(screen.getByText('Woven Baskets')).toBeInTheDocument();
+    expect(screen.queryByText('Copper Pickaxe')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss Woven Baskets achievement' }));
+    expect(onDismiss).toHaveBeenCalledWith('t1');
+
+    vi.advanceTimersByTime(5000);
+    expect(onDismiss).toHaveBeenCalledWith('t2');
+    expect(onDismiss).toHaveBeenCalledWith('t3');
+    vi.useRealTimers();
+  });
+
+  it('derives dynamic technology unlock chips in BuildingModal and TechAchievementToasts', () => {
+    const basketsInfo = getTechnologyUnlockSummary('baskets');
+    expect(basketsInfo.units).toContain('Caravan');
+    expect(basketsInfo.modifiers).toContain('2× Gatherer/Hunter Carry (32/28)');
+
+    const stoneToolsInfo = getTechnologyUnlockSummary('stone_tools');
+    expect(stoneToolsInfo.buildings).toEqual(
+      expect.arrayContaining(['Clay Kiln', 'Primitive Copper Smelter']),
+    );
+    expect(stoneToolsInfo.modifiers).toEqual(
+      expect.arrayContaining(['+20% Work Speed', '+1 Yield', '-50% Empty Rolls']),
+    );
+
+    const ironPickInfo = getTechnologyUnlockSummary('iron_pickaxe');
+    expect(ironPickInfo.modifiers).toContain('Deep Stone Prospecting');
+
+    const firepit = {
+      instanceId: 'fp-1',
+      buildingId: 'firepit',
+      x: 13,
+      y: 12,
+      tier: 1,
+      level: 1,
+      status: 'active',
+    };
+    render(
+      <BuildingModal
+        building={firepit}
+        state={{
+          virtualTimeMs: 0,
+          speedFactor: 6,
+          efficiencyPenalty: 0,
+          inventory: { straw: 10, sticks: 10, small_stones: 10 },
+          water: 10,
+          unlockedTechs: ['wood_tools'],
+          unlockedBlueprints: [],
+          craftedCounts: {},
+          buildings: [
+            { instanceId: 'main-0', buildingId: 'main', x: 12, y: 12, tier: 1, level: 1, status: 'active' },
+            firepit,
+          ],
+          units: { gatherer: 1, hunter: 0, builder: 1 },
+          tasks: [],
+        }}
+        village={{ effectiveSpeedFactor: 6 }}
+        territory={{ size: 25, tiles: [] }}
+        maxPop={10}
+        popUsed={2}
+        freeUnits={{ gatherer: 1, hunter: 0, builder: 1 }}
+        onClose={vi.fn()}
+        onTrainUnit={vi.fn()}
+        onUpgradeBuilding={vi.fn()}
+        onUpgradeBuildingTier={vi.fn()}
+        onChangeMainTier={vi.fn()}
+        onStartCraft={vi.fn()}
+        onStartResearch={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('Unit: Caravan')).toBeInTheDocument();
+    expect(screen.getByText('2× Gatherer/Hunter Carry (32/28)')).toBeInTheDocument();
+    expect(screen.getByText('Building: Clay Kiln')).toBeInTheDocument();
+    expect(screen.getByText('Building: Primitive Copper Smelter')).toBeInTheDocument();
+    expect(screen.getByText('+20% Work Speed')).toBeInTheDocument();
   });
 
   it('produces crops, orchards, and apiaries continuously with dailyPotassiumBonus', () => {

@@ -201,6 +201,7 @@ export default function ContinentExpeditionModal({
         to: targetTile,
         units: unitSelection,
         unitMythicSteels,
+        unlockedTechs: state.unlockedTechs ?? [],
         cargoResources: cargoSelection,
         inventory: state.inventory,
         storedFood,
@@ -247,6 +248,7 @@ export default function ContinentExpeditionModal({
         to: targetTile,
         units: unitSelection,
         unitMythicSteels,
+        unlockedTechs: state.unlockedTechs ?? [],
         nowMs: state.virtualTimeMs,
         efficiencyPenalty: state.efficiencyPenalty ?? 0,
         travelSpeedMult,
@@ -500,6 +502,7 @@ export default function ContinentExpeditionModal({
                 selectedCount={val}
                 tier={state.unitTiers?.[role.id] ?? 1}
                 mythicSteel={unitMythicSteels[role.id] ?? null}
+                unlockedTechs={state.unlockedTechs ?? []}
                 active={activeUnitId === role.id}
                 compact
                 onClick={() => setActiveUnitId(role.id)}

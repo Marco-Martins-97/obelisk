@@ -10,6 +10,7 @@ import {
   canDemolishBuilding,
   getBuildingTierConfig,
   getBuildingTierUpgradeRule,
+  getUnitCarryCapacity,
   groupBuildingRecipesByOutput,
 } from '@obelisk/shared';
 import CostInline from './CostInline.jsx';
@@ -353,7 +354,7 @@ export default function TileActionMenu({
       safeTeamUnits[uid] = qty;
       totalTeam += qty;
       const uDef = UNITS[uid];
-      teamCarryCapacity += (uDef?.carryCapacity ?? 0) * qty;
+      teamCarryCapacity += getUnitCarryCapacity(uid, villageState?.unlockedTechs ?? []) * qty;
       const spd = uDef?.speedKmPerHour ?? 5;
       if (spd < teamSlowestSpeed) teamSlowestSpeed = spd;
     }
