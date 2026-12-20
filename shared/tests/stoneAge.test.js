@@ -1018,7 +1018,7 @@ describe('Stage 4 Copper Age: Smithy tools, fractional Tier scaling, auto-produc
       { buildingId: 'animal_pen', x: 11, y: 10, tier: 2, level: 1, status: 'active' },
       { buildingId: 'orchard', x: 11, y: 11, tier: 2, level: 1, status: 'active' },
     ];
-    expect(calculateFarmSeedCapacity(buildings)).toBe(128);
+    expect(calculateFarmSeedCapacity(buildings)).toBe(0);
     expect(calculateFarmMaxAttachments(buildings)).toBe(3);
     expect(calculateAnimalPenCapacity(buildings)).toBe(6);
 

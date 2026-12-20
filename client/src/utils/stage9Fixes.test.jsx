@@ -7,6 +7,7 @@ import {
   BUILDINGS,
   RATS_BALANCE,
   REAL_MS_PER_INGAME_DAY,
+  REAL_MS_PER_INGAME_HOUR,
   TEAM_ELIGIBLE_UNIT_IDS,
   TECHNOLOGIES,
   UNITS,
@@ -18,7 +19,12 @@ import {
   getFarmingDailyProductionStreams,
   getTechnologyUnlockSummary,
   getUnitCarryCapacity,
+  getVillageDailyProductionSummary,
+  harvestCropPlot,
+  harvestOrchardPlot,
   resolveTeamActionYield,
+  rollWildAnimalCapture,
+  splitDaylightAndNightMs,
 } from '@obelisk/shared';
 import BuildingModal from '../components/BuildingModal.jsx';
 import MapControls from '../components/MapControls.jsx';
@@ -316,6 +322,262 @@ describe('Stage 9 Fixes — Per-User Persistence, Wipe Seed, Balance & UI', () =
     expect(screen.getByText('Building: Clay Kiln')).toBeInTheDocument();
     expect(screen.getByText('Building: Primitive Copper Smelter')).toBeInTheDocument();
     expect(screen.getByText('+20% Work Speed')).toBeInTheDocument();
+  });
+
+  it('restores 25% animal capture at copper_age, harvests 1:1 crop/fruit, isolates Farmstead F1 production & shows Firepit food nutrition', () => {
+    // 1. Animal capture: 25% base at copper_age, 0% before copper_age
+    expect(
+      rollWildAnimalCapture({ unlockedTechs: ['wood_tools'], eligibleSpecies: ['goat'], rng: () => 0.1 })
+        .captured,
+    ).toBe(false);
+    expect(
+      rollWildAnimalCapture({ unlockedTechs: ['copper_age'], eligibleSpecies: ['goat'], rng: () => 0.24 })
+        .captured,
+    ).toBe(true);
+    expect(
+      rollWildAnimalCapture({ unlockedTechs: ['copper_age'], eligibleSpecies: ['goat'], rng: () => 0.26 })
+        .captured,
+    ).toBe(false);
+
+    // 2. Harvest 1:1 (preserves N/P/K on crops, returns fruit NOT saplings on orchard)
+    const cropOut = harvestCropPlot({
+      cropId: 'rye',
+      plantedSlots: 24,
+      survivingSlots: 24,
+      status: 'producing',
+      nutrients: { N: 40, P: 60, K: 80 },
+    });
+    expect(cropOut.itemId).toBe('rye');
+    expect(cropOut.quantity).toBe(24);
+    expect(cropOut.plot.plantedSlots).toBe(0);
+    expect(cropOut.plot.nutrients).toEqual({ N: 40, P: 60, K: 80 });
+
+    const orchardOut = harvestOrchardPlot({
+      treeId: 'apple_tree',
+      plantedSlots: 9,
+      survivingSlots: 9,
+      status: 'producing',
+    });
+    expect(orchardOut.itemId).toBe('apples');
+    expect(orchardOut.quantity).toBe(9);
+    expect(orchardOut.plot.plantedSlots).toBe(0);
+
+    // 3. Option F1: includeFarmAttachments separates farm outputs from sidebar Production (/day)
+    const territory = {
+      size: 25,
+      tiles: Array.from({ length: 625 }, () => ({ isWater: false, buildable: true, moisture: 0.5 })),
+    };
+    const buildings = [
+      { instanceId: 'main-0', buildingId: 'main', x: 12, y: 12, tier: 3, level: 1, status: 'active' },
+      { instanceId: 'well-0', buildingId: 'well', x: 10, y: 12, tier: 2, level: 1, status: 'active' },
+      { instanceId: 'cf-0', buildingId: 'crop_field', x: 13, y: 12, tier: 2, level: 1, status: 'active' },
+      { instanceId: 'pen-0', buildingId: 'animal_pen', x: 14, y: 12, tier: 2, level: 1, status: 'active' },
+      { instanceId: 'farm-0', buildingId: 'farm', x: 13, y: 13, tier: 2, level: 1, status: 'active' },
+    ];
+    const tileDetails = {
+      '13,12': {
+        cropPlot: {
+          cropId: 'rye',
+          plantedSlots: 15,
+          survivingSlots: 15,
+          status: 'producing',
+          nutrients: { N: 80, P: 80, K: 80 },
+        },
+      },
+    };
+    const withFarm = getVillageDailyProductionSummary({
+      buildings,
+      territory,
+      tileDetails,
+      animals: { goat: 2 },
+      ambientTempC: 18,
+      includeFarmAttachments: true,
+    });
+    const withoutFarm = getVillageDailyProductionSummary({
+      buildings,
+      territory,
+      tileDetails,
+      animals: { goat: 2 },
+      ambientTempC: 18,
+      includeFarmAttachments: false,
+    });
+    expect(withFarm.some((s) => s.resourceId === 'rye')).toBe(true);
+    expect(withFarm.some((s) => s.resourceId === 'milk')).toBe(true);
+    expect(withoutFarm.some((s) => s.resourceId === 'rye')).toBe(false);
+    expect(withoutFarm.some((s) => s.resourceId === 'milk')).toBe(false);
+    expect(withoutFarm.some((s) => s.resourceId === 'water')).toBe(true);
+
+    // 4. Firepit craft nutrition badge + Farmstead production panel (no Seed Vault)
+    const firepit = { instanceId: 'fp-1', buildingId: 'firepit', x: 11, y: 11, tier: 1, level: 1, status: 'active' };
+    const { rerender } = render(
+      <BuildingModal
+        building={firepit}
+        state={{
+          virtualTimeMs: 0,
+          speedFactor: 6,
+          efficiencyPenalty: 0,
+          inventory: { meat: 5, sticks: 5 },
+          water: 10,
+          unlockedTechs: ['wood_tools'],
+          unlockedBlueprints: [],
+          craftedCounts: {},
+          buildings: [buildings[0], firepit],
+          units: { builder: 1 },
+          tasks: [],
+        }}
+        village={{ effectiveSpeedFactor: 6, calendar: { season: 'spring' }, climateModifiers: {} }}
+        territory={territory}
+        maxPop={10}
+        popUsed={1}
+        freeUnits={{ builder: 1 }}
+        onClose={vi.fn()}
+        onTrainUnit={vi.fn()}
+        onUpgradeBuilding={vi.fn()}
+        onUpgradeBuildingTier={vi.fn()}
+        onChangeMainTier={vi.fn()}
+        onStartCraft={vi.fn()}
+        onStartResearch={vi.fn()}
+      />,
+    );
+    expect(screen.getAllByText(/\+\d+ Food/).length).toBeGreaterThan(0);
+
+    rerender(
+      <BuildingModal
+        building={buildings[4]}
+        state={{
+          virtualTimeMs: 0,
+          speedFactor: 6,
+          efficiencyPenalty: 0,
+          inventory: {},
+          water: 10,
+          unlockedTechs: ['wood_tools', 'copper_age'],
+          unlockedBlueprints: [],
+          craftedCounts: {},
+          buildings,
+          tileDetails,
+          animals: { goat: 2 },
+          units: { builder: 1 },
+          tasks: [],
+        }}
+        village={{
+          effectiveSpeedFactor: 6,
+          calendar: { season: 'spring' },
+          climateModifiers: {},
+          farmAttachmentsUsed: 2,
+          farmMaxAttachments: 3,
+        }}
+        territory={territory}
+        maxPop={20}
+        popUsed={2}
+        freeUnits={{ builder: 1 }}
+        onClose={vi.fn()}
+        onTrainUnit={vi.fn()}
+        onUpgradeBuilding={vi.fn()}
+        onUpgradeBuildingTier={vi.fn()}
+        onChangeMainTier={vi.fn()}
+        onStartCraft={vi.fn()}
+        onStartResearch={vi.fn()}
+      />,
+    );
+    expect(screen.getByText('Farmstead Production (/day)')).toBeInTheDocument();
+    expect(screen.queryByText('Farmstead Seed Vault')).not.toBeInTheDocument();
+    expect(screen.getAllByText(/\+15\/d/).length).toBeGreaterThan(0);
+  });
+
+  it('splits daylight/night intervals in O(1) and pauses borderline crops at night without login-timing exploits', () => {
+    const H = REAL_MS_PER_INGAME_HOUR;
+    // 00:00 -> 06:00 is pure night
+    expect(splitDaylightAndNightMs(0, 6 * H)).toEqual({ daylightMs: 0, nightMs: 6 * H });
+    // 06:00 -> 18:00 is pure daylight
+    expect(splitDaylightAndNightMs(6 * H, 18 * H)).toEqual({ daylightMs: 12 * H, nightMs: 0 });
+    // 10:00 -> 22:00 is 8h day + 4h night
+    expect(splitDaylightAndNightMs(10 * H, 22 * H)).toEqual({ daylightMs: 8 * H, nightMs: 4 * H });
+    // 3 full days = 36h day + 36h night
+    expect(splitDaylightAndNightMs(0, 72 * H)).toEqual({ daylightMs: 36 * H, nightMs: 36 * H });
+
+    const territory = {
+      size: 25,
+      tiles: Array.from({ length: 625 }, () => ({ isWater: false, buildable: true, moisture: 0.5 })),
+    };
+    const buildings = [
+      { instanceId: 'main-0', buildingId: 'main', x: 12, y: 12, tier: 3, level: 1, status: 'active' },
+      { instanceId: 'wh-0', buildingId: 'warehouse', x: 11, y: 12, tier: 3, level: 1, status: 'active' },
+      { instanceId: 'cf-1', buildingId: 'crop_field', x: 13, y: 12, tier: 2, level: 1, status: 'active' },
+    ];
+    const tileDetails = {
+      '13,12': {
+        cropPlot: {
+          cropId: 'grain', // Wheat minTempC: 4
+          plantedSlots: 20,
+          survivingSlots: 20,
+          status: 'producing',
+          nutrients: { N: 80, P: 80, K: 80 },
+        },
+      },
+    };
+
+    // Borderline tile: Day 5°C (OK), Night 1°C (PAUSED)
+    const streams = getFarmingDailyProductionStreams({
+      buildings,
+      territory,
+      tileDetails,
+      dayTempC: 5,
+      nightTempC: 1,
+      isDaylightNow: false,
+    });
+    const wheatStream = streams.find((s) => s.resourceId === 'grain');
+    expect(wheatStream.activeFraction).toBe(0.5);
+    expect(wheatStream.ratePerDay).toBe(10);
+    expect(wheatStream.pausedByClimate).toBe(true);
+
+    // Pure 12h night interval produces 0 wheat
+    const pureNight = advanceContinuousFarming({
+      buildings,
+      territory,
+      tileDetails,
+      inventory: {},
+      productionCarry: {},
+      dayTempC: 5,
+      nightTempC: 1,
+      daylightMs: 0,
+      nightMs: 12 * H,
+      isDaylightNow: false,
+      deltaVirtualMs: 12 * H,
+    });
+    expect(pureNight.inventory.grain ?? 0).toBe(0);
+    expect(pureNight.tileDetails['13,12'].cropPlot.pausedByClimate).toBe(true);
+
+    // Full 24h catch-up credits EXACT 50% (10 grain) regardless of whether login is Day or Night
+    const catchupNight = advanceContinuousFarming({
+      buildings,
+      territory,
+      tileDetails,
+      inventory: {},
+      productionCarry: {},
+      dayTempC: 5,
+      nightTempC: 1,
+      daylightMs: 12 * H,
+      nightMs: 12 * H,
+      isDaylightNow: false,
+      deltaVirtualMs: 24 * H,
+    });
+    const catchupDay = advanceContinuousFarming({
+      buildings,
+      territory,
+      tileDetails,
+      inventory: {},
+      productionCarry: {},
+      dayTempC: 5,
+      nightTempC: 1,
+      daylightMs: 12 * H,
+      nightMs: 12 * H,
+      isDaylightNow: true,
+      deltaVirtualMs: 24 * H,
+    });
+    expect(catchupNight.inventory.grain).toBe(10);
+    expect(catchupDay.inventory.grain).toBe(10);
+    expect(catchupNight.tileDetails['13,12'].cropPlot.pausedByClimate).toBe(true);
+    expect(catchupDay.tileDetails['13,12'].cropPlot.pausedByClimate).toBe(false);
   });
 
   it('produces crops, orchards, and apiaries continuously with dailyPotassiumBonus', () => {

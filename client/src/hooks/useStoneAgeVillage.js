@@ -69,8 +69,8 @@ import {
   canBuildOrUpgradeBuilding,
   canDemolishBuilding,
   canStartStablesBreeding,
-  clearCropPlot,
-  clearOrchardPlot,
+  harvestCropPlot,
+  harvestOrchardPlot,
   consumeStoredFoodFEFO,
   createBreedingJob,
   createEmptyCropPlot,
@@ -116,6 +116,7 @@ import {
   rollQueenBeeCapture,
   rollWildAnimalCapture,
   slaughterLivestock,
+  splitDaylightAndNightMs,
   trimUnitsBalanced,
   unlockContinentRingIfTerritoryComplete,
   unpackWaterBarrels,
@@ -1310,9 +1311,16 @@ function advanceVillageSimulation(
         }
       }
 
-      // Forest Hunting can capture live livestock (Stables for horse/donkey, Pen for goat/sheep/chicken)
-      // plus rare wild Queen Bees for active Apiaries.
-      if ((committed.hunter ?? 0) > 0 && outcome.terrain === 'forest') {
+      // Hunters and combat units can capture live livestock on Forest & Fields tiles
+      // (Stables for horse/donkey, Pen for goat/sheep/chicken) and Queen Bees in Forest.
+      const hasHuntingUnit =
+        (committed.hunter ?? 0) > 0 ||
+        (committed.spearman ?? 0) > 0 ||
+        (committed.swordsman ?? 0) > 0 ||
+        (committed.archer ?? 0) > 0 ||
+        (committed.cavalry ?? 0) > 0 ||
+        (committed.knight ?? 0) > 0;
+      if (hasHuntingUnit && (outcome.terrain === 'forest' || outcome.terrain === 'fields')) {
         const housing = getAnimalHousingStatus(animals, buildings);
         const eligibleSpecies = [];
         if (housing.stablesUsed < housing.stablesCap) {
@@ -1328,11 +1336,13 @@ function advanceVillageSimulation(
             logParts.push(`captured 1 ${LIVESTOCK[cap.animalId]?.name ?? cap.animalId}`);
           }
         }
-        const beeCaptured = rollQueenBeeCapture({ unlockedTechs, rng });
-        if (beeCaptured) {
-          const maxStorage = calculateStorageCapacity(buildings, inventory).totalCapacity;
-          inventory = addItemsWithinCapacity(inventory, { queen_bee: 1 }, maxStorage).inventory;
-          logParts.push('captured 1 Queen Bee');
+        if (outcome.terrain === 'forest') {
+          const beeCaptured = rollQueenBeeCapture({ unlockedTechs, rng });
+          if (beeCaptured) {
+            const maxStorage = calculateStorageCapacity(buildings, inventory).totalCapacity;
+            inventory = addItemsWithinCapacity(inventory, { queen_bee: 1 }, maxStorage).inventory;
+            logParts.push('captured 1 Queen Bee');
+          }
         }
       }
 
@@ -1450,9 +1460,22 @@ function advanceVillageSimulation(
     tileDetails = prod.tileDetails;
     productionCarry = prod.productionCarry;
 
+    const worldTile = continent?.tiles?.[spawnTile.y * prev.continentSize + spawnTile.x];
+    const baseTempNorm = worldTile?.temperature ?? spawnTile?.temperature ?? 0.5;
+    const tempOffsetC = currentClimate.tempOffsetC ?? 0;
     const meanAmbientTempC =
-      getAmbientTemperatureCelsius(spawnTile.temperature ?? 0.5, { season: currentCal.season }) +
-      (currentClimate.tempOffsetC ?? 0);
+      getAmbientTemperatureCelsius(baseTempNorm, { season: currentCal.season }) + tempOffsetC;
+    const dayTempC =
+      getAmbientTemperatureCelsius(baseTempNorm, {
+        season: currentCal.season,
+        isDaylight: true,
+      }) + tempOffsetC;
+    const nightTempC =
+      getAmbientTemperatureCelsius(baseTempNorm, {
+        season: currentCal.season,
+        isDaylight: false,
+      }) + tempOffsetC;
+    const { daylightMs, nightMs } = splitDaylightAndNightMs(prev.virtualTimeMs, nextVirtualTimeMs);
     const farmProd = advanceContinuousFarming({
       buildings,
       territory,
@@ -1460,6 +1483,11 @@ function advanceVillageSimulation(
       inventory,
       productionCarry,
       ambientTempC: meanAmbientTempC,
+      dayTempC,
+      nightTempC,
+      daylightMs,
+      nightMs,
+      isDaylightNow: currentCal.isDaylight,
       moistureOffset: currentClimate.moistureOffset ?? 0,
       cropGrowthMult: currentClimate.cropGrowthMult ?? 1,
       dailyPotassiumBonus: currentClimate.dailyPotassiumBonus ?? 0,
@@ -4245,31 +4273,24 @@ export function useStoneAgeVillage({
         if (!fieldBld) return prev;
         const key = `${x},${y}`;
         const detail = prev.tileDetails?.[key] ?? {};
-        const fromVault = prev.seedReserve?.[crop.seedItemId] ?? 0;
         const fromInv = prev.inventory[crop.seedItemId] ?? 0;
         const result = plantCropPlot({
           plot: detail.cropPlot,
           cropId,
           count,
-          availableSeedQty: fromVault + fromInv,
+          availableSeedQty: fromInv,
           buildingTier: fieldBld.tier ?? 2,
           buildingId: fieldBld.buildingId,
         });
         if (result.planted <= 0) return prev;
 
-        const takeVault = Math.min(fromVault, result.planted);
-        const takeInv = result.planted - takeVault;
-        const nextInv = takeInv > 0 ? spendResources(prev.inventory, { [crop.seedItemId]: takeInv }) : prev.inventory;
-        if (takeInv > 0 && (nextInv[crop.seedItemId] ?? 0) <= 0) delete nextInv[crop.seedItemId];
+        const nextInv = spendResources(prev.inventory, { [crop.seedItemId]: result.planted });
+        if ((nextInv[crop.seedItemId] ?? 0) <= 0) delete nextInv[crop.seedItemId];
         const maxSlots = BUILDINGS[fieldBld.buildingId]?.slotsByTier?.[fieldBld.tier ?? 2] ?? 64;
 
         return {
           ...prev,
           inventory: nextInv,
-          seedReserve: {
-            ...(prev.seedReserve ?? {}),
-            [crop.seedItemId]: fromVault - takeVault,
-          },
           tileDetails: {
             ...(prev.tileDetails ?? {}),
             [key]: { ...detail, cropPlot: result.plot },
@@ -4518,13 +4539,32 @@ export function useStoneAgeVillage({
         const key = `${x},${y}`;
         const detail = prev.tileDetails?.[key] ?? {};
         if (!detail.cropPlot || detail.cropPlot.status === 'empty') return prev;
+        const harvested = harvestCropPlot(detail.cropPlot);
+        let nextInv = prev.inventory;
+        let harvestNote = 'plot emptied';
+        if (harvested.itemId && harvested.quantity > 0) {
+          const maxStorage = calculateStorageCapacity(prev.buildings, prev.inventory).totalCapacity;
+          const added = addItemsWithinCapacity(
+            prev.inventory,
+            { [harvested.itemId]: harvested.quantity },
+            maxStorage,
+          );
+          nextInv = added.inventory;
+          const itemName = RESOURCES[harvested.itemId]?.name ?? harvested.itemId;
+          const gotQty = harvested.quantity - (added.dropped ?? 0);
+          harvestNote = `collected +${gotQty} ${itemName}${added.dropped ? ' (storage capped)' : ''}`;
+        }
         return {
           ...prev,
+          inventory: nextInv,
           tileDetails: {
             ...(prev.tileDetails ?? {}),
-            [key]: { ...detail, cropPlot: clearCropPlot(detail.cropPlot) },
+            [key]: { ...detail, cropPlot: harvested.plot },
           },
-          logs: [`Cleared Crop Field (${x}, ${y}); N/P/K soil nutrients preserved.`, ...prev.logs].slice(0, 24),
+          logs: [
+            `Harvested Crop Field (${x}, ${y}): ${harvestNote}; N/P/K preserved.`,
+            ...prev.logs,
+          ].slice(0, 24),
         };
       });
     },
@@ -4541,13 +4581,29 @@ export function useStoneAgeVillage({
         if (!plot || ((plot.survivingSlots ?? 0) === 0 && (plot.plantedSlots ?? 0) === 0)) {
           return prev;
         }
+        const harvested = harvestOrchardPlot(plot);
+        let nextInv = prev.inventory;
+        let harvestNote = 'grove emptied';
+        if (harvested.itemId && harvested.quantity > 0) {
+          const maxStorage = calculateStorageCapacity(prev.buildings, prev.inventory).totalCapacity;
+          const added = addItemsWithinCapacity(
+            prev.inventory,
+            { [harvested.itemId]: harvested.quantity },
+            maxStorage,
+          );
+          nextInv = added.inventory;
+          const fruitName = RESOURCES[harvested.itemId]?.name ?? harvested.itemId;
+          const gotQty = harvested.quantity - (added.dropped ?? 0);
+          harvestNote = `collected +${gotQty} ${fruitName}${added.dropped ? ' (storage capped)' : ''}`;
+        }
         return {
           ...prev,
+          inventory: nextInv,
           tileDetails: {
             ...(prev.tileDetails ?? {}),
-            [key]: { ...detail, orchardPlot: clearOrchardPlot() },
+            [key]: { ...detail, orchardPlot: harvested.plot },
           },
-          logs: [`Cleared Orchard (${x}, ${y}) for replanting.`, ...prev.logs].slice(0, 24),
+          logs: [`Harvested Orchard (${x}, ${y}): ${harvestNote}.`, ...prev.logs].slice(0, 24),
         };
       });
     },
@@ -5424,9 +5480,15 @@ export function useStoneAgeVillage({
     [updateSessionState],
   );
 
+  const worldTileTemperature =
+    continent?.tiles?.[spawnTile.y * continentSize + spawnTile.x]?.temperature ??
+    spawnTile?.temperature ??
+    0.5;
+
   return {
     state,
     calendar,
+    worldTileTemperature,
     isCapital,
     hasExistingCapital,
     activeClimateEvents,

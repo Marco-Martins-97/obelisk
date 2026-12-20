@@ -357,7 +357,6 @@ export default function BuildingModal({
               cur.vesselCap > 0 ? `Vessel Cap: ${cur.vesselCap}` : null,
               cur.cityZoneTiles > 0 ? `City Zone: ${cur.cityZoneTiles} tiles` : null,
               cur.farmYieldPct > 0 ? `Yield: ${cur.farmYieldPct}%` : null,
-              cur.seedVault > 0 ? `Vault: ${cur.seedVault}` : null,
               cur.maxAttachments > 0 ? `Attachments: ${cur.maxAttachments}` : null,
               cur.penCapacity > 0 ? `Pen Cap: ${cur.penCapacity}` : null,
               cur.productionPerDay > 0 ? `Output: +${cur.productionPerDay}/d` : null,
@@ -1139,6 +1138,27 @@ export default function BuildingModal({
                             <div className="flex flex-wrap items-center gap-1.5 font-medium text-slate-100">
                               <SpriteIcon sheet="items" name={group.primaryOutputId} size={18} />
                               <span>{displayLabel}</span>
+                              {(() => {
+                                const outRes = RESOURCES[group.primaryOutputId];
+                                if (!outRes || !(outRes.foodValue > 0)) return null;
+                                const outQty = chosenRecipe.outputs?.[group.primaryOutputId] ?? 1;
+                                const spoilPct = outRes.spoilageRate
+                                  ? Math.round(outRes.spoilageRate * 100)
+                                  : 0;
+                                return (
+                                  <>
+                                    <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
+                                      +{outRes.foodValue} Food
+                                      {outQty > 1 ? `/ea (${outRes.foodValue * outQty})` : ''}
+                                    </span>
+                                    {spoilPct > 0 && (
+                                      <span className="rounded bg-rose-500/15 px-1.5 py-0.5 font-mono text-[10px] text-rose-300">
+                                        {spoilPct}%/d spoil
+                                      </span>
+                                    )}
+                                  </>
+                                );
+                              })()}
                               {chosenRecipe.unlocksTech && (
                                 <span className="rounded bg-orange-500/20 px-1.5 py-0.5 text-[10px] capitalize text-orange-300">
                                   Unlocks {chosenRecipe.unlocksAge ?? chosenRecipe.unlocksTech} Age

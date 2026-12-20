@@ -27,6 +27,7 @@ import {
   getBuildingDailyProduction,
   getBuildingTierConfig,
   getBuildingUpgradePreview,
+  getFarmingDailyProductionStreams,
   getMillEfficiencyMultiplier,
   getMillSlotCount,
   getMillSlotDailyRate,
@@ -64,7 +65,6 @@ export default function CopperAgeBuildingPanels({
   marketPreselectedItem = null,
   onClearMarketPreselect = null,
 }) {
-  const [seedAmt, setSeedAmt] = useState(10);
   const [selectedCrop, setSelectedCrop] = useState('grain');
   const [plantCount, setPlantCount] = useState(1);
   const [selectedTree, setSelectedTree] = useState('apple_tree');
@@ -248,54 +248,162 @@ export default function CopperAgeBuildingPanels({
     );
   };
 
-  // 3. Farmstead Seed Vault
+  // 3. Farmstead Attachments & Production (/day) — Seed Vault removed (Option F1)
   const renderFarmSection = () => {
     if (building.buildingId !== 'farm') return null;
-    const seedCap = village.farmSeedCapacity ?? 128;
-    const seedItemIds = [...new Set(Object.values(CROPS).map((c) => c.seedItemId))];
-    const totalStoredSeeds = Object.values(state.seedReserve ?? {}).reduce(
-      (sum, q) => sum + (q ?? 0),
-      0,
+    const baseTempNorm = village.worldTileTemperature ?? tile?.temperature ?? 0.5;
+    const tempOffsetC = village.climateModifiers?.tempOffsetC ?? 0;
+    const meanAmbientTempC =
+      getAmbientTemperatureCelsius(baseTempNorm, { season: village.calendar?.season }) + tempOffsetC;
+    const dayTempC =
+      getAmbientTemperatureCelsius(baseTempNorm, {
+        season: village.calendar?.season,
+        isDaylight: true,
+      }) + tempOffsetC;
+    const nightTempC =
+      getAmbientTemperatureCelsius(baseTempNorm, {
+        season: village.calendar?.season,
+        isDaylight: false,
+      }) + tempOffsetC;
+    const farmStreams = getFarmingDailyProductionStreams({
+      buildings: state.buildings ?? [],
+      territory,
+      tileDetails: state.tileDetails ?? {},
+      ambientTempC: meanAmbientTempC,
+      dayTempC,
+      nightTempC,
+      isDaylightNow: village.calendar?.isDaylight ?? null,
+      moistureOffset: village.climateModifiers?.moistureOffset ?? 0,
+      cropGrowthMult: village.climateModifiers?.cropGrowthMult ?? 1,
+    });
+    const activePens = (state.buildings ?? []).filter(
+      (b) => b.buildingId === 'animal_pen' && (!b.status || b.status === 'active'),
+    );
+    const penOutputs = [];
+    if (activePens.length > 0) {
+      for (const animalId of ANIMAL_PEN_SPECIES) {
+        const qty = Math.max(0, Math.floor(state.animals?.[animalId] ?? 0));
+        const spec = LIVESTOCK[animalId];
+        if (!spec || qty <= 0) continue;
+        if (spec.dailyManure > 0) {
+          penOutputs.push({
+            resourceId: 'manure',
+            name: RESOURCES.manure?.name ?? 'Manure',
+            ratePerDay: Math.round(qty * spec.dailyManure * 100) / 100,
+          });
+        }
+        if (spec.dailyOutputId && spec.dailyOutputQty > 0) {
+          penOutputs.push({
+            resourceId: spec.dailyOutputId,
+            name: RESOURCES[spec.dailyOutputId]?.name ?? spec.dailyOutputId,
+            ratePerDay: Math.round(qty * spec.dailyOutputQty * 100) / 100,
+          });
+        }
+      }
+    }
+
+    const totalsMap = new Map();
+    const addTotal = (resId, name, rate) => {
+      if (!rate || rate <= 0) return;
+      const cur = totalsMap.get(resId) ?? { resourceId: resId, name, ratePerDay: 0 };
+      cur.ratePerDay = Math.round((cur.ratePerDay + rate) * 100) / 100;
+      totalsMap.set(resId, cur);
+    };
+    for (const s of farmStreams) addTotal(s.resourceId, s.name, s.ratePerDay);
+    for (const p of penOutputs) addTotal(p.resourceId, p.name, p.ratePerDay);
+    const totals = Array.from(totalsMap.values()).sort((a, b) => b.ratePerDay - a.ratePerDay);
+
+    const attachmentRows = (state.buildings ?? []).filter(
+      (b) =>
+        ['crop_field', 'greenhouse', 'orchard', 'apiary', 'animal_pen'].includes(b.buildingId) &&
+        (!b.status || b.status === 'active'),
     );
 
     return (
-      <section className="space-y-2 rounded-lg border border-slate-800 bg-slate-950/70 p-3">
-        <div className="flex items-center justify-between">
-          <h3 className="font-semibold text-lime-300">Farmstead Seed Vault</h3>
+      <section className="space-y-2.5 rounded-lg border border-slate-800 bg-slate-950/70 p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="font-semibold text-lime-300">Farmstead Production (/day)</h3>
           <span className="font-mono text-[11px] text-slate-300">
-            Vault: {totalStoredSeeds}/{seedCap} · Attachments: {village.farmAttachmentsUsed}/
-            {village.farmMaxAttachments}
+            Attachments: {village.farmAttachmentsUsed}/{village.farmMaxAttachments}
           </span>
         </div>
-        <div className="grid grid-cols-2 gap-2 font-mono text-[11px]">
-          {seedItemIds.map((itemId) => (
-            <div key={itemId} className="rounded border border-slate-800 bg-slate-900 p-2">
-              <div className="text-slate-200">
-                {RESOURCES[itemId]?.name ?? itemId}: <strong>{state.seedReserve?.[itemId] ?? 0}</strong>{' '}
-                (Stock: {state.inventory[itemId] ?? 0})
-              </div>
-              <button
-                type="button"
-                disabled={isAbandoned || (state.inventory[itemId] ?? 0) <= 0}
-                onClick={() => village.depositSeedReserve({ itemId, amount: seedAmt })}
-                className="mt-1.5 w-full rounded bg-lime-600 px-2 py-1 text-[10px] font-semibold text-slate-950 hover:bg-lime-500 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500"
+
+        {totals.length > 0 ? (
+          <div className="flex flex-wrap gap-1.5 font-mono text-[11px]">
+            {totals.map((entry) => (
+              <span
+                key={entry.resourceId}
+                className="inline-flex items-center gap-1.5 rounded border border-emerald-700/60 bg-emerald-950/50 px-2 py-1 text-emerald-200"
               >
-                Store +{seedAmt}
-              </button>
-            </div>
-          ))}
-        </div>
-        <label className="inline-flex items-center gap-2 text-[11px] text-slate-400">
-          Transfer Batch:
-          <input
-            type="number"
-            min={1}
-            max={64}
-            value={seedAmt}
-            onChange={(e) => setSeedAmt(Math.max(1, Number(e.target.value) || 1))}
-            className="w-16 rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-slate-100"
-          />
-        </label>
+                <SpriteIcon sheet="items" name={entry.resourceId} size={14} />
+                <span>{entry.name}</span>
+                <strong className="text-emerald-300">+{entry.ratePerDay}/d</strong>
+              </span>
+            ))}
+          </div>
+        ) : (
+          <p className="text-[11px] text-slate-500">
+            No active farm output yet. Plant Crop Fields, Greenhouses, Orchards, Apiaries, or house livestock in an Animal Pen.
+          </p>
+        )}
+
+        {attachmentRows.length > 0 && (
+          <div className="max-h-48 space-y-1.5 overflow-y-auto pr-1 font-mono text-[11px]">
+            {attachmentRows.map((att) => {
+              const key = `${att.x},${att.y}`;
+              const bCfg = getBuildingTierConfig(att.buildingId, att.tier ?? BUILDINGS[att.buildingId]?.tier ?? 2);
+              const myStreams =
+                att.buildingId === 'animal_pen'
+                  ? penOutputs
+                  : farmStreams.filter((s) => s.buildingKey === key);
+              const paused = myStreams.some((s) => s.pausedByClimate);
+              const isHalfDay = myStreams.some((s) => s.activeFraction === 0.5);
+              const activeRateText = myStreams
+                .filter((s) => s.ratePerDay > 0)
+                .map((s) => `+${s.ratePerDay} ${s.name}/d`)
+                .join(' · ');
+
+              return (
+                <div
+                  key={att.instanceId ?? key}
+                  className="flex items-center justify-between gap-2 rounded border border-slate-800 bg-slate-900 px-2.5 py-1.5"
+                >
+                  <div className="min-w-0">
+                    <div className="truncate font-semibold text-slate-200">
+                      {bCfg.name} <span className="text-slate-500">({att.x}, {att.y})</span>
+                    </div>
+                    <div className="truncate text-[10px] text-slate-400">
+                      {activeRateText
+                        ? `${activeRateText}${isHalfDay ? ' (50% day/night)' : ''}`
+                        : paused
+                          ? 'Paused by climate'
+                          : 'Empty / idle'}
+                    </div>
+                  </div>
+                  <span
+                    className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
+                      paused
+                        ? 'bg-amber-500/20 text-amber-300'
+                        : activeRateText
+                          ? 'bg-emerald-500/20 text-emerald-300'
+                          : 'bg-slate-800 text-slate-400'
+                    }`}
+                  >
+                    {paused
+                      ? isHalfDay
+                        ? 'Paused (50%)'
+                        : 'Paused'
+                      : activeRateText
+                        ? isHalfDay
+                          ? 'Active (50%)'
+                          : 'Producing'
+                        : 'Empty'}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </section>
     );
   };
@@ -316,8 +424,20 @@ export default function CopperAgeBuildingPanels({
     };
     const activeCropId = plot.plantedSlots > 0 && plot.cropId ? plot.cropId : selectedCrop;
     const crop = CROPS[activeCropId] ?? CROPS.grain;
-    const rawAmbientC = getAmbientTemperatureCelsius(tile?.temperature ?? 0.5, village.calendar);
-    const ambientTempC = rawAmbientC + (village.climateModifiers?.tempOffsetC ?? 0);
+    const baseTempNorm = village.worldTileTemperature ?? tile?.temperature ?? 0.5;
+    const tempOffsetC = village.climateModifiers?.tempOffsetC ?? 0;
+    const dayTempC =
+      getAmbientTemperatureCelsius(baseTempNorm, {
+        season: village.calendar?.season,
+        isDaylight: true,
+      }) + tempOffsetC;
+    const nightTempC =
+      getAmbientTemperatureCelsius(baseTempNorm, {
+        season: village.calendar?.season,
+        isDaylight: false,
+      }) + tempOffsetC;
+    const isDayNow = village.calendar?.isDaylight ?? true;
+    const ambientTempC = isDayNow ? dayTempC : nightTempC;
     const effectiveMoisture = tile
       ? Math.max(0, Math.min(1, (tile.moisture ?? 0.5) + (village.climateModifiers?.moistureOffset ?? 0)))
       : null;
@@ -329,23 +449,41 @@ export default function CopperAgeBuildingPanels({
       K: rawNutrients.K ?? 100,
     };
     const tempBuffer = isGreenhouse ? (GREENHOUSE_BALANCE.tempBufferC ?? 10) : 0;
+    const minSafeTemp = crop.minTempC - tempBuffer;
+    const maxSafeTemp = crop.maxTempC + tempBuffer;
+    const effMoistForCheck =
+      effectiveMoisture === null
+        ? 0.5
+        : isGreenhouse
+          ? Math.max(GREENHOUSE_BALANCE.minMoisture, Math.min(GREENHOUSE_BALANCE.maxMoisture, effectiveMoisture))
+          : effectiveMoisture;
+    const moistOk =
+      effMoistForCheck >= (crop.minMoisture ?? 0) && effMoistForCheck <= (crop.maxMoisture ?? 1);
+    const dayOk = moistOk && dayTempC >= minSafeTemp && dayTempC <= maxSafeTemp;
+    const nightOk = moistOk && nightTempC >= minSafeTemp && nightTempC <= maxSafeTemp;
+    const activeFrac = (dayOk ? 0.5 : 0) + (nightOk ? 0.5 : 0);
+    const livePaused = plot.plantedSlots > 0 && !(isDayNow ? dayOk : nightOk);
     const freeSlots = Math.max(0, maxSlots - (plot.plantedSlots ?? 0));
-    const availSeeds =
-      (state.seedReserve?.[crop.seedItemId] ?? 0) + (state.inventory[crop.seedItemId] ?? 0);
+    const availSeeds = state.inventory[crop.seedItemId] ?? 0;
     const maxPlantable = Math.min(freeSlots, availSeeds);
     const safePlantCount = Math.max(0, Math.min(maxPlantable, plantCount || maxPlantable));
     const activeNutrient = nutrients[crop.nutrientType] ?? 100;
     const isDepleted = activeNutrient <= 0;
+    const levelMult =
+      1 + Math.max(0, (building.level ?? 1) - 1) * FARMING_BALANCE.cropYieldLevelStep;
     const estDaily =
-      plot.pausedByClimate
+      activeFrac <= 0
         ? 0
         : Math.max(
             0,
             Math.round(
               (plot.plantedSlots ?? 0) *
                 (crop.dailyYieldPerPlant ?? 1) *
-                (isDepleted ? 0.25 : 1),
-            ),
+                levelMult *
+                (isDepleted ? 0.25 : 1) *
+                activeFrac *
+                10,
+            ) / 10,
           );
 
     return (
@@ -360,9 +498,17 @@ export default function CopperAgeBuildingPanels({
             )}
           </h3>
           <span className="font-mono text-[11px] uppercase text-amber-300">
-            {plot.pausedByClimate ? 'PAUSED (CLIMATE)' : plot.plantedSlots > 0 ? 'PRODUCING' : 'EMPTY'}
+            {livePaused
+              ? activeFrac === 0.5
+                ? `PAUSED (${isDayNow ? 'DAY' : 'NIGHT'} · 50% RATE)`
+                : 'PAUSED (CLIMATE)'
+              : plot.plantedSlots > 0
+                ? activeFrac === 0.5
+                  ? 'PRODUCING (50% DAY/NIGHT)'
+                  : 'PRODUCING'
+                : 'EMPTY'}
             {effectiveMoisture !== null ? ` · Moist ${Math.round(effectiveMoisture * 100)}%` : ''}
-            {` · ${ambientTempC}°C`}
+            {` · Now ${ambientTempC}°C (${dayTempC}°/${nightTempC}°)`}
           </span>
         </div>
 
@@ -393,12 +539,16 @@ export default function CopperAgeBuildingPanels({
               <strong className={estDaily > 0 ? 'text-emerald-300' : 'text-amber-300'}>
                 +{estDaily}/day
               </strong>{' '}
-              (deposited automatically at day change)
+              (deposited continuously)
               {isDepleted && (
                 <span className="ml-1 text-rose-400">· 0% Nutrient (25% output — Fertilize!)</span>
               )}
-              {plot.pausedByClimate && (
-                <span className="ml-1 text-amber-300">· Paused outside temp/moisture (no death)</span>
+              {livePaused && (
+                <span className="ml-1 text-amber-300">
+                  {activeFrac === 0.5 && moistOk
+                    ? `· Paused at ${isDayNow ? 'Day' : 'Night'} (${ambientTempC}°C) · Resumes at ${isDayNow ? `Night (${nightTempC}°C)` : `Day (${dayTempC}°C)`}`
+                    : '· Paused outside temp/moisture (no death)'}
+                </span>
               )}
             </div>
           </div>
@@ -461,9 +611,10 @@ export default function CopperAgeBuildingPanels({
                 type="button"
                 disabled={isAbandoned}
                 onClick={() => setConfirmClearCrop(true)}
-                className="rounded border border-rose-700/70 bg-rose-950/60 px-2.5 py-1 text-[11px] font-semibold text-rose-200 hover:bg-rose-900/70 disabled:opacity-40"
+                className="rounded border border-amber-600/70 bg-amber-950/60 px-2.5 py-1 text-[11px] font-semibold text-amber-200 hover:bg-amber-900/70 disabled:opacity-40"
               >
-                Clear {isGreenhouse ? 'Greenhouse' : 'Field'}
+                Harvest {isGreenhouse ? 'Greenhouse' : 'Field'} (+{plot.plantedSlots}{' '}
+                {RESOURCES[crop.harvestItemId]?.name ?? crop.harvestItemId})
               </button>
             ) : (
               <div className="inline-flex items-center gap-1">
@@ -474,9 +625,9 @@ export default function CopperAgeBuildingPanels({
                     village.clearCropPlotAction({ x: building.x, y: building.y });
                     setConfirmClearCrop(false);
                   }}
-                  className="rounded bg-rose-600 px-2 py-1 font-semibold text-white hover:bg-rose-500"
+                  className="rounded bg-amber-500 px-2 py-1 font-semibold text-slate-950 hover:bg-amber-400"
                 >
-                  Confirm Clear
+                  Confirm Harvest
                 </button>
                 <button
                   type="button"
@@ -524,10 +675,39 @@ export default function CopperAgeBuildingPanels({
     const freeSlots = Math.max(0, maxSlots - plantedCount);
     const maxPlantable = Math.min(freeSlots, saplingsAvail);
     const safeTreeCount = Math.max(0, Math.min(maxPlantable, treePlantCount || maxPlantable));
+    const baseTempNorm = village.worldTileTemperature ?? tile?.temperature ?? 0.5;
+    const tempOffsetC = village.climateModifiers?.tempOffsetC ?? 0;
+    const dayTempC =
+      getAmbientTemperatureCelsius(baseTempNorm, {
+        season: village.calendar?.season,
+        isDaylight: true,
+      }) + tempOffsetC;
+    const nightTempC =
+      getAmbientTemperatureCelsius(baseTempNorm, {
+        season: village.calendar?.season,
+        isDaylight: false,
+      }) + tempOffsetC;
+    const isDayNow = village.calendar?.isDaylight ?? true;
+    const liveTempC = isDayNow ? dayTempC : nightTempC;
+    const effectiveMoisture = tile
+      ? Math.max(0, Math.min(1, (tile.moisture ?? 0.5) + (village.climateModifiers?.moistureOffset ?? 0)))
+      : 0.5;
+    const moistOk =
+      effectiveMoisture >= (tree.minMoisture ?? 0) && effectiveMoisture <= (tree.maxMoisture ?? 1);
+    const dayOk = moistOk && dayTempC >= tree.minTempC && dayTempC <= tree.maxTempC;
+    const nightOk = moistOk && nightTempC >= tree.minTempC && nightTempC <= tree.maxTempC;
+    const activeFrac = (dayOk ? 0.5 : 0) + (nightOk ? 0.5 : 0);
+    const livePaused = plantedCount > 0 && !(isDayNow ? dayOk : nightOk);
+    const levelMult =
+      1 + Math.max(0, (building.level ?? 1) - 1) * FARMING_BALANCE.orchardYieldLevelStep;
     const estDaily =
-      plot.pausedByClimate
+      activeFrac <= 0
         ? 0
-        : Math.max(0, Math.round(plantedCount * (tree.dailyYieldPerTree ?? 1)));
+        : Math.max(
+            0,
+            Math.round(plantedCount * (tree.dailyYieldPerTree ?? 1) * levelMult * activeFrac * 10) /
+              10,
+          );
 
     return (
       <section className="space-y-2 rounded-lg border border-slate-800 bg-slate-950/70 p-3">
@@ -536,17 +716,30 @@ export default function CopperAgeBuildingPanels({
             Orchard ({plantedCount}/{maxSlots} Tree Slots)
           </h3>
           <span className="font-mono text-[11px] uppercase text-amber-300">
-            {plot.pausedByClimate ? 'PAUSED (CLIMATE)' : plantedCount > 0 ? 'PRODUCING' : 'EMPTY'}
+            {livePaused
+              ? activeFrac === 0.5
+                ? `PAUSED (${isDayNow ? 'DAY' : 'NIGHT'} · 50% RATE)`
+                : 'PAUSED (CLIMATE)'
+              : plantedCount > 0
+                ? activeFrac === 0.5
+                  ? 'PRODUCING (50% DAY/NIGHT)'
+                  : 'PRODUCING'
+                : 'EMPTY'}
+            {` · Now ${liveTempC}°C (${dayTempC}°/${nightTempC}°)`}
           </span>
         </div>
         <div className="font-mono text-[11px] text-slate-300">
           {tree.name}: {plantedCount}/{maxSlots} trees (Safe {tree.minTempC}..{tree.maxTempC}°C) ·{' '}
           Auto-Output:{' '}
           <strong className={estDaily > 0 ? 'text-emerald-300' : 'text-amber-300'}>
-            +{estDaily} {RESOURCES[tree.fruitItemId]?.name ?? 'Fruit'}/day
+            +{estDaily} {RESOURCES[tree.outputItemId]?.name ?? 'Fruit'}/day
           </strong>
-          {plot.pausedByClimate && (
-            <span className="ml-1 text-amber-300">· Paused by temperature (no death)</span>
+          {livePaused && (
+            <span className="ml-1 text-amber-300">
+              {activeFrac === 0.5 && moistOk
+                ? `· Paused at ${isDayNow ? 'Day' : 'Night'} (${liveTempC}°C) · Resumes at ${isDayNow ? `Night (${nightTempC}°C)` : `Day (${dayTempC}°C)`}`
+                : '· Paused by temperature (no death)'}
+            </span>
           )}
         </div>
         <div className="space-y-2">
@@ -600,9 +793,9 @@ export default function CopperAgeBuildingPanels({
                 type="button"
                 disabled={isAbandoned}
                 onClick={() => setConfirmClearOrchard(true)}
-                className="rounded border border-rose-700/70 bg-rose-950/60 px-2.5 py-1 font-semibold text-rose-200 hover:bg-rose-900/70 disabled:opacity-40"
+                className="rounded border border-amber-600/70 bg-amber-950/60 px-2.5 py-1 font-semibold text-amber-200 hover:bg-amber-900/70 disabled:opacity-40"
               >
-                Clear Orchard
+                Harvest Orchard (+{plantedCount} {RESOURCES[tree.outputItemId]?.name ?? 'Fruit'})
               </button>
             ) : (
               <div className="inline-flex items-center gap-1">
@@ -613,9 +806,9 @@ export default function CopperAgeBuildingPanels({
                     village.clearOrchardPlotAction({ x: building.x, y: building.y });
                     setConfirmClearOrchard(false);
                   }}
-                  className="rounded bg-rose-600 px-2 py-1 font-semibold text-white hover:bg-rose-500"
+                  className="rounded bg-amber-500 px-2 py-1 font-semibold text-slate-950 hover:bg-amber-400"
                 >
-                  Confirm Clear
+                  Confirm Harvest
                 </button>
                 <button
                   type="button"

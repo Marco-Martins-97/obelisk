@@ -2207,8 +2207,8 @@ describe('Stage 7 Steel Age UI: Smithy Mythic Infusion, Barracks Mythic Refits, 
       />,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: 'Clear Field' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm Clear' }));
+    fireEvent.click(screen.getByRole('button', { name: /Harvest Field/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm Harvest' }));
     expect(clearCropPlotAction).toHaveBeenCalledWith({ x: 11, y: 12 });
 
     rerender(
@@ -2229,8 +2229,8 @@ describe('Stage 7 Steel Age UI: Smithy Mythic Infusion, Barracks Mythic Refits, 
         onStartResearch={vi.fn()}
       />,
     );
-    fireEvent.click(screen.getByRole('button', { name: 'Clear Orchard' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm Clear' }));
+    fireEvent.click(screen.getByRole('button', { name: /Harvest Orchard/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm Harvest' }));
     expect(clearOrchardPlotAction).toHaveBeenCalledWith({ x: 13, y: 12 });
 
     rerender(

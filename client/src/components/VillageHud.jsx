@@ -157,10 +157,21 @@ export function VillageHeaderBar({
       : avgCondition >= 25
         ? 'border-amber-600/80 bg-amber-950/70 text-amber-200'
         : 'border-rose-600/80 bg-rose-950/80 text-rose-200';
+  const baseTempNorm =
+    selectedTile?.temperature ?? village.worldTileTemperature ?? spawnTile?.temperature ?? 0.5;
+  const tempOffsetC = village.climateModifiers?.tempOffsetC ?? 0;
   const meanAmbientTempC =
-    getAmbientTemperatureCelsius(selectedTile?.temperature ?? spawnTile?.temperature ?? 0.5, {
+    getAmbientTemperatureCelsius(baseTempNorm, { season: village.calendar?.season }) + tempOffsetC;
+  const dayTempC =
+    getAmbientTemperatureCelsius(baseTempNorm, {
       season: village.calendar?.season,
-    }) + (village.climateModifiers?.tempOffsetC ?? 0);
+      isDaylight: true,
+    }) + tempOffsetC;
+  const nightTempC =
+    getAmbientTemperatureCelsius(baseTempNorm, {
+      season: village.calendar?.season,
+      isDaylight: false,
+    }) + tempOffsetC;
   const dailyProdForFood = getVillageDailyProductionSummary({
     buildings: state.buildings,
     territory,
@@ -170,8 +181,12 @@ export function VillageHeaderBar({
     efficiencyPenalty: state.efficiencyPenalty ?? 0,
     animals: state.animals,
     ambientTempC: meanAmbientTempC,
+    dayTempC,
+    nightTempC,
+    isDaylightNow: village.calendar?.isDaylight ?? null,
     climateModifiers: village.climateModifiers ?? {},
     idleFishingBoats: village.idleFishingBoats ?? 0,
+    includeFarmAttachments: true,
   });
   const dailyFoodProduced = dailyProdForFood.reduce((sum, entry) => {
     const res = RESOURCES[entry.resourceId];
@@ -419,6 +434,7 @@ export function VillageSidebarPanels({ village, territory = null, selectedTile =
     ambientTempC: meanAmbientTempC,
     climateModifiers: village.climateModifiers ?? {},
     idleFishingBoats: village.idleFishingBoats ?? 0,
+    includeFarmAttachments: false,
   });
 
   return (

@@ -174,7 +174,9 @@ export default function HowToPlayModal({ isOpen, onClose }) {
                     (Iron Age, max 3, <strong>±10°C</strong> temp buffer), <strong>Orchards</strong>,{' '}
                     <strong>Animal Pens</strong>, and <strong>Apiaries</strong>. Output trickles into storage live
                     using daily mean temperature and pauses safely (0/day, no death) outside temp/moisture limits. Use{' '}
-                    <strong>Clear Field</strong> / <strong>Clear Orchard</strong> anytime (preserving N/P/K nutrients).{' '}
+                    <strong>Harvest Field / Orchard</strong> for a 1:1 crop or fruit collect that empties the plot
+                    (preserving N/P/K). Open the <strong>Farmstead</strong> to inspect combined and per-attachment daily
+                    output (Seed Vault removed).{' '}
                     <strong>Windmills</strong> &amp; <strong>Watermills</strong> run up to <strong>5</strong> parallel
                     recipe slots.
                   </p>

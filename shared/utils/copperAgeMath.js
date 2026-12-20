@@ -72,8 +72,11 @@ import {
   getFarmingDailyProductionStreams,
   getLockedBreedingParents,
   getTotalStablesBreedingSlots,
+  harvestCropPlot,
+  harvestOrchardPlot,
   plantCropPlot,
   plantOrchardPlot,
+  splitDaylightAndNightMs,
 } from './farmingAndBreedingMath.js';
 import {
   calculateMaxPopulation,
@@ -111,11 +114,14 @@ export {
   getLockedBreedingParents,
   getTileRemainingResources,
   getTotalStablesBreedingSlots,
+  harvestCropPlot,
+  harvestOrchardPlot,
   initializeAreaTileDeposits,
   initializeTileDeposit,
   plantCropPlot,
   plantOrchardPlot,
   resolveMinedOreResourceId,
+  splitDaylightAndNightMs,
 };
 
 /**
@@ -599,7 +605,9 @@ export function rollWildAnimalCapture({ unlockedTechs = [], eligibleSpecies = nu
         ? 0.45
         : unlocked.has('copper_spear')
           ? 0.35
-          : 0;
+          : unlocked.has('copper_age')
+            ? 0.25
+            : 0;
   if (captureChance <= 0 || typeof rng !== 'function' || rng() >= captureChance) {
     return { captured: false, animalId: null };
   }
@@ -803,7 +811,7 @@ export function resolveContinentExpedition({
       addLoot('meat', huntCount * (2 + Math.floor(rng() * 2)));
       addLoot('pelts', huntCount * (1 + Math.floor(rng() * 2)));
     }
-    if (caravans > 0 && hunters > 0 && rng() < 0.35) {
+    if (caravans > 0 && (hunters > 0 || soldiers > 0) && rng() < 0.35) {
       const animalIds = Object.keys(LIVESTOCK);
       capturedAnimal = animalIds[Math.floor(rng() * animalIds.length)];
     }
@@ -934,11 +942,6 @@ function computeBuildingStatsSnapshot(def, tier, level) {
     ? calculateTierLevelValue(def.productionTierBases, tier, clampedLevel, maxLv)
     : 0;
 
-  const seedVault =
-    def.id === 'farm' && def.storageTierBases
-      ? calculateTierLevelValue(def.storageTierBases, tier, clampedLevel, maxLv)
-      : 0;
-
   const maxAttachments = def.attachmentTierBases
     ? calculateTierLevelValue(def.attachmentTierBases, tier, clampedLevel, maxLv)
     : 0;
@@ -1002,7 +1005,6 @@ function computeBuildingStatsSnapshot(def, tier, level) {
     preservedStorage,
     waterCap,
     productionPerDay,
-    seedVault,
     maxAttachments,
     penCapacity,
     wallDefensePercent,
@@ -1084,7 +1086,6 @@ const PREVIEW_METRIC_SPECS = [
   { key: 'waterCap', label: 'Water Cap', unit: ' jars' },
   { key: 'productionPerDay', label: 'Base Output', unit: '/day' },
   { key: 'farmYieldPct', label: 'Yield Bonus', unit: '%' },
-  { key: 'seedVault', label: 'Seed Vault', unit: '' },
   { key: 'maxAttachments', label: 'Farm Attachments', unit: '' },
   { key: 'penCapacity', label: 'Animal Capacity', unit: '' },
   { key: 'transportCap', label: 'Transport Cap', unit: '' },
@@ -1200,8 +1201,12 @@ export function getVillageDailyProductionSummary({
   efficiencyPenalty = 0,
   animals = {},
   ambientTempC = 15,
+  dayTempC = null,
+  nightTempC = null,
+  isDaylightNow = null,
   climateModifiers = {},
   idleFishingBoats = 0,
+  includeFarmAttachments = true,
 }) {
   const map = new Map();
   const addEntry = (resourceId, name, ratePerDay, sourceLabel, remaining = null) => {
@@ -1237,17 +1242,22 @@ export function getVillageDailyProductionSummary({
       if (rem > 0) rem -= 1;
     }
   }
-  const farmingStreams = getFarmingDailyProductionStreams({
-    buildings,
-    territory,
-    tileDetails,
-    ambientTempC,
-    moistureOffset: climateModifiers?.moistureOffset ?? 0,
-    cropGrowthMult: climateModifiers?.cropGrowthMult ?? 1,
-  });
-  for (const fs of farmingStreams) {
-    if (fs.ratePerDay > 0) {
-      addEntry(fs.resourceId, fs.name, fs.ratePerDay, fs.buildingName);
+  if (includeFarmAttachments) {
+    const farmingStreams = getFarmingDailyProductionStreams({
+      buildings,
+      territory,
+      tileDetails,
+      ambientTempC,
+      dayTempC,
+      nightTempC,
+      isDaylightNow,
+      moistureOffset: climateModifiers?.moistureOffset ?? 0,
+      cropGrowthMult: climateModifiers?.cropGrowthMult ?? 1,
+    });
+    for (const fs of farmingStreams) {
+      if (fs.ratePerDay > 0) {
+        addEntry(fs.resourceId, fs.name, fs.ratePerDay, fs.buildingName);
+      }
     }
   }
 
@@ -1287,7 +1297,7 @@ export function getVillageDailyProductionSummary({
       if (!spec || qty <= 0) continue;
       const isMount = animalId === 'horse' || animalId === 'donkey';
       if (isMount && !hasStables) continue;
-      if (!isMount && !hasAnimalPen) continue;
+      if (!isMount && (!hasAnimalPen || !includeFarmAttachments)) continue;
       const sourceLabel = isMount ? 'Stables' : 'Animal Pen';
       if (spec.dailyManure > 0) {
         addEntry('manure', RESOURCES.manure?.name ?? 'Manure', qty * spec.dailyManure, sourceLabel);

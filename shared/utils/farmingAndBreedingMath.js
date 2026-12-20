@@ -13,7 +13,11 @@ import {
   WATER_BARREL_BALANCE,
 } from '../config/gameBalance.js';
 import { GRAIN_ITEM_IDS } from '../config/resources.js';
-import { HOURS_PER_INGAME_DAY, REAL_MS_PER_INGAME_DAY } from '../config/worldConstants.js';
+import {
+  HOURS_PER_INGAME_DAY,
+  REAL_MS_PER_INGAME_DAY,
+  REAL_MS_PER_INGAME_HOUR,
+} from '../config/worldConstants.js';
 import {
   calculateScaledActionHours,
   calculateStorageCapacity,
@@ -668,17 +672,88 @@ export function advanceCropFieldsAndOrchards({
  *   lowNutrient: boolean,
  * }>}
  */
+/**
+ * Splits a virtual-time interval `[startMs, endMs]` into exact `daylightMs` (`06:00–18:00`)
+ * and `nightMs` (`18:00–06:00`) durations in `O(1)` time, matching `getCalendarState`.
+ * Prevents login-timing exploits on borderline day/night crop temperatures.
+ *
+ * @param {number} startMs - Start timestamp in virtual ms.
+ * @param {number} endMs - End timestamp in virtual ms.
+ * @returns {{ daylightMs: number, nightMs: number }}
+ */
+export function splitDaylightAndNightMs(startMs, endMs) {
+  const safeStart = Math.max(0, Number(startMs) || 0);
+  const safeEnd = Math.max(safeStart, Number(endMs) || 0);
+  const total = safeEnd - safeStart;
+  if (total <= 0) return { daylightMs: 0, nightMs: 0 };
+
+  const dayMs = REAL_MS_PER_INGAME_DAY;
+  const dayStart = 6 * REAL_MS_PER_INGAME_HOUR;
+  const dayEnd = 18 * REAL_MS_PER_INGAME_HOUR;
+  const dayLen = dayEnd - dayStart;
+
+  const daylightPrefix = (t) => {
+    const fullDays = Math.floor(t / dayMs);
+    const rem = t - fullDays * dayMs;
+    const partial = Math.max(0, Math.min(rem, dayEnd) - dayStart);
+    return fullDays * dayLen + partial;
+  };
+
+  const daylightMs = Math.max(0, Math.min(total, daylightPrefix(safeEnd) - daylightPrefix(safeStart)));
+  return { daylightMs, nightMs: total - daylightMs };
+}
+
+/**
+ * Computes active daily production streams (`/day`) for Crop Fields, Greenhouses, Orchards,
+ * and Apiaries. When `dayTempC` and `nightTempC` are provided, evaluates both diurnal halves
+ * so borderline tiles accurately report `50%` daily rate (`activeFraction: 0.5`).
+ *
+ * @param {object} params
+ * @returns {Array<{
+ *   buildingKey: string,
+ *   buildingId: string,
+ *   buildingName: string,
+ *   resourceId: string,
+ *   name: string,
+ *   ratePerDay: number,
+ *   pausedByClimate: boolean,
+ *   lowNutrient: boolean,
+ *   dayActive: boolean,
+ *   nightActive: boolean,
+ *   activeFraction: number,
+ * }>}
+ */
 export function getFarmingDailyProductionStreams({
   buildings = [],
   territory = null,
   tileDetails = {},
   ambientTempC = 15,
+  dayTempC = null,
+  nightTempC = null,
+  isDaylightNow = null,
   moistureOffset = 0,
   cropGrowthMult = 1,
 }) {
   const streams = [];
   const size = territory?.size ?? 25;
   const climMult = Math.max(0.25, Number(cropGrowthMult) || 1);
+  const useDiurnal = Number.isFinite(dayTempC) && Number.isFinite(nightTempC);
+
+  const evalWindow = (minT, maxT, moistOk) => {
+    if (!moistOk) {
+      return { dayActive: false, nightActive: false, activeFraction: 0, pausedByClimate: true };
+    }
+    if (!useDiurnal) {
+      const ok = ambientTempC >= minT && ambientTempC <= maxT;
+      return { dayActive: ok, nightActive: ok, activeFraction: ok ? 1 : 0, pausedByClimate: !ok };
+    }
+    const dayActive = dayTempC >= minT && dayTempC <= maxT;
+    const nightActive = nightTempC >= minT && nightTempC <= maxT;
+    const activeFraction = (dayActive ? 0.5 : 0) + (nightActive ? 0.5 : 0);
+    const pausedByClimate =
+      isDaylightNow === null ? activeFraction === 0 : !(isDaylightNow ? dayActive : nightActive);
+    return { dayActive, nightActive, activeFraction, pausedByClimate };
+  };
 
   for (const bld of buildings ?? []) {
     if (bld.status && bld.status !== 'active') continue;
@@ -696,9 +771,9 @@ export function getFarmingDailyProductionStreams({
       const maxHives = def.beehivesByTier?.[bld.tier ?? def.tier ?? 2] ?? 1;
       const activeHives = Math.min(maxHives, Math.max(0, Math.floor(detail.apiaryHives ?? 0)));
       if (activeHives <= 0) continue;
-      const pausedByClimate = ambientTempC < FARMING_BALANCE.apiaryMinTempC;
+      const win = evalWindow(FARMING_BALANCE.apiaryMinTempC, Infinity, true);
       const lvMult = 1 + Math.max(0, (bld.level ?? 1) - 1) * FARMING_BALANCE.apiaryYieldLevelStep;
-      const rate = pausedByClimate ? 0 : Math.round(activeHives * lvMult * 100) / 100;
+      const rate = Math.round(activeHives * lvMult * win.activeFraction * 100) / 100;
       streams.push({
         buildingKey: key,
         buildingId: bld.buildingId,
@@ -706,8 +781,11 @@ export function getFarmingDailyProductionStreams({
         resourceId: 'honeycomb',
         name: RESOURCES.honeycomb?.name ?? 'Honeycomb',
         ratePerDay: rate,
-        pausedByClimate,
+        pausedByClimate: win.pausedByClimate,
         lowNutrient: false,
+        dayActive: win.dayActive,
+        nightActive: win.nightActive,
+        activeFraction: win.activeFraction,
       });
       continue;
     }
@@ -726,19 +804,15 @@ export function getFarmingDailyProductionStreams({
         : rawMoist;
       const minTemp = crop.minTempC - (isGreenhouse ? GREENHOUSE_BALANCE.tempBufferC : 0);
       const maxTemp = crop.maxTempC + (isGreenhouse ? GREENHOUSE_BALANCE.tempBufferC : 0);
-      const pausedByClimate =
-        ambientTempC < minTemp ||
-        ambientTempC > maxTemp ||
-        effMoist < (crop.minMoisture ?? 0) ||
-        effMoist > (crop.maxMoisture ?? 1);
+      const moistOk = effMoist >= (crop.minMoisture ?? 0) && effMoist <= (crop.maxMoisture ?? 1);
+      const win = evalWindow(minTemp, maxTemp, moistOk);
       const curNutrient = plot.nutrients[crop.nutrientType] ?? 0;
       const lowNutrient = curNutrient <= 0;
       const nutrientMult = lowNutrient ? FARMING_BALANCE.zeroNutrientYieldMult : 1;
       const levelMult = 1 + Math.max(0, (bld.level ?? 1) - 1) * FARMING_BALANCE.cropYieldLevelStep;
       const basePerSeed = crop.dailyYieldPerPlant ?? FARMING_BALANCE.cropDailyBaseYieldPerSeed;
-      const mainRate = pausedByClimate
-        ? 0
-        : Math.round(planted * basePerSeed * levelMult * nutrientMult * climMult * 100) / 100;
+      const mainRate =
+        Math.round(planted * basePerSeed * levelMult * nutrientMult * climMult * win.activeFraction * 100) / 100;
 
       streams.push({
         buildingKey: key,
@@ -747,13 +821,14 @@ export function getFarmingDailyProductionStreams({
         resourceId: crop.harvestItemId,
         name: RESOURCES[crop.harvestItemId]?.name ?? crop.harvestItemId,
         ratePerDay: mainRate,
-        pausedByClimate,
+        pausedByClimate: win.pausedByClimate,
         lowNutrient,
+        dayActive: win.dayActive,
+        nightActive: win.nightActive,
+        activeFraction: win.activeFraction,
       });
       if (crop.secondaryHarvestItemId && crop.secondaryYieldRatio > 0) {
-        const secRate = pausedByClimate
-          ? 0
-          : Math.round(mainRate * crop.secondaryYieldRatio * 100) / 100;
+        const secRate = Math.round(mainRate * crop.secondaryYieldRatio * 100) / 100;
         streams.push({
           buildingKey: key,
           buildingId: bld.buildingId,
@@ -761,8 +836,11 @@ export function getFarmingDailyProductionStreams({
           resourceId: crop.secondaryHarvestItemId,
           name: RESOURCES[crop.secondaryHarvestItemId]?.name ?? crop.secondaryHarvestItemId,
           ratePerDay: secRate,
-          pausedByClimate,
+          pausedByClimate: win.pausedByClimate,
           lowNutrient,
+          dayActive: win.dayActive,
+          nightActive: win.nightActive,
+          activeFraction: win.activeFraction,
         });
       }
       continue;
@@ -773,16 +851,11 @@ export function getFarmingDailyProductionStreams({
       const planted = Math.max(0, Math.floor(plot?.plantedSlots ?? plot?.survivingSlots ?? 0));
       if (!plot || planted <= 0) continue;
       const tree = ORCHARD_TREES[plot.treeId] ?? ORCHARD_TREES.apple_tree;
-      const pausedByClimate =
-        ambientTempC < tree.minTempC ||
-        ambientTempC > tree.maxTempC ||
-        rawMoist < (tree.minMoisture ?? 0) ||
-        rawMoist > (tree.maxMoisture ?? 1);
+      const moistOk = rawMoist >= (tree.minMoisture ?? 0) && rawMoist <= (tree.maxMoisture ?? 1);
+      const win = evalWindow(tree.minTempC, tree.maxTempC, moistOk);
       const levelMult = 1 + Math.max(0, (bld.level ?? 1) - 1) * FARMING_BALANCE.orchardYieldLevelStep;
       const basePerTree = tree.dailyYieldPerTree ?? FARMING_BALANCE.orchardDailyBaseYieldPerTree;
-      const fruitRate = pausedByClimate
-        ? 0
-        : Math.round(planted * basePerTree * levelMult * climMult * 100) / 100;
+      const fruitRate = Math.round(planted * basePerTree * levelMult * climMult * win.activeFraction * 100) / 100;
       streams.push({
         buildingKey: key,
         buildingId: bld.buildingId,
@@ -790,8 +863,11 @@ export function getFarmingDailyProductionStreams({
         resourceId: tree.outputItemId,
         name: RESOURCES[tree.outputItemId]?.name ?? tree.outputItemId,
         ratePerDay: fruitRate,
-        pausedByClimate,
+        pausedByClimate: win.pausedByClimate,
         lowNutrient: false,
+        dayActive: win.dayActive,
+        nightActive: win.nightActive,
+        activeFraction: win.activeFraction,
       });
     }
   }
@@ -801,9 +877,9 @@ export function getFarmingDailyProductionStreams({
 
 /**
  * Continuously advances Crop Fields, Greenhouses, Orchards, and Apiaries by `deltaVirtualMs`
- * using fractional `productionCarry` (matches extraction buildings so items trickle into storage
- * continuously instead of jumping only at midnight). Checks climate pauses against daily mean
- * `ambientTempC` and drains/regenerates N/P/K proportionally to `deltaDays`.
+ * using fractional `productionCarry`. When diurnal parameters (`dayTempC`, `nightTempC`,
+ * `daylightMs`, `nightMs`) are passed, credits production and drains active N/P/K separately
+ * across daylight vs night halves to eliminate login-timing exploits.
  *
  * @param {object} params
  * @returns {{
@@ -820,6 +896,11 @@ export function advanceContinuousFarming({
   inventory = {},
   productionCarry = {},
   ambientTempC = 15,
+  dayTempC = null,
+  nightTempC = null,
+  daylightMs = null,
+  nightMs = null,
+  isDaylightNow = null,
   moistureOffset = 0,
   cropGrowthMult = 1,
   dailyPotassiumBonus = 0,
@@ -830,6 +911,12 @@ export function advanceContinuousFarming({
     return { tileDetails, inventory, productionCarry, produced: {} };
   }
 
+  const useDiurnal =
+    Number.isFinite(dayTempC) &&
+    Number.isFinite(nightTempC) &&
+    Number.isFinite(daylightMs) &&
+    Number.isFinite(nightMs);
+
   const nextDetails = { ...tileDetails };
   const nextInventory = { ...inventory };
   const nextCarry = { ...(productionCarry ?? {}) };
@@ -839,9 +926,9 @@ export function advanceContinuousFarming({
   let usedStorage = calculateStorageUsed(nextInventory);
   const climMult = Math.max(0.25, Number(cropGrowthMult) || 1);
 
-  const creditWholeFromCarry = (carryKey, resId, ratePerDay) => {
-    if (!resId || ratePerDay <= 0) return;
-    const acc = (nextCarry[carryKey] ?? 0) + ratePerDay * deltaDays;
+  const creditWholeFromCarry = (carryKey, resId, ratePerDay, activeDays) => {
+    if (!resId || ratePerDay <= 0 || activeDays <= 0) return;
+    const acc = (nextCarry[carryKey] ?? 0) + ratePerDay * activeDays;
     const whole = Math.floor(acc + 1e-9);
     let deposited = 0;
     if (whole > 0) {
@@ -863,6 +950,23 @@ export function advanceContinuousFarming({
     }
   };
 
+  const evalDiurnalActive = (minT, maxT, moistOk) => {
+    if (!moistOk) {
+      return { dayOk: false, nightOk: false, activeDays: 0, pausedNow: true };
+    }
+    if (!useDiurnal) {
+      const ok = ambientTempC >= minT && ambientTempC <= maxT;
+      return { dayOk: ok, nightOk: ok, activeDays: ok ? deltaDays : 0, pausedNow: !ok };
+    }
+    const dayOk = dayTempC >= minT && dayTempC <= maxT;
+    const nightOk = nightTempC >= minT && nightTempC <= maxT;
+    const activeMs = (dayOk ? Math.max(0, daylightMs) : 0) + (nightOk ? Math.max(0, nightMs) : 0);
+    const activeDays = activeMs / REAL_MS_PER_INGAME_DAY;
+    const pausedNow =
+      isDaylightNow === null ? activeDays <= 0 : !(isDaylightNow ? dayOk : nightOk);
+    return { dayOk, nightOk, activeDays, pausedNow };
+  };
+
   for (const bld of buildings ?? []) {
     if (bld.status && bld.status !== 'active') continue;
     const key = `${bld.x},${bld.y}`;
@@ -878,11 +982,12 @@ export function advanceContinuousFarming({
       const detail = { ...(nextDetails[key] ?? {}) };
       const maxHives = def.beehivesByTier?.[bld.tier ?? def.tier ?? 2] ?? 1;
       const activeHives = Math.min(maxHives, Math.max(0, Math.floor(detail.apiaryHives ?? 0)));
-      if (activeHives <= 0 || ambientTempC < FARMING_BALANCE.apiaryMinTempC) {
-        continue;
+      if (activeHives <= 0) continue;
+      const win = evalDiurnalActive(FARMING_BALANCE.apiaryMinTempC, Infinity, true);
+      if (win.activeDays > 0) {
+        const lvMult = 1 + Math.max(0, (bld.level ?? 1) - 1) * FARMING_BALANCE.apiaryYieldLevelStep;
+        creditWholeFromCarry(`${key}:apiary:honeycomb`, 'honeycomb', activeHives * lvMult, win.activeDays);
       }
-      const lvMult = 1 + Math.max(0, (bld.level ?? 1) - 1) * FARMING_BALANCE.apiaryYieldLevelStep;
-      creditWholeFromCarry(`${key}:apiary:honeycomb`, 'honeycomb', activeHives * lvMult);
       nextDetails[key] = detail;
       continue;
     }
@@ -913,6 +1018,8 @@ export function advanceContinuousFarming({
         plot.status = 'empty';
         plot.pausedByClimate = false;
         plot.lowNutrient = false;
+        plot.dayActive = false;
+        plot.nightActive = false;
         plot.survivingSlots = 0;
         detail.cropPlot = plot;
         nextDetails[key] = detail;
@@ -924,43 +1031,41 @@ export function advanceContinuousFarming({
         : rawMoist;
       const minTemp = crop.minTempC - (isGreenhouse ? GREENHOUSE_BALANCE.tempBufferC : 0);
       const maxTemp = crop.maxTempC + (isGreenhouse ? GREENHOUSE_BALANCE.tempBufferC : 0);
-      const outOfTemp = ambientTempC < minTemp || ambientTempC > maxTemp;
-      const outOfMoist = effMoist < (crop.minMoisture ?? 0) || effMoist > (crop.maxMoisture ?? 1);
+      const moistOk = effMoist >= (crop.minMoisture ?? 0) && effMoist <= (crop.maxMoisture ?? 1);
+      const win = evalDiurnalActive(minTemp, maxTemp, moistOk);
 
-      if (outOfTemp || outOfMoist) {
-        plot.status = 'paused';
-        plot.pausedByClimate = true;
-        plot.survivingSlots = planted;
-        detail.cropPlot = plot;
-        nextDetails[key] = detail;
-        continue;
-      }
+      plot.dayActive = win.dayOk;
+      plot.nightActive = win.nightOk;
+      plot.pausedByClimate = win.pausedNow;
+      plot.status = win.pausedNow ? 'paused' : 'producing';
 
-      plot.pausedByClimate = false;
-      plot.status = 'producing';
-      const curNutrient = plot.nutrients[crop.nutrientType] ?? 0;
-      const lowNutrient = curNutrient <= 0;
-      plot.lowNutrient = lowNutrient;
-      const nutrientMult = lowNutrient ? FARMING_BALANCE.zeroNutrientYieldMult : 1;
-      const levelMult = 1 + Math.max(0, (bld.level ?? 1) - 1) * FARMING_BALANCE.cropYieldLevelStep;
-      const basePerSeed = crop.dailyYieldPerPlant ?? FARMING_BALANCE.cropDailyBaseYieldPerSeed;
-      const mainRate = planted * basePerSeed * levelMult * nutrientMult * climMult;
+      if (win.activeDays > 0) {
+        const curNutrient = plot.nutrients[crop.nutrientType] ?? 0;
+        const lowNutrient = curNutrient <= 0;
+        plot.lowNutrient = lowNutrient;
+        const nutrientMult = lowNutrient ? FARMING_BALANCE.zeroNutrientYieldMult : 1;
+        const levelMult = 1 + Math.max(0, (bld.level ?? 1) - 1) * FARMING_BALANCE.cropYieldLevelStep;
+        const basePerSeed = crop.dailyYieldPerPlant ?? FARMING_BALANCE.cropDailyBaseYieldPerSeed;
+        const mainRate = planted * basePerSeed * levelMult * nutrientMult * climMult;
 
-      creditWholeFromCarry(`${key}:crop:${crop.harvestItemId}`, crop.harvestItemId, mainRate);
-      if (crop.secondaryHarvestItemId && crop.secondaryYieldRatio > 0) {
-        creditWholeFromCarry(
-          `${key}:crop:${crop.secondaryHarvestItemId}`,
-          crop.secondaryHarvestItemId,
-          mainRate * crop.secondaryYieldRatio,
+        creditWholeFromCarry(`${key}:crop:${crop.harvestItemId}`, crop.harvestItemId, mainRate, win.activeDays);
+        if (crop.secondaryHarvestItemId && crop.secondaryYieldRatio > 0) {
+          creditWholeFromCarry(
+            `${key}:crop:${crop.secondaryHarvestItemId}`,
+            crop.secondaryHarvestItemId,
+            mainRate * crop.secondaryYieldRatio,
+            win.activeDays,
+          );
+        }
+
+        const drainFraction = Math.min(1, planted / Math.max(1, maxSlots));
+        const drain = FARMING_BALANCE.cropDailyNutrientDrain * drainFraction * win.activeDays;
+        plot.nutrients[crop.nutrientType] = Math.max(
+          0,
+          Math.round((curNutrient - drain) * 1000) / 1000,
         );
       }
 
-      const drainFraction = Math.min(1, planted / Math.max(1, maxSlots));
-      const drain = FARMING_BALANCE.cropDailyNutrientDrain * drainFraction * deltaDays;
-      plot.nutrients[crop.nutrientType] = Math.max(
-        0,
-        Math.round((curNutrient - drain) * 1000) / 1000,
-      );
       plot.survivingSlots = planted;
       detail.cropPlot = plot;
       nextDetails[key] = detail;
@@ -976,29 +1081,28 @@ export function advanceContinuousFarming({
       if (planted <= 0) {
         plot.status = 'empty';
         plot.pausedByClimate = false;
+        plot.dayActive = false;
+        plot.nightActive = false;
         plot.survivingSlots = 0;
         detail.orchardPlot = plot;
         nextDetails[key] = detail;
         continue;
       }
 
-      const outOfTemp = ambientTempC < tree.minTempC || ambientTempC > tree.maxTempC;
-      const outOfMoist = rawMoist < (tree.minMoisture ?? 0) || rawMoist > (tree.maxMoisture ?? 1);
-      if (outOfTemp || outOfMoist) {
-        plot.status = 'paused';
-        plot.pausedByClimate = true;
-        plot.survivingSlots = planted;
-        detail.orchardPlot = plot;
-        nextDetails[key] = detail;
-        continue;
+      const moistOk = rawMoist >= (tree.minMoisture ?? 0) && rawMoist <= (tree.maxMoisture ?? 1);
+      const win = evalDiurnalActive(tree.minTempC, tree.maxTempC, moistOk);
+      plot.dayActive = win.dayOk;
+      plot.nightActive = win.nightOk;
+      plot.pausedByClimate = win.pausedNow;
+      plot.status = win.pausedNow ? 'paused' : 'producing';
+
+      if (win.activeDays > 0) {
+        const levelMult = 1 + Math.max(0, (bld.level ?? 1) - 1) * FARMING_BALANCE.orchardYieldLevelStep;
+        const basePerTree = tree.dailyYieldPerTree ?? FARMING_BALANCE.orchardDailyBaseYieldPerTree;
+        const fruitRate = planted * basePerTree * levelMult * climMult;
+        creditWholeFromCarry(`${key}:orchard:${tree.outputItemId}`, tree.outputItemId, fruitRate, win.activeDays);
       }
 
-      plot.pausedByClimate = false;
-      plot.status = 'producing';
-      const levelMult = 1 + Math.max(0, (bld.level ?? 1) - 1) * FARMING_BALANCE.orchardYieldLevelStep;
-      const basePerTree = tree.dailyYieldPerTree ?? FARMING_BALANCE.orchardDailyBaseYieldPerTree;
-      const fruitRate = planted * basePerTree * levelMult * climMult;
-      creditWholeFromCarry(`${key}:orchard:${tree.outputItemId}`, tree.outputItemId, fruitRate);
       plot.survivingSlots = planted;
       detail.orchardPlot = plot;
       nextDetails[key] = detail;
@@ -1082,6 +1186,42 @@ export function clearCropPlot(plot) {
  */
 export function clearOrchardPlot() {
   return createEmptyOrchardPlot();
+}
+
+/**
+ * Harvests a Crop Field or Greenhouse 1:1 (`plantedSlots` units of `crop.harvestItemId`,
+ * zero bonus Straw or level multiplier) and empties the plot while preserving N/P/K nutrients.
+ *
+ * @param {object | null} plot - Current `cropPlot` state.
+ * @returns {{ plot: object, itemId: string | null, quantity: number }}
+ */
+export function harvestCropPlot(plot) {
+  const planted = Math.max(0, Math.floor(plot?.plantedSlots ?? plot?.survivingSlots ?? 0));
+  const crop = plot?.cropId ? CROPS[plot.cropId] : null;
+  const itemId = crop?.harvestItemId ?? null;
+  return {
+    plot: clearCropPlot(plot),
+    itemId: planted > 0 ? itemId : null,
+    quantity: itemId ? planted : 0,
+  };
+}
+
+/**
+ * Harvests an Orchard 1:1 (`plantedSlots` units of `tree.outputItemId` fruit, NOT saplings)
+ * and empties the grove for replanting.
+ *
+ * @param {object | null} plot - Current `orchardPlot` state.
+ * @returns {{ plot: object, itemId: string | null, quantity: number }}
+ */
+export function harvestOrchardPlot(plot) {
+  const planted = Math.max(0, Math.floor(plot?.plantedSlots ?? plot?.survivingSlots ?? 0));
+  const tree = plot?.treeId ? ORCHARD_TREES[plot.treeId] : null;
+  const itemId = tree?.outputItemId ?? null;
+  return {
+    plot: clearOrchardPlot(),
+    itemId: planted > 0 ? itemId : null,
+    quantity: itemId ? planted : 0,
+  };
 }
 
 /**
