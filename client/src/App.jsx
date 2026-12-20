@@ -156,7 +156,7 @@ function loadAbandonedTiers(abandonedCoords, getStorageKey) {
  */
 function createSettlementTransferCallbacks(getKeyFn) {
   return {
-    onSupportArrive: ({ id, fromX, fromY, toX, toY, units, unitTiers, unitMythicSteels }) => {
+    onSupportArrive: ({ id, fromX, fromY, toX, toY, units, unitTiers, unitGear, unitMythicSteels }) => {
       patchTerritoryStorage(getKeyFn(toX, toY), (parsed) => {
         const existing = Array.isArray(parsed.stationedSupport) ? parsed.stationedSupport : [];
         if (existing.some((s) => s.id === id)) return parsed;
@@ -164,7 +164,7 @@ function createSettlementTransferCallbacks(getKeyFn) {
           ...parsed,
           stationedSupport: [
             ...existing,
-            { id, fromX, fromY, units, unitTiers, unitMythicSteels },
+            { id, fromX, fromY, units, unitTiers, unitGear: unitGear ?? {}, unitMythicSteels },
           ],
           logs: [
             `Allied support garrison arrived from (${fromX}, ${fromY}).`,

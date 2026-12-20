@@ -667,7 +667,7 @@ describe('Stage 3B: Continent Full Page Toggle, Top-Right Sidebar & Team Action 
       efficiencyPenalty: 0,
       spawnKey: '10,10',
       inventory: {
-        bronze_ingot: 10,
+        bronze_ingot: 12,
         copper_ingot: 10,
         wood_logs: 50,
         planks: 10,
@@ -716,7 +716,7 @@ describe('Stage 3B: Continent Full Page Toggle, Top-Right Sidebar & Team Action 
       />,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: 'Refit → Bronze' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Refit → Bronze Spear + Bronze Armor' }));
     expect(onRefitUnitTier).toHaveBeenCalledWith('spearman');
 
     rerender(
@@ -1349,7 +1349,7 @@ describe('Stage 7 Steel Age UI: Smithy Mythic Infusion, Barracks Mythic Refits, 
       />,
     );
 
-    expect(screen.getByText('Steel Tier')).toBeInTheDocument();
+    expect(screen.getAllByText('Steel Greatsword · Steel Plate Armor · Steel Tower Shield').length).toBeGreaterThanOrEqual(1);
     const infuseBtn = screen.getByRole('button', { name: 'Black Steel (4 Ingots)' });
     fireEvent.click(infuseBtn);
     expect(onRefitUnitMythicSteel).toHaveBeenCalledWith('swordsman', 'black');
@@ -1660,8 +1660,8 @@ describe('Stage 7 Steel Age UI: Smithy Mythic Infusion, Barracks Mythic Refits, 
       />,
     );
 
-    expect(screen.getByText(/Atk\/Def: 12\/10/)).toBeInTheDocument();
-    expect(screen.getByText(/\(Base 8\/5 \+ Gear \+4\/\+5\)/)).toBeInTheDocument();
+    expect(screen.getByText(/Atk\/Def: 12\/9/)).toBeInTheDocument();
+    expect(screen.getByText(/\(Base 8\/5 \+ Gear \+4\/\+4\)/)).toBeInTheDocument();
 
     const smithyT2 = {
       instanceId: 'sm-2',
@@ -1706,7 +1706,7 @@ describe('Stage 7 Steel Age UI: Smithy Mythic Infusion, Barracks Mythic Refits, 
       />,
     );
 
-    expect(screen.getByText('+4 Atk +6 Def')).toBeInTheDocument();
+    expect(screen.getAllByText('+4 Atk').length).toBeGreaterThanOrEqual(1);
   });
 
   it('supports Sandbox Test Mode (free & instant crafts/units/buildings) and keeps tile deposits when demolishing', () => {

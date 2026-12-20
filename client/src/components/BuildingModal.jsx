@@ -40,6 +40,7 @@ import {
   getUnitTrainingCost,
   groupBuildingRecipesByOutput,
   isTechTriggerSatisfied,
+  resolveActiveUnitGear,
 } from '@obelisk/shared';
 import CopperAgeBuildingPanels from './CopperAgeBuildingPanels.jsx';
 import CostInline from './CostInline.jsx';
@@ -528,10 +529,21 @@ export default function BuildingModal({
                         const u = UNITS[unitId];
                         const curCount = state.units[unitId] ?? 0;
                         const curUnitTier = state.unitTiers?.[unitId] ?? u.tier;
+                        const activeGear = u.gearSlots
+                          ? resolveActiveUnitGear({
+                              unitId,
+                              unlockedTechs: state.unlockedTechs,
+                              equippedGear: state.unitGear?.[unitId] ?? null,
+                              unitCount: curCount,
+                              legacyTier: curUnitTier,
+                            })
+                          : null;
                         const unitCost = getUnitTrainingCost(
                           unitId,
                           state.unlockedTechs,
                           state.unitTiers,
+                          activeGear ? { ...(state.unitGear ?? {}), [unitId]: activeGear } : null,
+                          activeGear ? { ...(state.units ?? {}), [unitId]: 1 } : null,
                         );
                         const canAffordUnit =
                           isTestMode ||
@@ -546,40 +558,53 @@ export default function BuildingModal({
                         );
                         const techsOk = missingTechs.length === 0;
                         const refitRule =
-                          u.upgradeTechs?.length > 0 && curCount > 0
+                          u.gearSlots && curCount > 0
                             ? getUnitRefitRule({
                                 unitId,
                                 currentCount: curCount,
+                                equippedGear: activeGear,
                                 currentUnitTier: curUnitTier,
                                 unlockedTechs: state.unlockedTechs,
                                 inventory: state.inventory,
                               })
                             : null;
                         const showRefitRow =
-                          refitRule && refitRule.targetTier > curUnitTier && refitUnitFn;
+                          Boolean(refitRule && refitRule.hasUpgrade && refitUnitFn);
                         const curMythicSteel = state.unitMythicSteels?.[unitId] ?? null;
-                        const combatStats = getUnitCombatStats(unitId, curUnitTier, curMythicSteel);
+                        const combatStats = getUnitCombatStats(unitId, activeGear ?? curUnitTier, curMythicSteel);
+                        const effectiveTier = combatStats.effectiveTier ?? curUnitTier;
                         const mythicRefitRules =
-                          curCount > 0 && curUnitTier >= 5 && u.attack > 0
+                          curCount > 0 && effectiveTier >= 5 && u.attack > 0
                             ? getUnitMythicRefitRules({
                                 unitId,
                                 currentCount: curCount,
-                                currentUnitTier: curUnitTier,
+                                currentUnitTier: effectiveTier,
                                 currentMythicSteel: curMythicSteel,
                                 unlockedTechs: state.unlockedTechs,
                                 inventory: state.inventory,
                               })
                             : [];
+                        const equippedGearLabel = u.gearSlots
+                          ? [
+                              combatStats.weaponName,
+                              combatStats.armorName ?? 'No Armor',
+                              u.gearSlots.shield ? combatStats.shieldName : null,
+                            ]
+                              .filter(Boolean)
+                              .join(' · ')
+                          : null;
                         const tierBadgeLabel =
-                          curUnitTier >= 5
+                          effectiveTier >= 5
                             ? unitId === 'archer'
                               ? 'Crossbow Tier'
                               : 'Steel Tier'
-                            : curUnitTier === 4
+                            : effectiveTier === 4
                               ? 'Iron Tier'
-                              : curUnitTier === 3
+                              : effectiveTier === 3
                                 ? 'Bronze Tier'
-                                : 'Copper Tier';
+                                : effectiveTier === 2
+                                  ? 'Copper Tier'
+                                  : 'Stone Tier';
                         const isTransportUnit = unitId === 'caravan' || unitId === 'wagon';
                         const transportCap = calculateMarketTransportCap(state.buildings);
                         const transportUsed = getActiveTransportUnitCount(state.units, state.tasks);
@@ -626,19 +651,19 @@ export default function BuildingModal({
                                     </span>{' '}
                                     free)
                                   </span>
-                                  {u.upgradeTechs?.length > 0 && (
+                                  {u.gearSlots && (
                                     <span
                                       className={`rounded px-1.5 py-0.5 text-[10px] ${
-                                        curUnitTier >= 5
+                                        effectiveTier >= 5
                                           ? 'bg-emerald-500/20 text-emerald-300'
-                                          : curUnitTier >= 4
+                                          : effectiveTier >= 4
                                             ? 'bg-cyan-500/20 text-cyan-300'
-                                            : curUnitTier === 3
+                                            : effectiveTier === 3
                                               ? 'bg-amber-500/20 text-amber-300'
                                               : 'bg-slate-800 text-slate-400'
                                       }`}
                                     >
-                                      {tierBadgeLabel}
+                                      {equippedGearLabel || tierBadgeLabel}
                                     </span>
                                   )}
                                   {curMythicSteel && MYTHIC_STEEL_SPECS[curMythicSteel] && (
@@ -752,7 +777,7 @@ export default function BuildingModal({
                             {showRefitRow && (
                               <div className="flex items-center justify-between gap-2 border-t border-slate-800 pt-1.5 text-[11px]">
                                 <div className="text-amber-200">
-                                  Refit {curCount} to {refitRule.targetLabel}:{' '}
+                                  Refit {curCount} → {refitRule.targetLabel}:{' '}
                                   {refitRule.missingTechs.length > 0 ? (
                                     <span className="text-rose-400">
                                       Requires {refitRule.missingTechs.map((t) => TECHNOLOGIES[t]?.name ?? t).join(', ')}
@@ -766,14 +791,14 @@ export default function BuildingModal({
                                   disabled={
                                     isAbandoned ||
                                     !(isTestMode
-                                      ? refitRule.missingTechs.length === 0 && curCount > 0
+                                      ? refitRule.hasUpgrade && curCount > 0
                                       : refitRule.allowed)
                                   }
                                   onClick={() => refitUnitFn(unitId)}
                                   className={`rounded px-2 py-0.5 font-semibold ${
                                     !isAbandoned &&
                                     (isTestMode
-                                      ? refitRule.missingTechs.length === 0 && curCount > 0
+                                      ? refitRule.hasUpgrade && curCount > 0
                                       : refitRule.allowed)
                                       ? 'bg-amber-500 text-slate-950 hover:bg-amber-400'
                                       : 'cursor-not-allowed bg-slate-800 text-slate-500'

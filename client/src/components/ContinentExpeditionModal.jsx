@@ -174,6 +174,7 @@ export default function ContinentExpeditionModal({
         depthId,
         units: unitSelection,
         unitTiers: state.unitTiers ?? {},
+        unitGear: state.unitGear ?? {},
         unitMythicSteels,
         storedFood,
         water: state.water ?? 0,
@@ -235,6 +236,7 @@ export default function ContinentExpeditionModal({
         units: unitSelection,
         abandonedMainTier,
         unitTiers: state.unitTiers ?? {},
+        unitGear: state.unitGear ?? {},
         storedFood,
         water: state.water ?? 0,
         nowMs: state.virtualTimeMs,
@@ -501,6 +503,7 @@ export default function ContinentExpeditionModal({
                 count={avail}
                 selectedCount={val}
                 tier={state.unitTiers?.[role.id] ?? 1}
+                gear={state.unitGear?.[role.id] ?? null}
                 mythicSteel={unitMythicSteels[role.id] ?? null}
                 unlockedTechs={state.unlockedTechs ?? []}
                 active={activeUnitId === role.id}

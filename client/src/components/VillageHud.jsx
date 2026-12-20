@@ -498,6 +498,7 @@ export function VillageSidebarPanels({ village, territory = null, selectedTile =
                   count={totalCount}
                   freeCount={freeCount}
                   tier={state.unitTiers?.[unitId] ?? 1}
+                  gear={state.unitGear?.[unitId] ?? null}
                   mythicSteel={state.unitMythicSteels?.[unitId] ?? null}
                   unlockedTechs={state.unlockedTechs ?? []}
                   compact

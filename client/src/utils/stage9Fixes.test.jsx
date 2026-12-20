@@ -879,4 +879,21 @@ describe('Stage 9 Fixes — Per-User Persistence, Wipe Seed, Balance & UI', () =
     expect(screen.getByText(/All-Species Breeding \(\+1 slot\/Tier: 1–4/)).toBeInTheDocument();
     expect(screen.getByText('Total Manure: +3/d (counted in Farmstead)')).toBeInTheDocument();
   });
+
+  it('renders real UnitCard combat stats and Weapon/Armor/Shield labels under Option A + A2', () => {
+    render(
+      <UnitCard
+        unitId="spearman"
+        count={4}
+        freeCount={4}
+        gear={{ weapon: 'bronze_spear', shield: null, armor: 'leather_armor' }}
+        unlockedTechs={['copper_age', 'bronze_spear', 'leather_armor']}
+      />,
+    );
+    expect(screen.getByText('T3')).toBeInTheDocument();
+    expect(screen.getByText('14 (6+8)')).toBeInTheDocument();
+    expect(screen.getByText('16 (10+6)')).toBeInTheDocument();
+    expect(screen.getByText('Weapon: Bronze Spear')).toBeInTheDocument();
+    expect(screen.getByText('Armor: Leather Armor')).toBeInTheDocument();
+  });
 });

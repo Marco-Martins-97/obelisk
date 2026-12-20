@@ -45,6 +45,11 @@ import {
   isOffsetInTileMask,
 } from './tileMasks.js';
 import {
+  deriveUnitGearFromTier,
+  getUnitGearCombatBreakdown,
+  getUnitGearRefitRule,
+} from './unitGearMath.js';
+import {
   advanceContinuousProduction,
   getBuildingDailyProduction,
   getExtractionAoeTiles,
@@ -1581,7 +1586,7 @@ export function slaughterLivestock({
  *   equipmentIds: string[],
  * }} Resolved combat breakdown.
  */
-export function getUnitCombatStats(unitId, unitTier, mythicSteel = null) {
+export function getUnitCombatStats(unitId, unitTierOrGear, mythicSteel = null) {
   const def = UNITS[unitId];
   if (!def) {
     return {
@@ -1591,53 +1596,34 @@ export function getUnitCombatStats(unitId, unitTier, mythicSteel = null) {
       baseDefense: 0,
       gearAttack: 0,
       gearDefense: 0,
+      weaponAttack: 0,
+      armorDefense: 0,
+      shieldDefense: 0,
+      weaponId: null,
+      shieldId: null,
+      armorId: null,
+      weaponName: null,
+      shieldName: null,
+      armorName: null,
       equipmentIds: [],
+      effectiveTier: 1,
     };
   }
-  const tier = Number(unitTier ?? def.tier) || def.tier;
+
+  if (def.gearSlots) {
+    const gear =
+      unitTierOrGear && typeof unitTierOrGear === 'object'
+        ? unitTierOrGear
+        : deriveUnitGearFromTier(unitId, Number(unitTierOrGear ?? def.tier) || def.tier);
+    return getUnitGearCombatBreakdown(unitId, gear, mythicSteel);
+  }
+
+  const tier = Number(unitTierOrGear ?? def.tier) || def.tier;
   const baseAttack = def.baseAttack ?? def.attack ?? 0;
   const baseDefense = def.baseDefense ?? def.defense ?? 0;
 
-  let equipmentIds = [];
-  if (def.equipmentByTier) {
-    const availTiers = Object.keys(def.equipmentByTier)
-      .map(Number)
-      .filter((t) => Number.isFinite(t) && t <= tier)
-      .sort((a, b) => b - a);
-    const chosenTier = availTiers[0] ?? Object.keys(def.equipmentByTier).map(Number).sort((a, b) => a - b)[0];
-    equipmentIds = [...(def.equipmentByTier[chosenTier] ?? [])];
-  }
-
-  let gearAttack = 0;
-  let gearDefense = 0;
-  if (equipmentIds.length > 0) {
-    for (const techId of equipmentIds) {
-      const stats = TECHNOLOGIES[techId]?.combatStats;
-      if (stats) {
-        gearAttack += stats.attackBonus ?? 0;
-        gearDefense += stats.defenseBonus ?? 0;
-      }
-    }
-  } else {
-    let fallbackAttack = def.attack ?? baseAttack;
-    let fallbackDefense = def.defense ?? baseDefense;
-    if (tier >= 5) {
-      fallbackAttack = def.tier5Attack ?? def.tier4Attack ?? fallbackAttack;
-      fallbackDefense = def.tier5Defense ?? def.tier4Defense ?? fallbackDefense;
-    } else if (tier >= 4) {
-      fallbackAttack = def.tier4Attack ?? def.tier3Attack ?? fallbackAttack;
-      fallbackDefense = def.tier4Defense ?? def.tier3Defense ?? fallbackDefense;
-    } else if (tier >= 3) {
-      fallbackAttack = def.tier3Attack ?? fallbackAttack;
-      fallbackDefense = def.tier3Defense ?? fallbackDefense;
-    }
-    gearAttack = Math.max(0, fallbackAttack - baseAttack);
-    gearDefense = Math.max(0, fallbackDefense - baseDefense);
-  }
-
-  let attack = baseAttack + gearAttack;
-  let defense = baseDefense + gearDefense;
-
+  let attack = baseAttack;
+  let defense = baseDefense;
   const spec = tier >= 5 && mythicSteel ? MYTHIC_STEEL_SPECS[mythicSteel] : null;
   if (spec) {
     attack = Math.round(attack * spec.attackMult);
@@ -1648,9 +1634,19 @@ export function getUnitCombatStats(unitId, unitTier, mythicSteel = null) {
     defense,
     baseAttack,
     baseDefense,
-    gearAttack,
-    gearDefense,
-    equipmentIds,
+    gearAttack: 0,
+    gearDefense: 0,
+    weaponAttack: 0,
+    armorDefense: 0,
+    shieldDefense: 0,
+    weaponId: null,
+    shieldId: null,
+    armorId: null,
+    weaponName: null,
+    shieldName: null,
+    armorName: null,
+    equipmentIds: [],
+    effectiveTier: tier,
   };
 }
 
@@ -1673,14 +1669,29 @@ export function getUnitCombatStats(unitId, unitTier, mythicSteel = null) {
 export function getUnitRefitRule({
   unitId,
   currentCount = 0,
+  equippedGear = null,
   currentUnitTier = 2,
   unlockedTechs = [],
   inventory = {},
 }) {
   const def = UNITS[unitId];
+  if (def?.gearSlots) {
+    return getUnitGearRefitRule({
+      unitId,
+      currentCount,
+      equippedGear,
+      currentUnitTier,
+      unlockedTechs,
+      inventory,
+    });
+  }
   if (!def || (!def.upgradeTechs?.length && !def.tier5UpgradeTechs?.length)) {
     return {
       allowed: false,
+      hasUpgrade: false,
+      upgradedSlots: [],
+      currentGear: null,
+      targetGear: null,
       targetTier: currentUnitTier,
       targetLabel: 'Base',
       unitCount: 0,
@@ -2330,6 +2341,7 @@ export function calculateConquerAbandonedPlan({
   units = {},
   abandonedMainTier = 2,
   unitTiers = {},
+  unitGear = {},
   storedFood = 0,
   water = 0,
   nowMs = 0,
@@ -2342,7 +2354,7 @@ export function calculateConquerAbandonedPlan({
   const combatAttack = combatUnitIds.reduce((sum, id) => {
     const qty = Math.max(0, Math.floor(units[id] ?? 0));
     if (qty <= 0) return sum;
-    return sum + qty * getUnitCombatStats(id, unitTiers?.[id] ?? UNITS[id]?.tier).attack;
+    return sum + qty * getUnitCombatStats(id, unitGear?.[id] ?? unitTiers?.[id] ?? UNITS[id]?.tier).attack;
   }, 0);
 
   if ((units.knight ?? 0) < 1) {
@@ -2454,6 +2466,7 @@ export function calculateObeliskExpeditionPlan({
   depthId = 'outer_ring',
   units = {},
   unitTiers = {},
+  unitGear = {},
   unitMythicSteels = {},
   storedFood = 0,
   water = 0,
@@ -2475,7 +2488,11 @@ export function calculateObeliskExpeditionPlan({
   for (const id of COMBAT_UNIT_IDS) {
     const qty = Math.max(0, Math.floor(units[id] ?? 0));
     if (qty <= 0) continue;
-    const stats = getUnitCombatStats(id, unitTiers?.[id] ?? UNITS[id]?.tier, unitMythicSteels?.[id] ?? null);
+    const stats = getUnitCombatStats(
+      id,
+      unitGear?.[id] ?? unitTiers?.[id] ?? UNITS[id]?.tier,
+      unitMythicSteels?.[id] ?? null,
+    );
     combatAttack += qty * stats.attack;
     combatDefense += qty * stats.defense;
   }
@@ -2525,6 +2542,7 @@ export function resolveObeliskExpedition({
   depthId = 'outer_ring',
   units = {},
   unitTiers = {},
+  unitGear = {},
   unitMythicSteels = {},
   unlockedTechs = [],
   unlockedBlueprints = [],
@@ -2541,7 +2559,11 @@ export function resolveObeliskExpedition({
   for (const id of COMBAT_UNIT_IDS) {
     const qty = Math.max(0, Math.floor(units[id] ?? 0));
     if (qty <= 0) continue;
-    const stats = getUnitCombatStats(id, unitTiers?.[id] ?? UNITS[id]?.tier, unitMythicSteels?.[id] ?? null);
+    const stats = getUnitCombatStats(
+      id,
+      unitGear?.[id] ?? unitTiers?.[id] ?? UNITS[id]?.tier,
+      unitMythicSteels?.[id] ?? null,
+    );
     combatAttack += qty * stats.attack;
     combatDefense += qty * stats.defense;
   }

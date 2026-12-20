@@ -51,7 +51,30 @@ export function createUnit(config) {
     trainingTimeHours,
     carryCapacity,
     requiredAnimal: Object.freeze({ ...(config.requiredAnimal ?? {}) }),
+    baseTrainingCost: Object.freeze({ ...(config.baseTrainingCost ?? {}) }),
     trainingCost: Object.freeze({ ...(config.trainingCost ?? {}) }),
+    gearSlots: config.gearSlots
+      ? Object.freeze(
+          Object.fromEntries(
+            ['weapon', 'shield', 'armor'].map((slot) => {
+              const spec = config.gearSlots[slot];
+              if (!spec) return [slot, null];
+              return [
+                slot,
+                Object.freeze({
+                  track: Object.freeze([...(spec.track ?? [])]),
+                  fallback: spec.fallback
+                    ? Object.freeze({
+                        ...spec.fallback,
+                        cost: Object.freeze({ ...(spec.fallback.cost ?? {}) }),
+                      })
+                    : null,
+                }),
+              ];
+            }),
+          ),
+        )
+      : null,
     requiredTechs: Object.freeze([...(config.requiredTechs ?? [])]),
     upgradeTechs: Object.freeze([...(config.upgradeTechs ?? [])]),
     tier3TrainingCost: config.tier3TrainingCost
@@ -218,6 +241,23 @@ export const UNITS = Object.freeze({
     tier5RefitDeltaCost: { steel_ingot: 4, wool: 1 },
     baseAttack: 6,
     baseDefense: 10,
+    baseTrainingCost: {},
+    gearSlots: {
+      weapon: {
+        track: ['copper_spear', 'bronze_spear', 'iron_spear', 'steel_spear'],
+        fallback: {
+          name: 'Stone Spear',
+          tier: 1,
+          attackBonus: 2,
+          cost: { small_stones: 2, sticks: 3 },
+        },
+      },
+      shield: null,
+      armor: {
+        track: ['leather_armor', 'bronze_armor', 'iron_armor', 'steel_armor'],
+        fallback: null,
+      },
+    },
     equipmentByTier: {
       2: ['copper_spear'],
       3: ['bronze_spear', 'bronze_armor'],
@@ -260,6 +300,21 @@ export const UNITS = Object.freeze({
     tier5RefitDeltaCost: { steel_ingot: 5, wool: 1 },
     baseAttack: 8,
     baseDefense: 5,
+    baseTrainingCost: {},
+    gearSlots: {
+      weapon: {
+        track: ['copper_sword', 'bronze_sword', 'iron_sword', 'steel_sword'],
+        fallback: null,
+      },
+      shield: {
+        track: ['wood_shield', 'bronze_shield', 'iron_shield', 'steel_shield'],
+        fallback: null,
+      },
+      armor: {
+        track: ['leather_armor', 'bronze_armor', 'iron_armor', 'steel_armor'],
+        fallback: null,
+      },
+    },
     equipmentByTier: {
       2: ['copper_sword', 'wood_shield'],
       3: ['bronze_sword', 'bronze_shield', 'bronze_armor'],
@@ -302,11 +357,23 @@ export const UNITS = Object.freeze({
     tier5RefitDeltaCost: { planks: 2, rope: 2, iron_ingot: 3 },
     baseAttack: 6,
     baseDefense: 6,
+    baseTrainingCost: {},
+    gearSlots: {
+      weapon: {
+        track: ['wood_bow', 'composite_bow', 'longbow', 'crossbow'],
+        fallback: null,
+      },
+      shield: null,
+      armor: {
+        track: ['leather_armor', 'bronze_armor', 'iron_armor', 'steel_armor'],
+        fallback: null,
+      },
+    },
     equipmentByTier: {
       2: ['wood_bow'],
       3: ['composite_bow', 'leather_armor'],
       4: ['longbow', 'iron_armor'],
-      5: ['crossbow', 'iron_armor'],
+      5: ['crossbow', 'steel_armor'],
     },
     attack: 10,
     defense: 6,
@@ -345,6 +412,18 @@ export const UNITS = Object.freeze({
     tier5RefitDeltaCost: { steel_ingot: 5, leather: 1 },
     baseAttack: 12,
     baseDefense: 11,
+    baseTrainingCost: { leather: 2, wool: 1 },
+    gearSlots: {
+      weapon: {
+        track: ['copper_sword', 'bronze_sword', 'iron_sword', 'steel_sword'],
+        fallback: null,
+      },
+      shield: null,
+      armor: {
+        track: ['leather_armor', 'bronze_armor', 'iron_armor', 'steel_armor'],
+        fallback: null,
+      },
+    },
     equipmentByTier: {
       2: ['copper_sword'],
       3: ['bronze_sword', 'bronze_armor'],
@@ -382,6 +461,21 @@ export const UNITS = Object.freeze({
     tier5RefitDeltaCost: { steel_ingot: 5, leather: 1, wool: 1 },
     baseAttack: 19,
     baseDefense: 10,
+    baseTrainingCost: { leather: 2, wool: 1 },
+    gearSlots: {
+      weapon: {
+        track: ['copper_sword', 'bronze_sword', 'iron_sword', 'steel_sword'],
+        fallback: null,
+      },
+      shield: {
+        track: ['wood_shield', 'bronze_shield', 'iron_shield', 'steel_shield'],
+        fallback: null,
+      },
+      armor: {
+        track: ['leather_armor', 'bronze_armor', 'iron_armor', 'steel_armor'],
+        fallback: null,
+      },
+    },
     equipmentByTier: {
       4: ['iron_sword', 'iron_shield', 'iron_armor'],
       5: ['steel_sword', 'steel_shield', 'steel_armor'],

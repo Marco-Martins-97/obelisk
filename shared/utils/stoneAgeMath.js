@@ -36,6 +36,11 @@ import {
 import { ORES } from '../config/worldGeology.js';
 import { createPrng, hashSeed } from '../generators/prng.js';
 import { TERRITORY_FOREST_THRESHOLD } from '../generators/territoryGenerator.js';
+import {
+  deriveUnitGearFromTier,
+  getBestUnlockedUnitGear,
+  getUnitGearTrainingCost,
+} from './unitGearMath.js';
 
 /** Seasonal temperature shifts in °C relative to tile baseline climate. */
 export const SEASON_TEMP_OFFSET_C = Object.freeze({
@@ -777,15 +782,24 @@ export function calculateWaterCapacity(buildings) {
 
 /**
  * Resolves unit training resource cost dynamically (`gatherer`/`builder` remain free to avoid
- * soft-locks; `hunter` adds `1 Small Stone` once `stone_tools` is unlocked; Barracks divisions
- * use `tier3TrainingCost` once refitted/unlocked at Bronze tier).
+ * Returns the resource training cost for a unit given unlocked technologies and gear state.
+ * Combat units with independent `gearSlots` dynamically sum `baseTrainingCost` + active
+ * weapon, shield, and armor material costs (Option A + A2).
  *
  * @param {string} unitId
  * @param {string[] | Set<string>} [unlockedTechs=[]]
- * @param {Record<string, number>} [unitTiers={}] - Active unit equipment tiers keyed by unitId.
+ * @param {Record<string, number>} [unitTiers={}] - Legacy active unit equipment tiers keyed by unitId.
+ * @param {Record<string, object> | null} [unitGear=null] - Per-unit `{ weapon, shield, armor }` gear state.
+ * @param {Record<string, number> | null} [units=null] - Current owned unit counts keyed by unitId.
  * @returns {Record<string, number>} Resource requirements keyed by resourceId.
  */
-export function getUnitTrainingCost(unitId, unlockedTechs = [], unitTiers = {}) {
+export function getUnitTrainingCost(
+  unitId,
+  unlockedTechs = [],
+  unitTiers = {},
+  unitGear = null,
+  units = null,
+) {
   const def = UNITS[unitId];
   if (!def) return {};
   const unlocked = unlockedTechs instanceof Set ? unlockedTechs : new Set(unlockedTechs);
@@ -796,26 +810,18 @@ export function getUnitTrainingCost(unitId, unlockedTechs = [], unitTiers = {}) 
       : { sticks: 2 };
   }
 
-  const explicitTier = unitTiers?.[unitId];
-  if (def.tier5TrainingCost && def.tier5UpgradeTechs?.length > 0) {
-    const hasT5Upgrades = def.tier5UpgradeTechs.every((t) => unlocked.has(t));
-    if (explicitTier >= 5 || (explicitTier === undefined && hasT5Upgrades)) {
-      return def.tier5TrainingCost;
+  if (def.gearSlots) {
+    let gear;
+    if (unitGear && unitGear[unitId] && (units?.[unitId] ?? 1) > 0) {
+      gear = unitGear[unitId];
+    } else if (units && (units[unitId] ?? 0) === 0) {
+      gear = getBestUnlockedUnitGear(unitId, unlocked);
+    } else if (unitTiers && unitTiers[unitId] !== undefined && !unitGear) {
+      gear = deriveUnitGearFromTier(unitId, unitTiers[unitId]);
+    } else {
+      gear = getBestUnlockedUnitGear(unitId, unlocked);
     }
-  }
-
-  if (def.tier4TrainingCost && def.tier4UpgradeTechs?.length > 0) {
-    const hasT4Upgrades = def.tier4UpgradeTechs.every((t) => unlocked.has(t));
-    if (explicitTier >= 4 || (explicitTier === undefined && hasT4Upgrades)) {
-      return def.tier4TrainingCost;
-    }
-  }
-
-  if (def.tier3TrainingCost && def.upgradeTechs?.length > 0) {
-    const hasAllUpgrades = def.upgradeTechs.every((t) => unlocked.has(t));
-    if (explicitTier >= 3 || (explicitTier === undefined && hasAllUpgrades)) {
-      return def.tier3TrainingCost;
-    }
+    return getUnitGearTrainingCost(unitId, gear);
   }
 
   return def.trainingCost ?? {};

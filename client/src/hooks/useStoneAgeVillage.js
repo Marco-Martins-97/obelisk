@@ -78,7 +78,9 @@ import {
   createInitialTerritoryFog,
   createPrng,
   createSandboxClimateEvent,
+  deriveUnitGearFromTier,
   fertilizeCropPlot,
+  getGearEffectiveTier,
   getAcademyBlueprintOptions,
   getActiveClimateEvents,
   getActivePortVesselCount,
@@ -108,6 +110,7 @@ import {
   plantCropPlot,
   plantOrchardPlot,
   resolveAcademyBlueprintUnlock,
+  resolveActiveUnitGear,
   resolveContinentExpedition,
   resolveObeliskExpedition,
   resolveTeamActionYield,
@@ -659,6 +662,7 @@ export function createInitialVillageState({
     isCapital: false,
     units: { ...DEFAULT_UNIT_COUNTS },
     unitTiers: { ...DEFAULT_UNIT_TIERS },
+    unitGear: {},
     activeMythicSteel: null,
     unitMythicSteels: {},
     deployedSupport: [],
@@ -1086,6 +1090,7 @@ function advanceVillageSimulation(
             toY: task.toY,
             units: { ...(task.units ?? {}) },
             unitTiers: { ...(prev.unitTiers ?? DEFAULT_UNIT_TIERS) },
+            unitGear: { ...(prev.unitGear ?? {}) },
             unitMythicSteels: { ...unitMythicSteels },
           },
         ];
@@ -1097,6 +1102,7 @@ function advanceVillageSimulation(
           toY: task.toY,
           units: task.units ?? {},
           unitTiers: prev.unitTiers ?? DEFAULT_UNIT_TIERS,
+          unitGear: prev.unitGear ?? {},
           unitMythicSteels,
         });
         newLogs.push(`Support garrison arrived and stationed at (${task.toX}, ${task.toY}).`);
@@ -1146,6 +1152,7 @@ function advanceVillageSimulation(
           depthId: task.obeliskDepth ?? 'outer_ring',
           units: task.units,
           unitTiers: prev.unitTiers ?? DEFAULT_UNIT_TIERS,
+          unitGear: prev.unitGear ?? {},
           unitMythicSteels,
           unlockedTechs,
           unlockedBlueprints,
@@ -1847,6 +1854,18 @@ function loadSavedOrFreshState(storageKey, worldParams) {
             ...DEFAULT_UNIT_TIERS,
             ...(parsed.unitTiers ?? {}),
           },
+          unitGear: (() => {
+            const mergedUnits = { ...DEFAULT_UNIT_COUNTS, ...(parsed.units ?? {}) };
+            const mergedTiers = { ...DEFAULT_UNIT_TIERS, ...(parsed.unitTiers ?? {}) };
+            const loadedGear = parsed.unitGear && typeof parsed.unitGear === 'object' ? { ...parsed.unitGear } : {};
+            for (const [uid, uDef] of Object.entries(UNITS)) {
+              if (!uDef.gearSlots) continue;
+              if ((mergedUnits[uid] ?? 0) > 0 && !loadedGear[uid]) {
+                loadedGear[uid] = deriveUnitGearFromTier(uid, mergedTiers[uid] ?? uDef.tier);
+              }
+            }
+            return loadedGear;
+          })(),
           activeMythicSteel: parsed.activeMythicSteel ?? null,
           unitMythicSteels: parsed.unitMythicSteels ?? {},
           deployedSupport: Array.isArray(parsed.deployedSupport) ? parsed.deployedSupport : [],
@@ -2414,22 +2433,17 @@ export function useStoneAgeVillage({
         if (!isTestMode && curPopUsed + unitDef.popCost * batchQty > curMaxPop) return prev;
 
         const nextTiers = { ...(prev.unitTiers ?? DEFAULT_UNIT_TIERS) };
-        if (unitDef.upgradeTechs?.length > 0 && (prev.units[unitId] ?? 0) === 0) {
-          if (
-            unitDef.tier5UpgradeTechs?.length > 0 &&
-            unitDef.tier5UpgradeTechs.every((t) => prev.unlockedTechs.includes(t)) &&
-            unitDef.tier4UpgradeTechs?.every((t) => prev.unlockedTechs.includes(t))
-          ) {
-            nextTiers[unitId] = 5;
-          } else if (
-            unitDef.tier4UpgradeTechs?.length > 0 &&
-            unitDef.tier4UpgradeTechs.every((t) => prev.unlockedTechs.includes(t)) &&
-            unitDef.upgradeTechs.every((t) => prev.unlockedTechs.includes(t))
-          ) {
-            nextTiers[unitId] = 4;
-          } else if (unitDef.upgradeTechs.every((t) => prev.unlockedTechs.includes(t))) {
-            nextTiers[unitId] = 3;
-          }
+        const nextUnitGear = { ...(prev.unitGear ?? {}) };
+        if (unitDef.gearSlots) {
+          const activeGear = resolveActiveUnitGear({
+            unitId,
+            unlockedTechs: prev.unlockedTechs,
+            equippedGear: prev.unitGear?.[unitId] ?? null,
+            unitCount: prev.units?.[unitId] ?? 0,
+            legacyTier: prev.unitTiers?.[unitId] ?? unitDef.tier,
+          });
+          nextUnitGear[unitId] = activeGear;
+          nextTiers[unitId] = getGearEffectiveTier(unitId, activeGear);
         }
 
         if (isTestMode) {
@@ -2441,11 +2455,18 @@ export function useStoneAgeVillage({
             ...prev,
             units: nextUnits,
             unitTiers: nextTiers,
+            unitGear: nextUnitGear,
             logs: [`Test Mode: Instantly trained +${batchQty} ${unitDef.name}.`, ...prev.logs].slice(0, 24),
           };
         }
 
-        const unitCost = getUnitTrainingCost(unitId, prev.unlockedTechs, nextTiers);
+        const unitCost = getUnitTrainingCost(
+          unitId,
+          prev.unlockedTechs,
+          nextTiers,
+          nextUnitGear,
+          { ...(prev.units ?? {}), [unitId]: 1 },
+        );
         const scaledCost = scaleCostMap(unitCost, batchQty);
         if (!hasEnoughResources(prev.inventory, scaledCost)) return prev;
 
@@ -2473,6 +2494,7 @@ export function useStoneAgeVillage({
             inventory: spendResources(prev.inventory, scaledCost),
             animals: nextAnimals,
             unitTiers: nextTiers,
+            unitGear: nextUnitGear,
             units: {
               ...prev.units,
               [unitId]: (prev.units[unitId] ?? 0) + batchQty,
@@ -2533,6 +2555,7 @@ export function useStoneAgeVillage({
           inventory: spendResources(prev.inventory, scaledCost),
           animals: nextAnimals,
           unitTiers: nextTiers,
+          unitGear: nextUnitGear,
           tasks: nextTasks,
           logs: [`Recruiting ${batchQty} ${unitDef.name} (${curPopUsed + unitDef.popCost * batchQty}/${curMaxPop} pop).`, ...prev.logs].slice(0, 24),
         };
@@ -2553,14 +2576,14 @@ export function useStoneAgeVillage({
         const rule = getUnitRefitRule({
           unitId,
           currentCount,
+          equippedGear: prev.unitGear?.[unitId] ?? null,
           currentUnitTier,
           unlockedTechs: prev.unlockedTechs,
           inventory: prev.inventory,
         });
         const ready =
-          rule.missingTechs.length === 0 &&
+          (rule.hasUpgrade ?? rule.targetTier > currentUnitTier) &&
           currentCount > 0 &&
-          rule.targetTier > currentUnitTier &&
           (isTestMode || rule.allowed);
         if (!ready) return prev;
 
@@ -2571,8 +2594,11 @@ export function useStoneAgeVillage({
             ...(prev.unitTiers ?? DEFAULT_UNIT_TIERS),
             [unitId]: rule.targetTier,
           },
+          unitGear: rule.targetGear
+            ? { ...(prev.unitGear ?? {}), [unitId]: rule.targetGear }
+            : (prev.unitGear ?? {}),
           logs: [
-            `Refitted ${currentCount} ${unitDef.name} division(s) to ${rule.targetLabel} Tier.`,
+            `Refitted ${currentCount} ${unitDef.name} division(s) with ${rule.targetLabel}.`,
             ...prev.logs,
           ].slice(0, 24),
         };
@@ -2608,7 +2634,9 @@ export function useStoneAgeVillage({
         if (!unitDef) return prev;
         const isTestMode = Boolean(prev.testMode);
         const currentCount = prev.units?.[unitId] ?? 0;
-        const currentUnitTier = prev.unitTiers?.[unitId] ?? unitDef.tier ?? 2;
+        const currentUnitTier = prev.unitGear?.[unitId]
+          ? getGearEffectiveTier(unitId, prev.unitGear[unitId])
+          : (prev.unitTiers?.[unitId] ?? unitDef.tier ?? 2);
         const currentMythicSteel = prev.unitMythicSteels?.[unitId] ?? null;
         const rules = getUnitMythicRefitRules({
           unitId,
@@ -4086,6 +4114,7 @@ export function useStoneAgeVillage({
             units: reqUnits,
             abandonedMainTier,
             unitTiers: prev.unitTiers ?? DEFAULT_UNIT_TIERS,
+            unitGear: prev.unitGear ?? {},
             storedFood,
             water: prev.water ?? 0,
             nowMs: prev.virtualTimeMs,
@@ -4102,6 +4131,7 @@ export function useStoneAgeVillage({
             depthId,
             units: reqUnits,
             unitTiers: prev.unitTiers ?? DEFAULT_UNIT_TIERS,
+            unitGear: prev.unitGear ?? {},
             unitMythicSteels,
             storedFood,
             water: prev.water ?? 0,

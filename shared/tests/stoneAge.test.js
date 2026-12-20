@@ -1427,7 +1427,7 @@ describe('Stage 4 Copper Age: Smithy tools, fractional Tier scaling, auto-produc
     const leatherGroup = workshopGroups.find((g) => g.primaryOutputId === 'leather');
     expect(leatherGroup.recipes).toHaveLength(3);
 
-    // Option B Barracks batch refit calculates delta cost * count cleanly.
+    // Option A + A2 Barracks per-slot refit calculates ONLY newly upgraded slot costs * count.
     const refitLocked = getUnitRefitRule({
       unitId: 'spearman',
       currentCount: 5,
@@ -1436,20 +1436,61 @@ describe('Stage 4 Copper Age: Smithy tools, fractional Tier scaling, auto-produc
       inventory: { bronze_ingot: 20 },
     });
     expect(refitLocked.allowed).toBe(false);
-    expect(refitLocked.missingTechs).toEqual(['bronze_spear', 'bronze_armor']);
+    expect(refitLocked.missingTechs).toEqual(['bronze_spear', 'leather_armor']);
 
     const refitReady = getUnitRefitRule({
       unitId: 'spearman',
       currentCount: 5,
       currentUnitTier: 2,
       unlockedTechs: ['stone_spear', 'bronze_spear', 'bronze_armor'],
-      inventory: { bronze_ingot: 10, leather: 5, wool: 5 },
+      inventory: { bronze_ingot: 20, sticks: 10, leather: 5, wool: 5 },
     });
     expect(refitReady.allowed).toBe(true);
-    expect(refitReady.cost).toEqual({ bronze_ingot: 10, leather: 5, wool: 5 });
-    expect(getUnitTrainingCost('spearman', ['stone_spear', 'bronze_spear', 'bronze_armor'], { spearman: 3 })).toEqual(
-      UNITS.spearman.tier3TrainingCost,
-    );
+    expect(refitReady.targetLabel).toBe('Bronze Spear + Bronze Armor');
+    expect(refitReady.cost).toEqual({ bronze_ingot: 20, sticks: 10, leather: 5, wool: 5 });
+    expect(getUnitTrainingCost('spearman', ['stone_spear', 'bronze_spear', 'bronze_armor'], { spearman: 3 })).toEqual({
+      bronze_ingot: 4,
+      sticks: 2,
+      leather: 1,
+      wool: 1,
+    });
+
+    // Independent weapon/armor slot progression (Option A + A2):
+    // Spearman with only copper_age uses Stone Spear (small_stones + sticks), 0 armor.
+    expect(getUnitTrainingCost('spearman', ['copper_age'], {}, null, { spearman: 0 })).toEqual({
+      small_stones: 2,
+      sticks: 3,
+    });
+    const stoneSpearStats = getUnitCombatStats('spearman', { weapon: null, shield: null, armor: null });
+    expect(stoneSpearStats.attack).toBe(8);
+    expect(stoneSpearStats.defense).toBe(10);
+    expect(stoneSpearStats.weaponName).toBe('Stone Spear');
+    expect(stoneSpearStats.armorName).toBeNull();
+
+    // Researching bronze_spear alone upgrades NEW Spearman cost/stats immediately without needing bronze_armor!
+    expect(
+      getUnitTrainingCost('spearman', ['copper_age', 'bronze_spear'], {}, null, { spearman: 0 }),
+    ).toEqual({ bronze_ingot: 2, sticks: 2 });
+    const bronzeSpearOnlyStats = getUnitCombatStats('spearman', {
+      weapon: 'bronze_spear',
+      shield: null,
+      armor: null,
+    });
+    expect(bronzeSpearOnlyStats.attack).toBe(14);
+    expect(bronzeSpearOnlyStats.defense).toBe(10);
+
+    // Researching leather_armor applies to ALL combat units (+6 Def, +2 leather + 1 wool).
+    expect(
+      getUnitTrainingCost('spearman', ['copper_age', 'bronze_spear', 'leather_armor'], {}, null, {
+        spearman: 0,
+      }),
+    ).toEqual({ bronze_ingot: 2, sticks: 2, leather: 2, wool: 1 });
+    expect(
+      getUnitCombatStats('cavalry', { weapon: 'copper_sword', shield: null, armor: 'leather_armor' }).defense,
+    ).toBe(17);
+    expect(
+      getUnitCombatStats('swordsman', { weapon: 'copper_sword', shield: 'wood_shield', armor: 'leather_armor' }).defense,
+    ).toBe(15);
 
     // Armed escorts (Archers) clear Forest predators cleanly without Gatherer loss.
     const escorted = rollForestPredatorEncounter({
@@ -1946,10 +1987,11 @@ describe('Stage 7 Steel Age: Tier 5 evolution, Mythic Steels, 3-Depth Obelisk & 
       currentCount: 2,
       currentUnitTier: 4,
       unlockedTechs: steelCombatTechs,
-      inventory: { steel_ingot: 10, leather: 10, wool: 10 },
+      inventory: { steel_ingot: 20, planks: 6, leather: 4, wool: 4 },
     });
     expect(t5Refit.targetTier).toBe(5);
-    expect(t5Refit.targetLabel).toBe('Steel');
+    expect(t5Refit.targetLabel).toBe('Steel Greatsword + Steel Tower Shield + Steel Plate Armor');
+    expect(t5Refit.cost).toEqual({ steel_ingot: 20, planks: 6, leather: 4, wool: 4 });
     expect(t5Refit.allowed).toBe(true);
 
     const stdStats = getUnitCombatStats('swordsman', 5, null);
@@ -2096,13 +2138,13 @@ describe('Stage 7 Steel Age: Tier 5 evolution, Mythic Steels, 3-Depth Obelisk & 
     expect(sw2.baseAttack).toBe(8);
     expect(sw2.baseDefense).toBe(5);
     expect(sw2.gearAttack).toBe(4);
-    expect(sw2.gearDefense).toBe(5);
+    expect(sw2.gearDefense).toBe(4);
     expect(sw2.attack).toBe(12);
-    expect(sw2.defense).toBe(10);
+    expect(sw2.defense).toBe(9);
 
     const sw5 = getUnitCombatStats('swordsman', 5);
     expect(sw5.attack).toBe(42);
-    expect(sw5.defense).toBe(59);
+    expect(sw5.defense).toBe(69);
 
     const tile = {
       isWater: false,
