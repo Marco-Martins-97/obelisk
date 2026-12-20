@@ -9,6 +9,7 @@ import {
   BIOMES,
   BUILDINGS,
   CLIMATE_EVENTS_BALANCE,
+  CROPS,
   RESOURCES,
   SAVE_STORAGE_VERSION,
   TECHNOLOGIES,
@@ -20,12 +21,14 @@ import { loadOtherContinentVillages } from './continentVillages.js';
 import {
   aggregateContinentTileMissions,
   aggregateTerritoryTileOverlays,
+  getDayNightLightingState,
   getDepletionStage,
   getSpriteFrame,
   isExtractionBuildingDepleted,
   resolveBuildingSpriteKey,
   resolveExcavationSpriteKey,
   resolveForestSpriteKey,
+  resolveNightTerrainKey,
 } from './spriteAtlas.js';
 import { SPRITE_SHEETS } from './spriteManifest.js';
 
@@ -196,12 +199,69 @@ describe('Sprite Atlases, PNG Integrity & Stackable Tile Overlays', () => {
 
     const building = { instanceId: 'cf-1', buildingId: 'crop_field', x: 12, y: 11, tier: 4, status: 'active', condition: 45 };
     const tileDetail = { cropPlot: { cropId: 'grain', plantedSlots: 10, pausedByClimate: false } };
-    expect(resolveBuildingSpriteKey(building, tileDetail)).toBe('crop_field_ready');
+    expect(resolveBuildingSpriteKey(building, tileDetail)).toBe('crop_field_grain');
+    // Paused plots keep their planted crop sprite and surface the status_paused overlay badge
     expect(
       resolveBuildingSpriteKey(building, {
         cropPlot: { cropId: 'grain', plantedSlots: 10, status: 'paused' },
       }),
-    ).toBe('crop_field_withered');
+    ).toBe('crop_field_grain');
+    expect(
+      resolveBuildingSpriteKey(building, {
+        cropPlot: { cropId: 'melon', plantedSlots: 6, status: 'producing' },
+      }),
+    ).toBe('crop_field_melon');
+    expect(
+      resolveBuildingSpriteKey(
+        { instanceId: 'oc-p', buildingId: 'orchard', tier: 2, status: 'active' },
+        { orchardPlot: { treeId: 'apple_tree', plantedSlots: 4, status: 'paused' } },
+      ),
+    ).toBe('orchard_ready');
+    const pausedBadges = aggregateTerritoryTileOverlays({
+      x: 12,
+      y: 11,
+      building,
+      tileDetail: { cropPlot: { cropId: 'grain', plantedSlots: 10, status: 'paused', pausedByClimate: true } },
+    });
+    expect(pausedBadges.map((b) => b.kind)).toContain('status_paused');
+    expect(pausedBadges.map((b) => b.kind)).not.toContain('status_withered');
+
+    // All 10 crop sprites, status_paused badge, and _night terrain/forest frames exist in atlas
+    for (const cropId of Object.keys(CROPS)) {
+      expect(getSpriteFrame('buildings', `crop_field_${cropId}`)).not.toBeNull();
+    }
+    expect(getSpriteFrame('overlays', 'status_paused')).not.toBeNull();
+    for (const biomeId of Object.keys(BIOMES)) {
+      expect(getSpriteFrame('terrain', `${biomeId}_night`)).not.toBeNull();
+    }
+    for (const waterId of ['lake', 'river', 'spring']) {
+      expect(getSpriteFrame('terrain', `${waterId}_night`)).not.toBeNull();
+    }
+    for (const forestKey of ['forest_temperate', 'forest_taiga', 'forest_tropical']) {
+      expect(getSpriteFrame('terrain', `${forestKey}_night`)).not.toBeNull();
+      for (const stage of ['med', 'low', 'zero']) {
+        expect(getSpriteFrame('terrain', `${forestKey}_${stage}_night`)).not.toBeNull();
+      }
+    }
+
+    // DN3 hourly lighting curve & night terrain key resolution
+    expect(getDayNightLightingState({ hourOfDay: 12 })).toMatchObject({
+      label: 'Day',
+      useNightTerrain: false,
+      tintColor: null,
+      glowStrength: 0,
+    });
+    expect(getDayNightLightingState({ hourOfDay: 6 }).label).toBe('Dawn');
+    expect(getDayNightLightingState({ hourOfDay: 6 }).useNightTerrain).toBe(false);
+    expect(getDayNightLightingState({ hourOfDay: 18 }).useNightTerrain).toBe(true);
+    expect(getDayNightLightingState({ hourOfDay: 0 })).toMatchObject({
+      label: 'Night',
+      useNightTerrain: true,
+      glowStrength: 1,
+    });
+    expect(resolveNightTerrainKey('grassland', true)).toBe('grassland_night');
+    expect(resolveNightTerrainKey('grassland', false)).toBe('grassland');
+    expect(resolveNightTerrainKey('nonexistent_tile', true)).toBe('nonexistent_tile');
     expect(
       resolveBuildingSpriteKey(
         { instanceId: 'gh-1', buildingId: 'greenhouse', tier: 4, status: 'active' },

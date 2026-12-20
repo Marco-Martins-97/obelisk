@@ -211,7 +211,12 @@ export const FARMING_BALANCE = Object.freeze({
 
 /** Stables breeding & nursery parameters (in-game days @ 6x). */
 export const BREEDING_BALANCE = Object.freeze({
-  slotsPerStablesLevel: 1,
+  slotsByStablesTier: Object.freeze({
+    2: 1,
+    3: 2,
+    4: 3,
+    5: 4,
+  }),
   starvationPausesGrowth: true,
   speciesTimers: Object.freeze({
     chicken: Object.freeze({ gestationDays: 4, growthDays: 8 }),
@@ -374,15 +379,15 @@ export const CLIMATE_EVENTS_BALANCE = Object.freeze({
 /** Daily passive forest-discovery drops rolled per active Timber Camp (zero casualties on predators). */
 export const TIMBER_FOREST_DISCOVERY_BALANCE = Object.freeze({
   dailyChanceByTier: Object.freeze({
-    2: 0.06,
-    3: 0.1,
-    4: 0.14,
-    5: 0.18,
+    2: 0.15,
+    3: 0.22,
+    4: 0.3,
+    5: 0.4,
   }),
   categoryWeights: Object.freeze({
-    sapling: 38,
-    predator: 27,
-    animal: 23,
+    sapling: 12,
+    predator: 40,
+    animal: 36,
     queen_bee: 12,
   }),
   predatorWeights: Object.freeze({

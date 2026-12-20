@@ -126,7 +126,8 @@ export function resolveBuildingSpriteKey(building, tileDetail = null) {
     const plot = tileDetail?.cropPlot;
     const planted = plot?.plantedSlots ?? plot?.survivingSlots ?? 0;
     if (planted <= 0 || plot?.status === 'empty') return 'crop_field_empty';
-    if (plot?.status === 'paused') return 'crop_field_withered';
+    const cropKey = plot?.cropId ? `crop_field_${plot.cropId}` : null;
+    if (cropKey && SPRITE_SHEETS.buildings.frames[cropKey]) return cropKey;
     return 'crop_field_ready';
   }
 
@@ -139,7 +140,6 @@ export function resolveBuildingSpriteKey(building, tileDetail = null) {
     const plot = tileDetail?.orchardPlot;
     const planted = plot?.plantedSlots ?? plot?.survivingSlots ?? 0;
     if (planted <= 0 || plot?.status === 'empty') return 'orchard_empty';
-    if (plot?.status === 'paused') return 'orchard_withered';
     return 'orchard_ready';
   }
 
@@ -270,6 +270,7 @@ const OVERLAY_META = {
   action_build: { color: '#d97706', label: 'Build / Upgrade' },
   status_ready: { color: '#ca8a04', label: 'Harvest Ready' },
   status_withered: { color: '#78716c', label: 'Withered' },
+  status_paused: { color: '#f59e0b', label: 'Paused (Climate)' },
   status_damaged: { color: '#b91c1c', label: 'Needs Repair' },
   status_crafting: { color: '#0369a1', label: 'Active Work' },
   status_depleted: { color: '#475569', label: 'Depleted' },
@@ -421,11 +422,11 @@ export function aggregateTerritoryTileOverlays({
     }
     if ((building.buildingId === 'crop_field' || building.buildingId === 'greenhouse') && tileDetail?.cropPlot) {
       const plot = tileDetail.cropPlot;
-      if (plot.status === 'paused' || plot.pausedByClimate) addKind('status_withered');
+      if (plot.status === 'paused' || plot.pausedByClimate) addKind('status_paused');
       else if ((plot.plantedSlots ?? plot.survivingSlots ?? 0) > 0) addKind('status_ready');
     } else if (building.buildingId === 'orchard' && tileDetail?.orchardPlot) {
       const plot = tileDetail.orchardPlot;
-      if (plot.status === 'paused' || plot.pausedByClimate) addKind('status_withered');
+      if (plot.status === 'paused' || plot.pausedByClimate) addKind('status_paused');
       else if ((plot.plantedSlots ?? plot.survivingSlots ?? 0) > 0) addKind('status_ready');
     }
   }
@@ -603,4 +604,232 @@ export function drawCityWallEdges(ctx, dx, dy, w, h, wallTier, exposedSides) {
   if (exposedSides.S) drawHorizontal(dy + h - thickness, false);
   if (exposedSides.W) drawVertical(dx);
   if (exposedSides.E) drawVertical(dx + w - thickness);
+}
+
+/**
+ * Computes DN3 hybrid Day/Night lighting curve from `calendar.hourOfDay` (`0..23`).
+ * Pairs baked `_night` terrain palettes during dusk/night hours with smooth Dawn/Dusk
+ * atmospheric tints and emissive building glow strength.
+ *
+ * @param {{ hourOfDay?: number } | null} calendar
+ * @returns {{ label: string, useNightTerrain: boolean, tintColor: string | null, glowStrength: number }}
+ */
+export function getDayNightLightingState(calendar) {
+  const rawHour = calendar?.hourOfDay;
+  if (!Number.isFinite(rawHour)) {
+    return { label: 'Day', useNightTerrain: false, tintColor: null, glowStrength: 0 };
+  }
+  const hour = ((Math.floor(rawHour) % 24) + 24) % 24;
+  if (hour >= 8 && hour <= 16) {
+    return { label: 'Day', useNightTerrain: false, tintColor: null, glowStrength: 0 };
+  }
+  if (hour === 5) {
+    return { label: 'Pre-Dawn', useNightTerrain: true, tintColor: 'rgba(42, 34, 72, 0.30)', glowStrength: 0.72 };
+  }
+  if (hour === 6) {
+    return { label: 'Dawn', useNightTerrain: false, tintColor: 'rgba(214, 128, 72, 0.22)', glowStrength: 0.42 };
+  }
+  if (hour === 7) {
+    return { label: 'Morning', useNightTerrain: false, tintColor: 'rgba(255, 196, 130, 0.09)', glowStrength: 0.12 };
+  }
+  if (hour === 17) {
+    return { label: 'Golden Hr', useNightTerrain: false, tintColor: 'rgba(245, 150, 70, 0.12)', glowStrength: 0.22 };
+  }
+  if (hour === 18) {
+    return { label: 'Dusk', useNightTerrain: true, tintColor: 'rgba(42, 34, 72, 0.30)', glowStrength: 0.65 };
+  }
+  if (hour === 19) {
+    return { label: 'Twilight', useNightTerrain: true, tintColor: 'rgba(24, 28, 66, 0.36)', glowStrength: 0.88 };
+  }
+  return { label: 'Night', useNightTerrain: true, tintColor: 'rgba(10, 20, 48, 0.38)', glowStrength: 1.0 };
+}
+
+/**
+ * Resolves the `_night` baked terrain/forest sprite key when DN3 night terrain is active,
+ * falling back cleanly to `baseKey` if no night variant exists.
+ *
+ * @param {string} baseKey
+ * @param {boolean} useNightTerrain
+ * @returns {string}
+ */
+export function resolveNightTerrainKey(baseKey, useNightTerrain) {
+  if (!useNightTerrain || !baseKey) return baseKey;
+  const nightKey = `${baseKey}_night`;
+  return SPRITE_SHEETS.terrain.frames[nightKey] ? nightKey : baseKey;
+}
+
+const BUILDING_LIGHT_SPECS = {
+  main: {
+    color: 'rgba(255, 205, 110, 0.42)',
+    radius: 0.92,
+    anchor: [0.5, 0.5],
+    glows: [
+      [11, 22, 5, 5, '#facc15', '#fef9c3'],
+      [32, 22, 5, 5, '#facc15', '#fef9c3'],
+      [11, 32, 4, 4, '#f59e0b', '#fef08a'],
+      [33, 32, 4, 4, '#f59e0b', '#fef08a'],
+    ],
+  },
+  house: {
+    color: 'rgba(255, 210, 115, 0.36)',
+    radius: 0.68,
+    anchor: [0.5, 0.56],
+    glows: [
+      [13, 25, 4, 4, '#facc15', '#fef9c3'],
+      [31, 25, 4, 4, '#facc15', '#fef9c3'],
+    ],
+  },
+  firepit: {
+    color: 'rgba(255, 155, 55, 0.50)',
+    radius: 0.85,
+    anchor: [0.5, 0.48],
+    glows: [[19, 19, 10, 8, '#f97316', '#fef08a']],
+  },
+  smithy: {
+    color: 'rgba(251, 130, 50, 0.48)',
+    radius: 0.8,
+    anchor: [0.64, 0.62],
+    glows: [[27, 26, 9, 10, '#f97316', '#fef08a']],
+  },
+  foundry: {
+    color: 'rgba(251, 130, 50, 0.48)',
+    radius: 0.82,
+    anchor: [0.5, 0.68],
+    glows: [[19, 28, 10, 10, '#f97316', '#fef08a']],
+  },
+  kiln: {
+    color: 'rgba(251, 130, 50, 0.44)',
+    radius: 0.72,
+    anchor: [0.5, 0.7],
+    glows: [[19, 29, 10, 9, '#f97316', '#fde047']],
+  },
+  watchtower: {
+    color: 'rgba(255, 200, 90, 0.42)',
+    radius: 0.78,
+    anchor: [0.5, 0.25],
+    glows: [
+      [21, 5, 6, 5, '#f97316', '#fef9c3'],
+      [21, 20, 6, 6, '#facc15', '#fef08a'],
+    ],
+  },
+  barracks: {
+    color: 'rgba(255, 200, 100, 0.32)',
+    radius: 0.65,
+    anchor: [0.5, 0.56],
+    glows: [
+      [12, 26, 4, 4, '#f59e0b', '#fef08a'],
+      [32, 26, 4, 4, '#f59e0b', '#fef08a'],
+    ],
+  },
+  workshop: {
+    color: 'rgba(255, 195, 95, 0.34)',
+    radius: 0.66,
+    anchor: [0.5, 0.56],
+    glows: [
+      [14, 25, 5, 5, '#f59e0b', '#fef08a'],
+      [29, 25, 5, 5, '#f59e0b', '#fef08a'],
+    ],
+  },
+  farm: {
+    color: 'rgba(255, 205, 110, 0.30)',
+    radius: 0.64,
+    anchor: [0.38, 0.58],
+    glows: [[15, 27, 6, 6, '#f59e0b', '#fef08a']],
+  },
+  market: {
+    color: 'rgba(255, 210, 120, 0.32)',
+    radius: 0.66,
+    anchor: [0.5, 0.6],
+    glows: [
+      [12, 31, 6, 5, '#facc15', '#fef9c3'],
+      [30, 31, 6, 5, '#facc15', '#fef9c3'],
+    ],
+  },
+  academy: {
+    color: 'rgba(255, 215, 130, 0.36)',
+    radius: 0.72,
+    anchor: [0.5, 0.5],
+    glows: [
+      [13, 22, 4, 5, '#facc15', '#fef9c3'],
+      [31, 22, 4, 5, '#facc15', '#fef9c3'],
+    ],
+  },
+  expedition_outpost: {
+    color: 'rgba(255, 205, 110, 0.30)',
+    radius: 0.62,
+    anchor: [0.5, 0.56],
+    glows: [[16, 26, 5, 4, '#f59e0b', '#fef08a']],
+  },
+  port: {
+    color: 'rgba(255, 200, 100, 0.32)',
+    radius: 0.68,
+    anchor: [0.34, 0.36],
+    glows: [[14, 15, 5, 4, '#facc15', '#fef9c3']],
+  },
+  windmill: {
+    color: 'rgba(255, 205, 115, 0.28)',
+    radius: 0.6,
+    anchor: [0.5, 0.45],
+    glows: [[21, 26, 6, 5, '#f59e0b', '#fef08a']],
+  },
+  watermill: {
+    color: 'rgba(255, 205, 115, 0.28)',
+    radius: 0.6,
+    anchor: [0.44, 0.54],
+    glows: [[16, 23, 5, 5, '#f59e0b', '#fef08a']],
+  },
+};
+
+/**
+ * Renders DN3 emissive night light overlays (crisp pixel windows/forge/torches + soft radial halo)
+ * over active non-constructing buildings during twilight & night hours.
+ *
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {object} building
+ * @param {number} dx
+ * @param {number} dy
+ * @param {number} w
+ * @param {number} h
+ * @param {number} glowStrength
+ */
+export function drawBuildingNightLightOverlay(ctx, building, dx, dy, w, h, glowStrength) {
+  if (!building || building.status === 'constructing' || glowStrength <= 0.01) return;
+  const spec = BUILDING_LIGHT_SPECS[building.buildingId];
+  if (!spec) return;
+
+  // Draw crisp glowing pixel windows/forge/flames scaled from 48x48 building coordinates
+  if (w >= 14 && glowStrength >= 0.45) {
+    const sx = w / 48;
+    const sy = h / 48;
+    ctx.save();
+    ctx.globalAlpha = Math.min(1, (glowStrength - 0.3) * 1.45);
+    for (const [gx, gy, gw, gh, cOuter, cInner] of spec.glows) {
+      ctx.fillStyle = cOuter;
+      ctx.fillRect(Math.floor(dx + gx * sx), Math.floor(dy + gy * sy), Math.max(1, Math.ceil(gw * sx)), Math.max(1, Math.ceil(gh * sy)));
+      ctx.fillStyle = cInner;
+      ctx.fillRect(
+        Math.floor(dx + (gx + 1) * sx),
+        Math.floor(dy + (gy + 1) * sy),
+        Math.max(1, Math.ceil(Math.max(1, gw - 2) * sx)),
+        Math.max(1, Math.ceil(Math.max(1, gh - 2) * sy)),
+      );
+    }
+    ctx.restore();
+  }
+
+  // Additive radial halo spilling softly onto surrounding tiles
+  if (typeof ctx.createRadialGradient === 'function') {
+    const cx = dx + spec.anchor[0] * w;
+    const cy = dy + spec.anchor[1] * h;
+    const r = Math.max(6, spec.radius * Math.max(w, h));
+    const innerColor = spec.color.replace(/[\d.]+\)$/, (m) => `${(parseFloat(m) * glowStrength).toFixed(3)})`);
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const grad = ctx.createRadialGradient(cx, cy, Math.max(1, r * 0.05), cx, cy, r);
+    grad.addColorStop(0, innerColor);
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
+    ctx.restore();
+  }
 }

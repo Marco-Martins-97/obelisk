@@ -137,12 +137,13 @@ export function getAnimalHousingStatus(animals = {}, buildings = []) {
   };
 }
 
-/** Returns total concurrent breeding slots across all active Stables (`level` slots per Stables). */
+/** Returns total concurrent breeding slots across all active Stables (+1 slot per Tier: 1..4). */
 export function getTotalStablesBreedingSlots(buildings = []) {
   let slots = 0;
   for (const b of buildings ?? []) {
     if (b.buildingId === 'stables' && (!b.status || b.status === 'active')) {
-      slots += Math.max(1, Math.floor(b.level ?? 1)) * BREEDING_BALANCE.slotsPerStablesLevel;
+      const tier = Math.max(2, Math.floor(b.tier ?? BUILDINGS.stables?.tier ?? 2));
+      slots += BREEDING_BALANCE.slotsByStablesTier?.[tier] ?? Math.max(1, tier - 1);
     }
   }
   return slots;

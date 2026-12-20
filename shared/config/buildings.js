@@ -993,8 +993,8 @@ export const BUILDINGS = Object.freeze({
     penCapacityTierBases: { 2: 6, 3: 16, 4: 36, 5: 72, 6: 120 },
     cost: { sticks: 14, straw: 12, small_stones: 6, flax: 4 },
     buildTimeHours: 2.5,
-    levelEffect: 'Each level adds +1 breeding slot (1..3) and reduces Gestation & Growth duration by 10%.',
-    tierEffect: 'Expands Horse/Donkey housing capacity and accelerates breeding.',
+    levelEffect: 'Each level increases Horse/Donkey housing capacity and reduces Gestation & Growth duration by 10%.',
+    tierEffect: 'Expands Horse/Donkey housing capacity and adds +1 Breeding Slot per Tier (1 -> 2 -> 3 -> 4).',
     tiers: {
       2: { name: 'Paddock & Hitching Post', maxLevel: 3, buildTimeHours: 2.5, cost: { sticks: 14, straw: 12, small_stones: 6, flax: 4 } },
       3: { name: 'Timber Stables', maxLevel: 3, buildTimeHours: 5.0, cost: { wood_logs: 28, planks: 18, straw: 24 } },

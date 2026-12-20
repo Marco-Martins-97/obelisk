@@ -459,9 +459,11 @@ export function VillageSidebarPanels({ village, territory = null, selectedTile =
                     <div className="truncate font-semibold text-slate-200">{entry.name}</div>
                     <div className="truncate text-[10px] text-slate-400">
                       {entry.sources.join(', ')}
-                      {entry.remaining !== null
-                        ? ` · ${entry.remaining.toLocaleString()} left`
-                        : ''}
+                      {entry.remainingPct !== null && entry.remainingPct !== undefined
+                        ? ` · ${entry.remainingPct}% left`
+                        : entry.remaining !== null
+                          ? ` · ${entry.remaining.toLocaleString()} left`
+                          : ''}
                     </div>
                   </div>
                   <span className="shrink-0 font-bold text-emerald-300">

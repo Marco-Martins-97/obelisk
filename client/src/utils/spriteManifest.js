@@ -525,20 +525,60 @@ export const SPRITE_SHEETS = Object.freeze({
         15,
         7
       ],
-      "orchard_empty": [
+      "crop_field_rye": [
         0,
         8
       ],
-      "orchard_growing": [
+      "crop_field_grain": [
         1,
         8
       ],
-      "orchard_ready": [
+      "crop_field_rice": [
         2,
         8
       ],
-      "orchard_withered": [
+      "crop_field_millet": [
         3,
+        8
+      ],
+      "crop_field_cabbage": [
+        4,
+        8
+      ],
+      "crop_field_vegetables": [
+        5,
+        8
+      ],
+      "crop_field_turnip": [
+        6,
+        8
+      ],
+      "crop_field_flax": [
+        7,
+        8
+      ],
+      "crop_field_chickpeas": [
+        8,
+        8
+      ],
+      "crop_field_melon": [
+        9,
+        8
+      ],
+      "orchard_empty": [
+        10,
+        8
+      ],
+      "orchard_growing": [
+        11,
+        8
+      ],
+      "orchard_ready": [
+        12,
+        8
+      ],
+      "orchard_withered": [
+        13,
         8
       ]
     }
@@ -548,221 +588,329 @@ export const SPRITE_SHEETS = Object.freeze({
     "cellW": 48,
     "cellH": 48,
     "cols": 8,
-    "rows": 7,
+    "rows": 10,
     "width": 384,
-    "height": 336,
+    "height": 480,
     "frames": {
       "ocean": [
         0,
         0
       ],
-      "mountain": [
+      "ocean_night": [
         1,
+        0
+      ],
+      "mountain": [
+        2,
+        0
+      ],
+      "mountain_night": [
+        3,
         0
       ],
       "tundra": [
-        2,
+        4,
+        0
+      ],
+      "tundra_night": [
+        5,
         0
       ],
       "taiga": [
-        3,
+        6,
+        0
+      ],
+      "taiga_night": [
+        7,
         0
       ],
       "temperate_forest": [
-        4,
-        0
+        0,
+        1
+      ],
+      "temperate_forest_night": [
+        1,
+        1
       ],
       "grassland": [
-        5,
-        0
+        2,
+        1
+      ],
+      "grassland_night": [
+        3,
+        1
       ],
       "desert": [
-        6,
-        0
+        4,
+        1
+      ],
+      "desert_night": [
+        5,
+        1
       ],
       "savanna": [
+        6,
+        1
+      ],
+      "savanna_night": [
         7,
-        0
+        1
       ],
       "tropical_forest": [
         0,
-        1
+        2
+      ],
+      "tropical_forest_night": [
+        1,
+        2
       ],
       "lake": [
-        1,
-        1
+        2,
+        2
+      ],
+      "lake_night": [
+        3,
+        2
       ],
       "river": [
-        2,
-        1
+        4,
+        2
+      ],
+      "river_night": [
+        5,
+        2
       ],
       "spring": [
-        3,
-        1
+        6,
+        2
+      ],
+      "spring_night": [
+        7,
+        2
       ],
       "ground_temperate_forest": [
-        4,
-        1
+        0,
+        3
+      ],
+      "ground_temperate_forest_night": [
+        1,
+        3
       ],
       "ground_taiga": [
-        5,
-        1
+        2,
+        3
+      ],
+      "ground_taiga_night": [
+        3,
+        3
       ],
       "ground_tropical_forest": [
-        6,
-        1
+        4,
+        3
+      ],
+      "ground_tropical_forest_night": [
+        5,
+        3
       ],
       "forest_temperate": [
+        6,
+        3
+      ],
+      "forest_temperate_night": [
         7,
-        1
+        3
       ],
       "forest_temperate_med": [
         0,
-        2
+        4
+      ],
+      "forest_temperate_med_night": [
+        1,
+        4
       ],
       "forest_temperate_low": [
-        1,
-        2
+        2,
+        4
+      ],
+      "forest_temperate_low_night": [
+        3,
+        4
       ],
       "forest_temperate_zero": [
-        2,
-        2
+        4,
+        4
+      ],
+      "forest_temperate_zero_night": [
+        5,
+        4
       ],
       "forest_taiga": [
-        3,
-        2
+        6,
+        4
+      ],
+      "forest_taiga_night": [
+        7,
+        4
       ],
       "forest_taiga_med": [
-        4,
-        2
+        0,
+        5
+      ],
+      "forest_taiga_med_night": [
+        1,
+        5
       ],
       "forest_taiga_low": [
-        5,
-        2
+        2,
+        5
+      ],
+      "forest_taiga_low_night": [
+        3,
+        5
       ],
       "forest_taiga_zero": [
-        6,
-        2
+        4,
+        5
+      ],
+      "forest_taiga_zero_night": [
+        5,
+        5
       ],
       "forest_tropical": [
+        6,
+        5
+      ],
+      "forest_tropical_night": [
         7,
-        2
+        5
       ],
       "forest_tropical_med": [
         0,
-        3
+        6
+      ],
+      "forest_tropical_med_night": [
+        1,
+        6
       ],
       "forest_tropical_low": [
-        1,
-        3
+        2,
+        6
+      ],
+      "forest_tropical_low_night": [
+        3,
+        6
       ],
       "forest_tropical_zero": [
-        2,
-        3
+        4,
+        6
+      ],
+      "forest_tropical_zero_night": [
+        5,
+        6
       ],
       "quarry_tile_full": [
-        3,
-        3
+        6,
+        6
       ],
       "mine_tile_full": [
-        4,
-        3
+        7,
+        6
       ],
       "clay_tile_full": [
-        5,
-        3
+        0,
+        7
       ],
       "quarry_tile_med": [
-        6,
-        3
+        1,
+        7
       ],
       "mine_tile_med": [
-        7,
-        3
+        2,
+        7
       ],
       "clay_tile_med": [
-        0,
-        4
+        3,
+        7
       ],
       "quarry_tile_low": [
-        1,
-        4
+        4,
+        7
       ],
       "mine_tile_low": [
-        2,
-        4
+        5,
+        7
       ],
       "clay_tile_low": [
-        3,
-        4
+        6,
+        7
       ],
       "quarry_tile_zero": [
-        4,
-        4
+        7,
+        7
       ],
       "mine_tile_zero": [
-        5,
-        4
+        0,
+        8
       ],
       "clay_tile_zero": [
-        6,
-        4
+        1,
+        8
       ],
       "fog": [
-        7,
-        4
+        2,
+        8
       ],
       "obelisk": [
-        0,
-        5
+        3,
+        8
       ],
       "ruin": [
-        1,
-        5
+        4,
+        8
       ],
       "capital": [
-        2,
-        5
+        5,
+        8
       ],
       "village": [
-        3,
-        5
+        6,
+        8
       ],
       "colony": [
-        4,
-        5
+        7,
+        8
       ],
       "abandoned": [
-        5,
-        5
+        0,
+        9
       ],
       "neutral_village": [
-        6,
-        5
+        1,
+        9
       ],
       "ally_village": [
-        7,
-        5
+        2,
+        9
       ],
       "enemy_village": [
-        0,
-        6
+        3,
+        9
       ],
       "wall_edge_t2": [
-        1,
-        6
+        4,
+        9
       ],
       "wall_edge_t3": [
-        2,
-        6
+        5,
+        9
       ],
       "wall_edge_t4": [
-        3,
-        6
+        6,
+        9
       ],
       "wall_edge_t5": [
-        4,
-        6
+        7,
+        9
       ]
     }
   },
@@ -1329,340 +1477,344 @@ export const SPRITE_SHEETS = Object.freeze({
         7,
         0
       ],
-      "status_damaged": [
+      "status_paused": [
         8,
+        0
+      ],
+      "status_damaged": [
+        9,
         0
       ],
       "status_crafting": [
-        9,
+        10,
         0
       ],
       "status_depleted": [
-        10,
+        11,
         0
       ],
       "status_rats": [
-        11,
+        12,
         0
       ],
       "mission_explore": [
-        12,
+        13,
         0
       ],
       "mission_obelisk": [
-        13,
+        14,
         0
       ],
       "mission_colonize": [
-        14,
+        15,
         0
       ],
       "mission_conquer": [
-        15,
-        0
+        0,
+        1
       ],
       "mission_convoy": [
-        0,
+        1,
         1
       ],
       "mission_support": [
-        1,
+        2,
         1
       ],
       "mission_support_return": [
-        2,
+        3,
         1
       ],
       "climate_heatwave": [
-        3,
+        4,
         1
       ],
       "climate_cold_snap": [
-        4,
+        5,
         1
       ],
       "climate_monsoon": [
-        5,
+        6,
         1
       ],
       "climate_severe_storm": [
-        6,
+        7,
         1
       ],
       "climate_river_flood": [
-        7,
+        8,
         1
       ],
       "climate_regional_drought": [
-        8,
+        9,
         1
       ],
       "climate_wildfire_smoke": [
-        9,
+        10,
         1
       ],
       "tech_wood_tools": [
-        10,
+        11,
         1
       ],
       "tech_stone_tools": [
-        11,
+        12,
         1
       ],
       "tech_baskets": [
-        12,
+        13,
         1
       ],
       "tech_copper_age": [
-        13,
+        14,
         1
       ],
       "tech_copper_axe": [
-        14,
+        15,
         1
       ],
       "tech_copper_pickaxe": [
-        15,
-        1
+        0,
+        2
       ],
       "tech_copper_hoe": [
-        0,
+        1,
         2
       ],
       "tech_copper_spear": [
-        1,
+        2,
         2
       ],
       "tech_copper_shovel": [
-        2,
+        3,
         2
       ],
       "tech_copper_hammer": [
-        3,
+        4,
         2
       ],
       "tech_copper_knife": [
-        4,
+        5,
         2
       ],
       "tech_copper_sickle": [
-        5,
+        6,
         2
       ],
       "tech_copper_saw": [
-        6,
+        7,
         2
       ],
       "tech_copper_sword": [
-        7,
+        8,
         2
       ],
       "tech_wood_shield": [
-        8,
+        9,
         2
       ],
       "tech_wood_bow": [
-        9,
+        10,
         2
       ],
       "tech_leather_working": [
-        10,
+        11,
         2
       ],
       "tech_leather_armor": [
-        11,
+        12,
         2
       ],
       "tech_saddle": [
-        12,
+        13,
         2
       ],
       "tech_bronze_age": [
-        13,
+        14,
         2
       ],
       "tech_bronze_axe": [
-        14,
+        15,
         2
       ],
       "tech_bronze_pickaxe": [
-        15,
-        2
+        0,
+        3
       ],
       "tech_bronze_hoe": [
-        0,
+        1,
         3
       ],
       "tech_bronze_spear": [
-        1,
+        2,
         3
       ],
       "tech_bronze_shovel": [
-        2,
+        3,
         3
       ],
       "tech_bronze_hammer": [
-        3,
+        4,
         3
       ],
       "tech_bronze_knife": [
-        4,
+        5,
         3
       ],
       "tech_bronze_sickle": [
-        5,
+        6,
         3
       ],
       "tech_bronze_saw": [
-        6,
+        7,
         3
       ],
       "tech_bronze_sword": [
-        7,
+        8,
         3
       ],
       "tech_bronze_shield": [
-        8,
+        9,
         3
       ],
       "tech_bronze_armor": [
-        9,
+        10,
         3
       ],
       "tech_composite_bow": [
-        10,
+        11,
         3
       ],
       "tech_iron_age": [
-        11,
+        12,
         3
       ],
       "tech_iron_axe": [
-        12,
+        13,
         3
       ],
       "tech_iron_pickaxe": [
-        13,
+        14,
         3
       ],
       "tech_iron_hoe": [
-        14,
+        15,
         3
       ],
       "tech_iron_spear": [
-        15,
-        3
+        0,
+        4
       ],
       "tech_iron_shovel": [
-        0,
+        1,
         4
       ],
       "tech_iron_hammer": [
-        1,
+        2,
         4
       ],
       "tech_iron_knife": [
-        2,
+        3,
         4
       ],
       "tech_iron_sickle": [
-        3,
+        4,
         4
       ],
       "tech_iron_saw": [
-        4,
+        5,
         4
       ],
       "tech_iron_sword": [
-        5,
+        6,
         4
       ],
       "tech_iron_shield": [
-        6,
+        7,
         4
       ],
       "tech_iron_armor": [
-        7,
+        8,
         4
       ],
       "tech_longbow": [
-        8,
+        9,
         4
       ],
       "tech_crossbow": [
-        9,
+        10,
         4
       ],
       "tech_tech_windmill": [
-        10,
+        11,
         4
       ],
       "tech_tech_watermill": [
-        11,
-        4
-      ],
-      "tech_steel_age": [
         12,
         4
       ],
-      "tech_steel_axe": [
+      "tech_steel_age": [
         13,
         4
       ],
-      "tech_steel_pickaxe": [
+      "tech_steel_axe": [
         14,
         4
       ],
-      "tech_steel_hoe": [
+      "tech_steel_pickaxe": [
         15,
         4
       ],
-      "tech_steel_spear": [
+      "tech_steel_hoe": [
         0,
         5
       ],
-      "tech_steel_shovel": [
+      "tech_steel_spear": [
         1,
         5
       ],
-      "tech_steel_hammer": [
+      "tech_steel_shovel": [
         2,
         5
       ],
-      "tech_steel_knife": [
+      "tech_steel_hammer": [
         3,
         5
       ],
-      "tech_steel_sickle": [
+      "tech_steel_knife": [
         4,
         5
       ],
-      "tech_steel_saw": [
+      "tech_steel_sickle": [
         5,
         5
       ],
-      "tech_steel_sword": [
+      "tech_steel_saw": [
         6,
         5
       ],
-      "tech_steel_shield": [
+      "tech_steel_sword": [
         7,
         5
       ],
-      "tech_steel_armor": [
+      "tech_steel_shield": [
         8,
         5
       ],
-      "tech_black_steel_alloy": [
+      "tech_steel_armor": [
         9,
         5
       ],
-      "tech_red_steel_alloy": [
+      "tech_black_steel_alloy": [
         10,
         5
       ],
-      "tech_blue_steel_alloy": [
+      "tech_red_steel_alloy": [
         11,
+        5
+      ],
+      "tech_blue_steel_alloy": [
+        12,
         5
       ]
     }

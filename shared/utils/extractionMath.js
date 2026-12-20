@@ -307,18 +307,27 @@ export function getBuildingDailyProduction({
       ? [{ x: building.x, y: building.y, key: `${building.x},${building.y}`, tile }]
       : [];
 
+  const toRemainingPct = (left, max) =>
+    max > 0 ? Math.max(0, Math.min(100, Math.round((left / max) * 100))) : 0;
+
   if (def.id === 'mine') {
     const canMineDeep = tier >= 4;
     const orePool = new Map();
+    const oreMaxById = new Map();
     let stoneRemaining = 0;
+    let stoneMax = 0;
     for (const entry of aoeEntries) {
       const d = getDetail(entry.x, entry.y, entry.tile);
+      const remStats = getTileRemainingResources(entry.tile, d);
       stoneRemaining += Math.max(0, d.stoneLeft ?? 0);
+      stoneMax += remStats.stoneMax ?? 0;
       for (const [oreId, rawDensity] of Object.entries(entry.tile?.ores ?? {})) {
         if (!canMineDeep && ORES[oreId]?.layer === 'deep') continue;
         const density = Math.max(0, Math.min(1, Number(rawDensity) || 0));
+        if (density < 0.05) continue;
+        oreMaxById.set(oreId, (oreMaxById.get(oreId) ?? 0) + (remStats.oreMax[oreId] ?? 0));
         const rem = d.oreLeft?.[oreId] ?? 0;
-        if (density < 0.05 || rem <= 0) continue;
+        if (rem <= 0) continue;
         const cur = orePool.get(oreId) ?? { densitySum: 0, tileCount: 0, remaining: 0 };
         cur.densitySum += density;
         cur.tileCount += 1;
@@ -333,6 +342,7 @@ export function getBuildingDailyProduction({
         oreId,
         meanDensity: info.densitySum / Math.max(1, info.tileCount),
         remaining: info.remaining,
+        remainingMax: oreMaxById.get(oreId) ?? info.remaining,
       }));
       const sumMeanDensities = oreEntries.reduce((s, e) => s + e.meanDensity, 0);
       if (sumMeanDensities > 0) {
@@ -347,6 +357,8 @@ export function getBuildingDailyProduction({
             resourceId: resolveMinedOreResourceId(entry.oreId),
             ratePerDay: Math.round(totalRate * (entry.meanDensity / sumMeanDensities) * 100) / 100,
             remaining: entry.remaining,
+            remainingMax: entry.remainingMax,
+            remainingPct: toRemainingPct(entry.remaining, entry.remainingMax),
           });
         }
       }
@@ -358,6 +370,8 @@ export function getBuildingDailyProduction({
         resourceId: 'small_stones',
         ratePerDay: Math.round(effectiveDaily * stoneShare * climateMult * 100) / 100,
         remaining: stoneRemaining,
+        remainingMax: stoneMax,
+        remainingPct: toRemainingPct(stoneRemaining, stoneMax),
       });
     }
     return streams;
@@ -365,10 +379,13 @@ export function getBuildingDailyProduction({
 
   if (def.id === 'timber_camp') {
     let totalRemaining = 0;
+    let totalMax = 0;
     let activeDensitySum = 0;
     let activeTileCount = 0;
     for (const entry of aoeEntries) {
       const d = getDetail(entry.x, entry.y, entry.tile);
+      const remStats = getTileRemainingResources(entry.tile, d);
+      totalMax += remStats.woodMax ?? 0;
       const rem = d.forestLeft ?? 0;
       const dens = Math.max(0, Math.min(1, entry.tile?.forestDensity ?? 0));
       if (rem > 0 && dens > 0) {
@@ -391,13 +408,18 @@ export function getBuildingDailyProduction({
       depositKey: 'forest',
       ratePerDay: Math.round(totalRate * share * 100) / 100,
       remaining: totalRemaining,
+      remainingMax: totalMax,
+      remainingPct: toRemainingPct(totalRemaining, totalMax),
     }));
   }
 
   if (def.id === 'quarry') {
     let totalRemaining = 0;
+    let totalMax = 0;
     for (const entry of aoeEntries) {
       const d = getDetail(entry.x, entry.y, entry.tile);
+      const remStats = getTileRemainingResources(entry.tile, d);
+      totalMax += remStats.stoneMax ?? 0;
       totalRemaining += Math.max(0, d.stoneLeft ?? 0);
     }
     if (totalRemaining <= 0) return [];
@@ -413,13 +435,18 @@ export function getBuildingDailyProduction({
       depositKey: 'stone',
       ratePerDay: Math.round(effectiveDaily * share * 100) / 100,
       remaining: totalRemaining,
+      remainingMax: totalMax,
+      remainingPct: toRemainingPct(totalRemaining, totalMax),
     }));
   }
 
   if (def.id === 'clay_pit') {
     let totalRemaining = 0;
+    let totalMax = 0;
     for (const entry of aoeEntries) {
       const d = getDetail(entry.x, entry.y, entry.tile);
+      const remStats = getTileRemainingResources(entry.tile, d);
+      totalMax += remStats.clayMax ?? 0;
       totalRemaining += Math.max(0, d.clayLeft ?? 0);
     }
     if (totalRemaining <= 0) return [];
@@ -430,6 +457,8 @@ export function getBuildingDailyProduction({
         depositKey: 'clay',
         ratePerDay: Math.round(effectiveDaily * climateMult * 100) / 100,
         remaining: totalRemaining,
+        remainingMax: totalMax,
+        remainingPct: toRemainingPct(totalRemaining, totalMax),
       },
     ];
   }
@@ -449,6 +478,8 @@ export function getBuildingDailyProduction({
         resourceId: 'water',
         ratePerDay: Math.round(effectiveDaily * moistureMult * climateMult * 100) / 100,
         remaining: null,
+        remainingMax: null,
+        remainingPct: null,
       },
     ];
   }

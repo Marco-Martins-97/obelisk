@@ -16,6 +16,7 @@ import {
 } from '../config/farming.js';
 import {
   ACADEMY_BALANCE,
+  BREEDING_BALANCE,
   BUILDING_SCALING_BALANCE,
   CITY_ZONE_TILES,
   COMBAT_DIFFICULTY_BALANCE,
@@ -903,6 +904,7 @@ function computeBuildingStatsSnapshot(def, tier, level) {
       seedVault: 0,
       maxAttachments: 0,
       penCapacity: 0,
+      breedingSlots: 0,
       wallDefensePercent: 0,
     };
   }
@@ -949,6 +951,11 @@ function computeBuildingStatsSnapshot(def, tier, level) {
   const penCapacity = def.penCapacityTierBases
     ? calculateTierLevelValue(def.penCapacityTierBases, tier, clampedLevel, maxLv)
     : 0;
+
+  const breedingSlots =
+    def.id === 'stables'
+      ? (BREEDING_BALANCE.slotsByStablesTier?.[tier] ?? Math.max(1, tier - 1))
+      : 0;
 
   const wallDefensePercent = def.defenseTierBases
     ? calculateTierLevelValue(def.defenseTierBases, tier, clampedLevel, maxLv)
@@ -1007,6 +1014,7 @@ function computeBuildingStatsSnapshot(def, tier, level) {
     productionPerDay,
     maxAttachments,
     penCapacity,
+    breedingSlots,
     wallDefensePercent,
     workers,
     transportCap,
@@ -1088,6 +1096,7 @@ const PREVIEW_METRIC_SPECS = [
   { key: 'farmYieldPct', label: 'Yield Bonus', unit: '%' },
   { key: 'maxAttachments', label: 'Farm Attachments', unit: '' },
   { key: 'penCapacity', label: 'Animal Capacity', unit: '' },
+  { key: 'breedingSlots', label: 'Breeding Slots', unit: '' },
   { key: 'transportCap', label: 'Transport Cap', unit: '' },
   { key: 'vesselCap', label: 'Vessel Cap', unit: '' },
   { key: 'cityZoneTiles', label: 'City Zone', unit: ' tiles' },
@@ -1209,19 +1218,35 @@ export function getVillageDailyProductionSummary({
   includeFarmAttachments = true,
 }) {
   const map = new Map();
-  const addEntry = (resourceId, name, ratePerDay, sourceLabel, remaining = null) => {
+  const addEntry = (
+    resourceId,
+    name,
+    ratePerDay,
+    sourceLabel,
+    remaining = null,
+    remainingMax = null,
+  ) => {
     if (!ratePerDay || ratePerDay <= 0) return;
     const existing = map.get(resourceId) ?? {
       resourceId,
       name,
       ratePerDay: 0,
       remaining: null,
+      remainingMax: null,
+      remainingPct: null,
       sources: [],
     };
     existing.ratePerDay = Math.round((existing.ratePerDay + ratePerDay) * 100) / 100;
     if (remaining !== null && remaining !== undefined) {
       existing.remaining = (existing.remaining ?? 0) + remaining;
     }
+    if (remainingMax !== null && remainingMax !== undefined && remainingMax > 0) {
+      existing.remainingMax = (existing.remainingMax ?? 0) + remainingMax;
+    }
+    existing.remainingPct =
+      existing.remainingMax !== null && existing.remainingMax > 0
+        ? Math.max(0, Math.min(100, Math.round(((existing.remaining ?? 0) / existing.remainingMax) * 100)))
+        : null;
     if (sourceLabel && !existing.sources.includes(sourceLabel)) {
       existing.sources.push(sourceLabel);
     }
@@ -1284,20 +1309,20 @@ export function getVillageDailyProductionSummary({
     });
     for (const s of streams) {
       const displayName = s.resourceId === 'water' ? 'Water (Well)' : (RESOURCES[s.resourceId]?.name ?? s.resourceId);
-      addEntry(s.resourceId, displayName, s.ratePerDay, def.name, s.remaining);
+      addEntry(s.resourceId, displayName, s.ratePerDay, def.name, s.remaining, s.remainingMax);
     }
   }
 
   const hasAnimalPen = (buildings ?? []).some((b) => b.buildingId === 'animal_pen' && (!b.status || b.status === 'active'));
   const hasStables = (buildings ?? []).some((b) => b.buildingId === 'stables' && (!b.status || b.status === 'active'));
-  if (hasAnimalPen || hasStables) {
+  if (includeFarmAttachments && (hasAnimalPen || hasStables)) {
     for (const [animalId, rawCount] of Object.entries(animals ?? {})) {
       const qty = Math.max(0, Math.floor(rawCount));
       const spec = LIVESTOCK[animalId];
       if (!spec || qty <= 0) continue;
       const isMount = animalId === 'horse' || animalId === 'donkey';
       if (isMount && !hasStables) continue;
-      if (!isMount && (!hasAnimalPen || !includeFarmAttachments)) continue;
+      if (!isMount && !hasAnimalPen) continue;
       const sourceLabel = isMount ? 'Stables' : 'Animal Pen';
       if (spec.dailyManure > 0) {
         addEntry('manure', RESOURCES.manure?.name ?? 'Manure', qty * spec.dailyManure, sourceLabel);

@@ -32,7 +32,7 @@ import TechAchievementToasts from '../components/TechAchievementToasts.jsx';
 import TileActionMenu from '../components/TileActionMenu.jsx';
 import TopNavbar from '../components/TopNavbar.jsx';
 import UnitCard from '../components/UnitCard.jsx';
-import { StockpileModal } from '../components/VillageHud.jsx';
+import { StockpileModal, VillageSidebarPanels } from '../components/VillageHud.jsx';
 import { AppRoutes } from '../App.jsx';
 import {
   getTileVillageKey,
@@ -797,5 +797,86 @@ describe('Stage 9 Fixes — Per-User Persistence, Wipe Seed, Balance & UI', () =
     fireEvent.change(screen.getByLabelText('User'), { target: { value: 'User' } });
     fireEvent.click(screen.getByRole('button', { name: 'Switch' }));
     expect(screen.getByText(/^World \(\d+, \d+\)$/).textContent).toBe(userCoordBadge);
+  });
+
+  it('displays extraction remaining as %, hides Stables manure in sidebar, and combines Stables + Barn manure in Farmstead & Stables modals', () => {
+    const territory = {
+      size: 25,
+      biome: 'grassland',
+      tiles: Array.from({ length: 625 }, () => ({
+        isWater: false,
+        buildable: true,
+        forestDensity: 0,
+        moisture: 0.5,
+        temperature: 0.5,
+        ores: {},
+      })),
+    };
+    const farmBld = { instanceId: 'farm-1', buildingId: 'farm', x: 12, y: 12, tier: 2, level: 1, status: 'active' };
+    const penBld = { instanceId: 'pen-1', buildingId: 'animal_pen', x: 12, y: 11, tier: 2, level: 1, status: 'active' };
+    const stablesBld = { instanceId: 'stb-1', buildingId: 'stables', x: 13, y: 12, tier: 3, level: 1, status: 'active' };
+    const clayBld = { instanceId: 'clay-1', buildingId: 'clay_pit', x: 11, y: 12, tier: 2, level: 1, status: 'active' };
+
+    const villageBase = {
+      state: {
+        buildings: [farmBld, penBld, stablesBld, clayBld],
+        animals: { goat: 2, horse: 3 },
+        breedingJobs: [],
+        inventory: {},
+        tileDetails: { '11,12': { clayLeft: 2500 } },
+        unlockedTechs: ['copper_age'],
+        tasks: [],
+        isAbandoned: false,
+        units: {},
+      },
+      territory,
+      farmAttachmentsUsed: 1,
+      farmMaxAttachments: 3,
+      stablesBreedingSlots: 2,
+      stablesCapacity: 16,
+      animalHousing: { penUsed: 2, penCap: 6, stablesUsed: 3, stablesCap: 16 },
+      calendar: { season: 'summer', dayOfSeason: 1, hourOfDay: 12, isDaylight: true },
+      worldTileTemperature: 0.5,
+      climateModifiers: {},
+      storageUsed: 0,
+      storageCapacity: 500,
+      maxPop: 20,
+      popUsed: 4,
+      freeUnits: {},
+    };
+
+    // 1. Sidebar Production hides Stables manure and displays extraction remaining in %
+    render(<VillageSidebarPanels village={villageBase} territory={territory} />);
+    expect(screen.getByText(/50% left/)).toBeInTheDocument();
+    expect(screen.queryByText(/2,500 left/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/^Manure$/)).not.toBeInTheDocument();
+    cleanup();
+
+    // 2. Farmstead modal combines Stables (3) + Animal Pen (2) = +5/d Manure
+    render(
+      <BuildingModal
+        building={farmBld}
+        state={villageBase.state}
+        village={villageBase}
+        territory={territory}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(screen.getByText('Farmstead Production (/day)')).toBeInTheDocument();
+    expect(screen.getByText('+5/d')).toBeInTheDocument();
+    cleanup();
+
+    // 3. Stables modal displays +1 slot/Tier label and total Stables manure readout
+    render(
+      <BuildingModal
+        building={stablesBld}
+        state={villageBase.state}
+        village={villageBase}
+        territory={territory}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(screen.getByText(/All-Species Breeding \(\+1 slot\/Tier: 1–4/)).toBeInTheDocument();
+    expect(screen.getByText('Total Manure: +3/d (counted in Farmstead)')).toBeInTheDocument();
   });
 });

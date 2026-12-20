@@ -238,7 +238,11 @@ export default function CopperAgeBuildingPanels({
                 <span className="text-slate-200">{RESOURCES[s.resourceId]?.name ?? s.resourceId}</span>
                 <span className="text-emerald-300">
                   +{s.ratePerDay}/day
-                  {s.remaining !== null ? ` · ${s.remaining.toLocaleString()} left` : ''}
+                  {s.remainingPct !== null && s.remainingPct !== undefined
+                    ? ` · ${s.remainingPct}% left`
+                    : s.remaining !== null
+                      ? ` · ${s.remaining.toLocaleString()} left`
+                      : ''}
                 </span>
               </li>
             ))}
@@ -279,6 +283,9 @@ export default function CopperAgeBuildingPanels({
     const activePens = (state.buildings ?? []).filter(
       (b) => b.buildingId === 'animal_pen' && (!b.status || b.status === 'active'),
     );
+    const activeStables = (state.buildings ?? []).filter(
+      (b) => b.buildingId === 'stables' && (!b.status || b.status === 'active'),
+    );
     const penOutputs = [];
     if (activePens.length > 0) {
       for (const animalId of ANIMAL_PEN_SPECIES) {
@@ -301,6 +308,21 @@ export default function CopperAgeBuildingPanels({
         }
       }
     }
+    const stablesOutputs = [];
+    if (activeStables.length > 0) {
+      for (const animalId of STABLES_SPECIES) {
+        const qty = Math.max(0, Math.floor(state.animals?.[animalId] ?? 0));
+        const spec = LIVESTOCK[animalId];
+        if (!spec || qty <= 0) continue;
+        if (spec.dailyManure > 0) {
+          stablesOutputs.push({
+            resourceId: 'manure',
+            name: RESOURCES.manure?.name ?? 'Manure',
+            ratePerDay: Math.round(qty * spec.dailyManure * 100) / 100,
+          });
+        }
+      }
+    }
 
     const totalsMap = new Map();
     const addTotal = (resId, name, rate) => {
@@ -311,11 +333,12 @@ export default function CopperAgeBuildingPanels({
     };
     for (const s of farmStreams) addTotal(s.resourceId, s.name, s.ratePerDay);
     for (const p of penOutputs) addTotal(p.resourceId, p.name, p.ratePerDay);
+    for (const st of stablesOutputs) addTotal(st.resourceId, st.name, st.ratePerDay);
     const totals = Array.from(totalsMap.values()).sort((a, b) => b.ratePerDay - a.ratePerDay);
 
     const attachmentRows = (state.buildings ?? []).filter(
       (b) =>
-        ['crop_field', 'greenhouse', 'orchard', 'apiary', 'animal_pen'].includes(b.buildingId) &&
+        ['crop_field', 'greenhouse', 'orchard', 'apiary', 'animal_pen', 'stables'].includes(b.buildingId) &&
         (!b.status || b.status === 'active'),
     );
 
@@ -343,7 +366,7 @@ export default function CopperAgeBuildingPanels({
           </div>
         ) : (
           <p className="text-[11px] text-slate-500">
-            No active farm output yet. Plant Crop Fields, Greenhouses, Orchards, Apiaries, or house livestock in an Animal Pen.
+            No active farm output yet. Plant Crop Fields, Greenhouses, Orchards, Apiaries, or house livestock in an Animal Pen / Stables.
           </p>
         )}
 
@@ -355,7 +378,9 @@ export default function CopperAgeBuildingPanels({
               const myStreams =
                 att.buildingId === 'animal_pen'
                   ? penOutputs
-                  : farmStreams.filter((s) => s.buildingKey === key);
+                  : att.buildingId === 'stables'
+                    ? stablesOutputs
+                    : farmStreams.filter((s) => s.buildingKey === key);
               const paused = myStreams.some((s) => s.pausedByClimate);
               const isHalfDay = myStreams.some((s) => s.activeFraction === 0.5);
               const activeRateText = myStreams
@@ -904,14 +929,22 @@ export default function CopperAgeBuildingPanels({
     const stablesUsed =
       village.animalHousing?.stablesUsed ??
       STABLES_SPECIES.reduce((s, id) => s + (animals[id] ?? 0), 0);
+    const stablesDailyManure = STABLES_SPECIES.reduce((sum, specId) => {
+      const qty = Math.max(0, Math.floor(animals[specId] ?? 0));
+      const spec = LIVESTOCK[specId];
+      return sum + qty * (spec?.dailyManure ?? 0);
+    }, 0);
 
     return (
       <section className="space-y-3 rounded-lg border border-amber-800/60 bg-slate-950/70 p-3">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="font-semibold text-amber-300">Stables &amp; Breeding Nursery</h3>
           <span className="font-mono text-[11px] text-slate-300">
             Mounts: {stablesUsed}/{village.stablesCapacity ?? cap} · Breeding: {breedingJobs.length}/{totalSlots}
           </span>
+        </div>
+        <div className="font-mono text-[10px] text-amber-200/90">
+          Total Manure: +{stablesDailyManure}/d (counted in Farmstead)
         </div>
 
         <div className="grid grid-cols-2 gap-1.5 font-mono text-[11px]">
@@ -946,7 +979,7 @@ export default function CopperAgeBuildingPanels({
 
         <div className="space-y-1.5 border-t border-slate-800 pt-2">
           <div className="text-[11px] font-semibold text-amber-200">
-            All-Species Breeding (1 slot/Lv, -10% timers/Lv)
+            All-Species Breeding (+1 slot/Tier: 1–4, -10% timers/Lv)
           </div>
           <div className="grid grid-cols-2 gap-1.5 text-[10px] sm:grid-cols-3">
             {Object.values(LIVESTOCK).map((spec) => {

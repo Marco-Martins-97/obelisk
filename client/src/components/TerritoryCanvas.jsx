@@ -20,11 +20,14 @@ import {
 import {
   aggregateTerritoryTileOverlays,
   drawAtlasSprite,
+  drawBuildingNightLightOverlay,
   drawCityWallEdges,
   drawStackedOverlayBadges,
+  getDayNightLightingState,
   resolveBuildingSpriteKey,
   resolveExcavationSpriteKey,
   resolveForestSpriteKey,
+  resolveNightTerrainKey,
   subscribeSpritesReady,
 } from '../utils/spriteAtlas.js';
 import { drawGameplayMarker, drawSurfaceTile } from '../utils/tileSprites.js';
@@ -221,6 +224,10 @@ export default function TerritoryCanvas({
     const excavationOverlayKeys = isExcavationAoeActive
       ? new Set(activeAoe.coords.map((pt) => `${pt.x},${pt.y}`))
       : null;
+    const lighting = viewMode === 'gameplay' ? getDayNightLightingState(calendar) : null;
+    const useNightTerrain = Boolean(lighting?.useNightTerrain);
+    const litBuildings = [];
+    const deferredBadges = [];
 
     for (let y = startY; y <= endY; y += 1) {
       const dy = Math.floor(offsetY + y * tileSize);
@@ -263,13 +270,15 @@ export default function TerritoryCanvas({
               ? `ground_${territory.biome}`
               : territory.biome;
           const surfaceKey = subTile.isWater ? subTile.waterType : groundBiome;
-          if (!drawAtlasSprite(ctx, 'terrain', surfaceKey, dx, dy, w, h)) {
+          const surfaceSpriteKey = resolveNightTerrainKey(surfaceKey, useNightTerrain);
+          if (!drawAtlasSprite(ctx, 'terrain', surfaceSpriteKey, dx, dy, w, h)) {
             drawSurfaceTile(ctx, surfaceKey, dx, dy, Math.max(w, h));
           }
 
           const forestKey = resolveForestSpriteKey(territory.biome, subTile, tileDetail);
           if (forestKey) {
-            if (!drawAtlasSprite(ctx, 'terrain', forestKey, dx, dy, w, h)) {
+            const forestSpriteKey = resolveNightTerrainKey(forestKey, useNightTerrain);
+            if (!drawAtlasSprite(ctx, 'terrain', forestSpriteKey, dx, dy, w, h)) {
               if (!forestKey.endsWith('_zero')) {
                 drawGameplayMarker(ctx, 'timber', dx, dy, Math.max(w, h));
               }
@@ -366,7 +375,16 @@ export default function TerritoryCanvas({
           });
         }
 
-        // Render all stackable active dispatches (Gather, Hunt, Team, Water, Prospect, Build) + plot/building statuses
+        // Apply DN3 atmospheric Dawn/Dusk/Night tint pass over gameplay tiles before emissive lights & badges
+        if (lighting?.tintColor) {
+          ctx.fillStyle = lighting.tintColor;
+          ctx.fillRect(dx, dy, w, h);
+        }
+        if (lighting && lighting.glowStrength > 0.01 && building && building.status === 'active') {
+          litBuildings.push({ building, dx, dy, w, h });
+        }
+
+        // Defer stackable active dispatch & plot status badges so they stay bright above night lighting
         const tileBadges = aggregateTerritoryTileOverlays({
           x,
           y,
@@ -377,7 +395,9 @@ export default function TerritoryCanvas({
           territory,
           tileDetails,
         });
-        drawStackedOverlayBadges(ctx, tileBadges, dx, dy, w, h);
+        if (tileBadges.length > 0) {
+          deferredBadges.push({ tileBadges, dx, dy, w, h });
+        }
 
         if (selectedTileCoords && selectedTileCoords.x === x && selectedTileCoords.y === y) {
           ctx.strokeStyle = '#000000';
@@ -385,6 +405,26 @@ export default function TerritoryCanvas({
           ctx.strokeRect(dx + 0.5, dy + 0.5, Math.max(1, w - 1), Math.max(1, h - 1));
         }
       }
+    }
+
+    // DN3 emissive window/forge/hearth glows + soft additive halos spilling across neighboring tiles
+    if (lighting && lighting.glowStrength > 0.01) {
+      for (const entry of litBuildings) {
+        drawBuildingNightLightOverlay(
+          ctx,
+          entry.building,
+          entry.dx,
+          entry.dy,
+          entry.w,
+          entry.h,
+          lighting.glowStrength,
+        );
+      }
+    }
+
+    // Render deferred action/status badges crisply above night tint & lighting halos
+    for (const entry of deferredBadges) {
+      drawStackedOverlayBadges(ctx, entry.tileBadges, entry.dx, entry.dy, entry.w, entry.h);
     }
 
     // Draw contextual AoE overlay (hovering/selected AoE building or Build menu hover preview)

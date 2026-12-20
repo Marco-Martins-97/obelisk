@@ -99,9 +99,9 @@ export const TILE_ACTION_TABLES = Object.freeze({
       { itemId: null, min: 0, max: 0, weight: 16 },
     ]),
     forest: Object.freeze([
-      { itemId: 'sticks', min: 1, max: 3, weight: 38 },
-      { itemId: 'berries', min: 1, max: 3, weight: 30 },
-      { itemId: 'biome_sapling', min: 1, max: 1, weight: 14 },
+      { itemId: 'sticks', min: 1, max: 3, weight: 45 },
+      { itemId: 'berries', min: 1, max: 3, weight: 36 },
+      { itemId: 'biome_sapling', min: 1, max: 1, weight: 1 },
       { itemId: null, min: 0, max: 0, weight: 18 },
     ]),
     water: Object.freeze([

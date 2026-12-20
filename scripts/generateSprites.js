@@ -22,6 +22,7 @@ import {
   BIOMES,
   BUILDINGS,
   CLIMATE_EVENTS_BALANCE,
+  CROPS,
   RESOURCES,
   TECHNOLOGIES,
   UNITS,
@@ -305,8 +306,8 @@ const TIER_PALETTE = {
 // 1. DESIGN B TERRAIN, WOODLAND FLOORS, WALLS & POIs (48x48)
 // =========================================================================
 
-function drawTerrain48(s, kind, seedVal = 7) {
-  const bases = {
+function drawTerrain48(s, kind, seedVal = 7, night = false) {
+  const dayBases = {
     ocean: ['#1e3a8a', '#1d4ed8', '#2563eb', '#60a5fa'],
     lake: ['#1d4ed8', '#2563eb', '#3b82f6', '#93c5fd'],
     river: ['#0369a1', '#0284c7', '#0ea5e9', '#bae6fd'],
@@ -324,14 +325,35 @@ function drawTerrain48(s, kind, seedVal = 7) {
     mountain: ['#44403c', '#57534e', '#78716c', '#f8fafc'],
     fog: ['#090e1a', '#0f172a', '#1e293b', '#334155'],
   };
+  const nightBases = {
+    ocean: ['#09132e', '#0c1b40', '#132959', '#38bdf8'],
+    lake: ['#0a1738', '#0f234c', '#18376b', '#7dd3fc'],
+    river: ['#0b1c36', '#0f2340', '#183e63', '#bae6fd'],
+    spring: ['#0e253f', '#143659', '#2a6f97', '#e0f2fe'],
+    grassland: ['#101f24', '#16282e', '#1e363c', '#2d5154'],
+    temperate_forest: ['#0e1c20', '#14262b', '#0f2e28', '#22594a'],
+    ground_temperate_forest: ['#102024', '#162b30', '#1d383e', '#2c5252'],
+    taiga: ['#121b26', '#192433', '#1c3336', '#3d636e'],
+    ground_taiga: ['#151f2b', '#1d2938', '#273647', '#42556b'],
+    tropical_forest: ['#081a18', '#0d2621', '#103b31', '#1e5c4d'],
+    ground_tropical_forest: ['#0a1e1a', '#102c25', '#153d32', '#23594a'],
+    savanna: ['#221d1a', '#2e261f', '#3d3324', '#5c4b32'],
+    desert: ['#29201b', '#382a21', '#4a3728', '#6e563e'],
+    tundra: ['#1e293b', '#2b384c', '#475569', '#94a3b8'],
+    mountain: ['#171a26', '#212636', '#333c52', '#cbd5e1'],
+    fog: ['#050811', '#090e1a', '#111827', '#1e293b'],
+  };
+  const bases = night ? nightBases : dayBases;
   const pal = bases[kind] || bases.grassland;
   s.px(0, 0, pal[1], 48, 48);
 
+  const isWater = kind === 'ocean' || kind === 'lake' || kind === 'river' || kind === 'spring';
   for (let i = 0; i < 34; i += 1) {
     const rx = Math.floor(hash2(seedVal * 31 + i, i * 17, 1) * 44);
     const ry = Math.floor(hash2(seedVal * 19 + i, i * 29, 2) * 44);
-    if (kind === 'ocean' || kind === 'lake' || kind === 'river' || kind === 'spring') {
-      s.px(rx, ry, i % 3 === 0 ? pal[3] : pal[2], 6, 1);
+    if (isWater) {
+      s.px(rx, ry, i % 3 === 0 ? pal[3] : pal[2], night ? 4 : 6, 1);
+      if (night && i % 6 === 0) s.px(rx + 2, ry - 1, '#e0f2fe', 1, 1);
       if (i % 4 === 0) s.px(rx + 1, ry + 1, pal[0], 4, 1);
     } else if (kind === 'desert' || kind === 'savanna') {
       s.px(rx, ry, i % 2 === 0 ? pal[2] : pal[0], 7, 1);
@@ -344,64 +366,92 @@ function drawTerrain48(s, kind, seedVal = 7) {
   }
 
   if (kind === 'mountain') {
-    s.px(4, 42, '#1c1917', 40, 4);
+    s.px(4, 42, night ? '#0b0e17' : '#1c1917', 40, 4);
     for (let row = 0; row < 30; row += 1) {
       const half = Math.floor((row * 19) / 30) + 1;
-      s.px(24 - half, 7 + row, '#78716c', half, 1);
-      s.px(24, 7 + row, '#44403c', half, 1);
+      s.px(24 - half, 7 + row, night ? '#3f4963' : '#78716c', half, 1);
+      s.px(24, 7 + row, night ? '#212738' : '#44403c', half, 1);
     }
     for (let row = 0; row < 10; row += 1) {
       const half = Math.floor((row * 7) / 10) + 1;
-      s.px(24 - half, 7 + row, '#f8fafc', half, 1);
-      s.px(24, 7 + row, '#cbd5e1', half, 1);
+      s.px(24 - half, 7 + row, night ? '#cbd5e1' : '#f8fafc', half, 1);
+      s.px(24, 7 + row, night ? '#64748b' : '#cbd5e1', half, 1);
     }
   } else if (kind === 'temperate_forest' || kind === 'tropical_forest' || kind === 'taiga') {
-    drawForestOverlay48(s, kind === 'taiga' ? 'forest_taiga' : kind === 'tropical_forest' ? 'forest_tropical' : 'forest_temperate');
+    drawForestOverlay48(
+      s,
+      kind === 'taiga' ? 'forest_taiga' : kind === 'tropical_forest' ? 'forest_tropical' : 'forest_temperate',
+      'full',
+      night,
+    );
   } else if (kind === 'spring') {
-    s.disc(24, 24, 10, '#38bdf8', '#0c4a6e');
-    s.px(19, 19, '#e0f2fe', 6, 3);
+    s.disc(24, 24, 10, night ? '#2a6f97' : '#38bdf8', night ? '#071c30' : '#0c4a6e');
+    s.px(19, 19, night ? '#bae6fd' : '#e0f2fe', 6, 3);
   }
 }
 
-function drawTreeAt48(s, tx, ty, kind) {
-  s.px(tx - 6, ty + 7, 'rgba(0,0,0,0.32)', 13, 3);
-  s.px(tx - 1, ty + 2, '#5c3a21', 3, 7);
+function drawTreeAt48(s, tx, ty, kind, night = false) {
+  s.px(tx - 6, ty + 7, night ? 'rgba(0,0,0,0.45)' : 'rgba(0,0,0,0.32)', 13, 3);
+  s.px(tx - 1, ty + 2, night ? '#1e1612' : '#5c3a21', 3, 7);
   if (kind === 'forest_taiga') {
     for (let r = 0; r < 11; r += 1) {
       const half = Math.floor(r * 0.75) + 1;
-      s.px(tx - half, ty - 8 + r, '#166534', half, 1);
-      s.px(tx, ty - 8 + r, '#064e3b', half, 1);
+      s.px(tx - half, ty - 8 + r, night ? '#133538' : '#166534', half, 1);
+      s.px(tx, ty - 8 + r, night ? '#0b2226' : '#064e3b', half, 1);
     }
-    s.px(tx - 1, ty - 8, '#e2e8f0', 2, 2);
+    s.px(tx - 1, ty - 8, night ? '#94a3b8' : '#e2e8f0', 2, 2);
   } else {
-    const leaf = kind === 'forest_tropical' ? '#059669' : '#15803d';
-    const hi = kind === 'forest_tropical' ? '#34d399' : '#4ade80';
-    s.outlineBox(tx - 7, ty - 7, 15, 11, leaf, '#052e16', hi, '#064e3b');
+    const leaf = night
+      ? (kind === 'forest_tropical' ? '#0e3633' : '#102e33')
+      : (kind === 'forest_tropical' ? '#059669' : '#15803d');
+    const hi = night
+      ? (kind === 'forest_tropical' ? '#1f5e56' : '#265859')
+      : (kind === 'forest_tropical' ? '#34d399' : '#4ade80');
+    const sh = night ? '#07171a' : '#064e3b';
+    const out = night ? '#050c0f' : '#052e16';
+    s.outlineBox(tx - 7, ty - 7, 15, 11, leaf, out, hi, sh);
   }
 }
 
-function drawStumpAndRoots48(s, tx, ty, snow = false) {
-  s.px(tx - 5, ty + 6, 'rgba(0,0,0,0.28)', 11, 3);
+function drawStumpAndRoots48(s, tx, ty, snow = false, night = false) {
+  s.px(tx - 5, ty + 6, night ? 'rgba(0,0,0,0.42)' : 'rgba(0,0,0,0.28)', 11, 3);
   // Exposed gnarled roots around the cut base
-  s.px(tx - 5, ty + 5, '#451a03', 4, 2);
-  s.px(tx + 2, ty + 5, '#451a03', 4, 2);
-  s.px(tx - 1, ty + 6, '#3b2412', 3, 2);
-  s.outlineBox(tx - 3, ty + 1, 7, 5, '#78350f', '#1c1917', '#eab308', '#451a03');
-  s.px(tx - 1, ty + 2, snow ? '#e2e8f0' : '#fef08a', 3, 1);
-  s.px(tx + 5, ty + 6, '#d97706', 2, 1);
+  s.px(tx - 5, ty + 5, night ? '#1c1410' : '#451a03', 4, 2);
+  s.px(tx + 2, ty + 5, night ? '#1c1410' : '#451a03', 4, 2);
+  s.px(tx - 1, ty + 6, night ? '#16100d' : '#3b2412', 3, 2);
+  s.outlineBox(
+    tx - 3,
+    ty + 1,
+    7,
+    5,
+    night ? '#3b2618' : '#78350f',
+    night ? '#0b0e14' : '#1c1917',
+    night ? '#7a5c3a' : '#eab308',
+    night ? '#1c1410' : '#451a03',
+  );
+  s.px(tx - 1, ty + 2, night ? (snow ? '#94a3b8' : '#8a7a5c') : (snow ? '#e2e8f0' : '#fef08a'), 3, 1);
+  s.px(tx + 5, ty + 6, night ? '#5c3c22' : '#d97706', 2, 1);
 }
 
-function drawForestOverlay48(s, kind, stage = 'full') {
+function drawForestOverlay48(s, kind, stage = 'full', night = false) {
   const spots = [[12, 15], [34, 16], [22, 32]];
   const treeCounts = { full: 3, med: 2, low: 1, zero: 0 };
   const keep = treeCounts[stage] ?? 3;
   spots.forEach(([tx, ty], i) => {
-    if (i < keep) drawTreeAt48(s, tx, ty, kind);
-    else drawStumpAndRoots48(s, tx, ty, kind === 'forest_taiga');
+    if (i < keep) drawTreeAt48(s, tx, ty, kind, night);
+    else drawStumpAndRoots48(s, tx, ty, kind === 'forest_taiga', night);
   });
   if (stage === 'low') {
-    s.outlineBox(28, 35, 11, 4, '#92400e', '#141820', '#b45309');
-    s.px(37, 36, '#fde68a', 2, 2);
+    s.outlineBox(
+      28,
+      35,
+      11,
+      4,
+      night ? '#452815' : '#92400e',
+      night ? '#0a0d14' : '#141820',
+      night ? '#633c22' : '#b45309',
+    );
+    s.px(37, 36, night ? '#947e56' : '#fde68a', 2, 2);
   }
 }
 
@@ -518,13 +568,26 @@ function drawBuilding48(s, id, tier = 1) {
   }
 
   if (id.startsWith('crop_field')) {
-    const cState = id.endsWith('ready')
-      ? 'ready'
-      : id.endsWith('growing')
-        ? 'growing'
-        : id.endsWith('withered')
-          ? 'withered'
-          : 'empty';
+    const suffix = id.slice('crop_field_'.length);
+    if (suffix === 'rice') {
+      // Flooded rice paddy frame (mud/stone dyke + shimmering water trenches)
+      s.outlineBox(4, 7, 40, 34, '#574c3f', '#291a0d', '#7c6d5c', '#2b241c');
+      s.px(6, 9, '#0284c7', 36, 30);
+      s.px(6, 9, '#38bdf8', 36, 1);
+      for (let r = 0; r < 5; r += 1) {
+        const ry = 12 + r * 6;
+        s.px(7, ry, '#7dd3fc', 34, 1);
+        for (let c = 0; c < 8; c += 1) {
+          const cx = 8 + c * 4;
+          s.px(cx, ry - 2, '#16a34a', 2, 3);
+          s.px(cx + 1, ry - 3, '#4ade80', 1, 2);
+          s.px(cx, ry + 1, '#0369a1', 2, 1);
+        }
+      }
+      return;
+    }
+
+    const cState = suffix;
     s.outlineBox(4, 7, 40, 34, '#6b4226', '#291a0d', tier >= 4 ? '#94a3b8' : '#8b5a36', '#422613');
     for (let r = 0; r < 5; r += 1) {
       const ry = 11 + r * 6;
@@ -532,9 +595,66 @@ function drawBuilding48(s, id, tier = 1) {
       if (cState === 'empty') continue;
       for (let c = 0; c < 8; c += 1) {
         const cx = 8 + c * 4;
-        if (cState === 'ready') {
-          s.px(cx, ry - 3, tier >= 4 ? '#f59e0b' : '#ca8a04', 2, 4);
+        if (cState === 'grain' || cState === 'ready') {
+          s.px(cx, ry - 3, tier >= 4 && cState === 'ready' ? '#f59e0b' : '#ca8a04', 2, 4);
           s.px(cx, ry - 4, '#fef08a', 2, 2);
+        } else if (cState === 'rye') {
+          const sway = (c + r) % 2;
+          s.px(cx + sway, ry - 4, '#a18852', 1, 5);
+          s.px(cx, ry - 5, '#e7d79c', 2, 2);
+          s.px(cx + 1, ry - 6, '#fef9c3', 1, 1);
+        } else if (cState === 'millet') {
+          s.px(cx, ry - 2, '#65a30d', 2, 3);
+          s.px(cx, ry - 4, '#d97706', 2, 2);
+          s.px(cx + (c % 2), ry - 5, '#fcd34d', 1, 1);
+        } else if (cState === 'cabbage') {
+          if (c % 2 === 0) {
+            const bx = cx + 1;
+            s.px(bx - 1, ry - 2, '#14532d', 5, 4);
+            s.px(bx, ry - 3, '#22c55e', 3, 4);
+            s.px(bx, ry - 2, '#86efac', 2, 2);
+            s.px(bx + 1, ry - 1, '#bbf7d0', 1, 1);
+          }
+        } else if (cState === 'vegetables') {
+          s.px(cx, ry - 1, '#ea580c', 2, 2);
+          s.px(cx, ry - 1, '#fdba74', 1, 1);
+          s.px(cx - 1, ry - 3, '#15803d', 1, 2);
+          s.px(cx + 1, ry - 3, '#22c55e', 2, 2);
+          s.px(cx, ry - 4, '#4ade80', 1, 1);
+        } else if (cState === 'turnip') {
+          s.px(cx, ry - 1, '#9333ea', 3, 2);
+          s.px(cx, ry, '#f1f5f9', 3, 1);
+          s.px(cx + 1, ry - 3, '#16a34a', 2, 2);
+          s.px(cx, ry - 4, '#4ade80', 1, 1);
+        } else if (cState === 'flax') {
+          s.px(cx, ry - 3, '#4d7c0f', 1, 4);
+          s.px(cx + 2, ry - 2, '#65a30d', 1, 3);
+          if ((c + r) % 2 === 0) {
+            s.px(cx - 1, ry - 4, '#38bdf8', 2, 2);
+            s.px(cx, ry - 4, '#e0f2fe', 1, 1);
+          } else {
+            s.px(cx + 1, ry - 3, '#60a5fa', 2, 1);
+          }
+        } else if (cState === 'chickpeas') {
+          s.px(cx, ry - 2, '#4d7c0f', 3, 3);
+          s.px(cx + 1, ry - 3, '#84cc16', 2, 2);
+          if (c % 2 === 0) {
+            s.px(cx, ry - 1, '#eab308', 1, 2);
+            s.px(cx + 2, ry - 2, '#fde68a', 1, 1);
+          }
+        } else if (cState === 'melon') {
+          s.px(cx, ry - 1, '#15803d', 4, 2);
+          if (c % 2 === 1 && r % 2 === 0) {
+            s.px(cx - 1, ry - 3, '#052e16', 5, 4);
+            s.px(cx, ry - 3, '#22c55e', 3, 3);
+            s.px(cx, ry - 2, '#14532d', 1, 2);
+            s.px(cx + 2, ry - 2, '#14532d', 1, 2);
+            s.px(cx + 1, ry - 3, '#86efac', 1, 1);
+          } else if (c % 3 === 0 && r % 2 === 1) {
+            s.px(cx, ry - 3, '#052e16', 4, 4);
+            s.px(cx + 1, ry - 2, '#16a34a', 2, 2);
+            s.px(cx + 1, ry - 2, '#4ade80', 1, 1);
+          }
         } else if (cState === 'withered') {
           s.px(cx, ry - 1, '#78716c', 2, 2);
         } else {
@@ -1338,6 +1458,7 @@ function drawOverlayBadgeSprite(s, id) {
     action_build: ['#d97706', '#fef3c7'],
     status_ready: ['#ca8a04', '#fef08a'],
     status_withered: ['#57534e', '#d6d3d1'],
+    status_paused: ['#1e293b', '#f59e0b'],
     status_damaged: ['#b91c1c', '#fecaca'],
     status_crafting: ['#0369a1', '#bae6fd'],
     status_depleted: ['#334155', '#94a3b8'],
@@ -1404,6 +1525,20 @@ function drawOverlayBadgeSprite(s, id) {
       s.px(7, 5, '#78350f', 2, 8);
       s.px(4, 4, tierCol, 8, 3);
     }
+    return;
+  }
+
+  if (id === 'status_paused') {
+    s.px(2, 1, '#0f172a', 12, 14);
+    s.px(1, 2, '#0f172a', 14, 12);
+    s.px(2, 2, '#f59e0b', 12, 12);
+    s.px(3, 3, '#1e293b', 10, 10);
+    s.px(3, 3, '#334155', 10, 1);
+    s.px(11, 3, '#38bdf8', 2, 2);
+    s.px(5, 5, '#fef3c7', 2, 6);
+    s.px(9, 5, '#fef3c7', 2, 6);
+    s.px(5, 5, '#ffffff', 2, 1);
+    s.px(9, 5, '#ffffff', 2, 1);
     return;
   }
 
@@ -1526,6 +1661,7 @@ function main() {
     'crop_field_growing',
     'crop_field_ready',
     'crop_field_withered',
+    ...Object.keys(CROPS).map((cropId) => `crop_field_${cropId}`),
     'orchard_empty',
     'orchard_growing',
     'orchard_ready',
@@ -1543,30 +1679,50 @@ function main() {
   for (const biomeId of Object.keys(BIOMES)) {
     terrainEntries.push({
       key: biomeId,
-      draw: (cell, i) => drawTerrain48(cell, biomeId, i + 1),
+      draw: (cell, i) => drawTerrain48(cell, biomeId, i + 1, false),
+    });
+    terrainEntries.push({
+      key: `${biomeId}_night`,
+      draw: (cell, i) => drawTerrain48(cell, biomeId, i + 1, true),
     });
   }
   for (const waterId of ['lake', 'river', 'spring']) {
     terrainEntries.push({
       key: waterId,
-      draw: (cell, i) => drawTerrain48(cell, waterId, i + 11),
+      draw: (cell, i) => drawTerrain48(cell, waterId, i + 11, false),
+    });
+    terrainEntries.push({
+      key: `${waterId}_night`,
+      draw: (cell, i) => drawTerrain48(cell, waterId, i + 11, true),
     });
   }
   for (const groundKey of ['ground_temperate_forest', 'ground_taiga', 'ground_tropical_forest']) {
     terrainEntries.push({
       key: groundKey,
-      draw: (cell, i) => drawTerrain48(cell, groundKey, i + 41),
+      draw: (cell, i) => drawTerrain48(cell, groundKey, i + 41, false),
+    });
+    terrainEntries.push({
+      key: `${groundKey}_night`,
+      draw: (cell, i) => drawTerrain48(cell, groundKey, i + 41, true),
     });
   }
   for (const forestKey of ['forest_temperate', 'forest_taiga', 'forest_tropical']) {
     terrainEntries.push({
       key: forestKey,
-      draw: (cell) => drawForestOverlay48(cell, forestKey, 'full'),
+      draw: (cell) => drawForestOverlay48(cell, forestKey, 'full', false),
+    });
+    terrainEntries.push({
+      key: `${forestKey}_night`,
+      draw: (cell) => drawForestOverlay48(cell, forestKey, 'full', true),
     });
     for (const stage of ['med', 'low', 'zero']) {
       terrainEntries.push({
         key: `${forestKey}_${stage}`,
-        draw: (cell) => drawForestOverlay48(cell, forestKey, stage),
+        draw: (cell) => drawForestOverlay48(cell, forestKey, stage, false),
+      });
+      terrainEntries.push({
+        key: `${forestKey}_${stage}_night`,
+        draw: (cell) => drawForestOverlay48(cell, forestKey, stage, true),
       });
     }
   }
@@ -1630,6 +1786,7 @@ function main() {
     'action_build',
     'status_ready',
     'status_withered',
+    'status_paused',
     'status_damaged',
     'status_crafting',
     'status_depleted',

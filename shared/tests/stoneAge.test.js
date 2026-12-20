@@ -97,6 +97,7 @@ import {
   getTaskCancelInfo,
   getTaskPhase,
   getTileRemainingResources,
+  getTotalStablesBreedingSlots,
   getUnitCombatStats,
   getUnitMythicRefitRules,
   getUnitRefitRule,
@@ -118,6 +119,8 @@ import {
   rollForestPredatorEncounter,
   rollTileActionYield,
   slaughterLivestock,
+  TILE_ACTION_TABLES,
+  TIMBER_FOREST_DISCOVERY_BALANCE,
   trimUnitsBalanced,
   unlockContinentRingIfTerritoryComplete,
   validateBuildingPlacement,
@@ -1150,6 +1153,45 @@ describe('Stage 4 Copper Age: Smithy tools, fractional Tier scaling, auto-produc
     expect(summary.find((s) => s.resourceId === 'water').ratePerDay).toBe(50);
     expect(summary.find((s) => s.resourceId === 'manure').ratePerDay).toBe(3);
     expect(summary.find((s) => s.resourceId === 'milk').ratePerDay).toBe(6);
+
+    // When includeFarmAttachments is false (sidebar Production), both Pen & Stables manure are excluded
+    const sidebarSummary = getVillageDailyProductionSummary({
+      buildings: [
+        { buildingId: 'well', x: 10, y: 10, tier: 2, level: 1, status: 'active' },
+        { buildingId: 'animal_pen', x: 11, y: 10, tier: 2, level: 1, status: 'active' },
+        { buildingId: 'stables', x: 12, y: 10, tier: 2, level: 1, status: 'active' },
+        { buildingId: 'clay_pit', x: 13, y: 10, tier: 2, level: 1, status: 'active' },
+      ],
+      territory: {
+        size: 25,
+        tiles: Array.from({ length: 625 }, () => ({ isWater: false, buildable: true, forestDensity: 0 })),
+      },
+      tileDetails: { '13,10': { clayLeft: 2500 } },
+      animals: { goat: 2, horse: 1 },
+      includeFarmAttachments: false,
+    });
+    expect(sidebarSummary.find((s) => s.resourceId === 'manure')).toBeUndefined();
+    expect(sidebarSummary.find((s) => s.resourceId === 'milk')).toBeUndefined();
+    expect(sidebarSummary.find((s) => s.resourceId === 'clay').remainingPct).toBe(50);
+    expect(sidebarSummary.find((s) => s.resourceId === 'water').remainingPct).toBeNull();
+
+    // Rebalanced sapling drop weights & Timber Camp discovery probabilities
+    expect(TILE_ACTION_TABLES.gather.forest.find((e) => e.itemId === 'biome_sapling').weight).toBe(1);
+    expect(TIMBER_FOREST_DISCOVERY_BALANCE.categoryWeights.sapling).toBe(12);
+    expect(TIMBER_FOREST_DISCOVERY_BALANCE.categoryWeights.predator).toBe(40);
+    expect(TIMBER_FOREST_DISCOVERY_BALANCE.categoryWeights.animal).toBe(36);
+    expect(TIMBER_FOREST_DISCOVERY_BALANCE.dailyChanceByTier[2]).toBe(0.15);
+
+    // Option S1: Stables breeding slots scale strictly by Tier (1 / 2 / 3 / 4)
+    expect(getTotalStablesBreedingSlots([{ buildingId: 'stables', tier: 2, level: 1, status: 'active' }])).toBe(1);
+    expect(getTotalStablesBreedingSlots([{ buildingId: 'stables', tier: 2, level: 3, status: 'active' }])).toBe(1);
+    expect(getTotalStablesBreedingSlots([{ buildingId: 'stables', tier: 3, level: 1, status: 'active' }])).toBe(2);
+    expect(getTotalStablesBreedingSlots([{ buildingId: 'stables', tier: 4, level: 1, status: 'active' }])).toBe(3);
+    expect(getTotalStablesBreedingSlots([{ buildingId: 'stables', tier: 5, level: 1, status: 'active' }])).toBe(4);
+    const stablesTierPreview = getBuildingUpgradePreview({
+      building: { buildingId: 'stables', tier: 2, level: 3 },
+    });
+    expect(stablesTierPreview.nextTier.summary).toContain('+1 Breeding Slots');
   });
 
   it('scales Well output by territory + tile moisture, runs 3-day grace + Wall degradation, repairs, and safe demolish checks', () => {
