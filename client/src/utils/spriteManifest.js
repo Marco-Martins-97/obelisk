@@ -565,20 +565,24 @@ export const SPRITE_SHEETS = Object.freeze({
         9,
         8
       ],
-      "orchard_empty": [
+      "crop_field_cotton": [
         10,
         8
       ],
-      "orchard_growing": [
+      "orchard_empty": [
         11,
         8
       ],
-      "orchard_ready": [
+      "orchard_growing": [
         12,
         8
       ],
-      "orchard_withered": [
+      "orchard_ready": [
         13,
+        8
+      ],
+      "orchard_withered": [
+        14,
         8
       ]
     }
@@ -1055,312 +1059,320 @@ export const SPRITE_SHEETS = Object.freeze({
         0,
         2
       ],
-      "beeswax": [
+      "cotton": [
         1,
+        2
+      ],
+      "cloth": [
+        2,
+        2
+      ],
+      "beeswax": [
+        3,
         2
       ],
       "honeycomb": [
-        2,
+        4,
         2
       ],
       "ancient_blueprint": [
-        3,
+        5,
         2
       ],
       "obelisk_blueprint": [
-        4,
+        6,
         2
       ],
       "berries": [
-        5,
+        7,
         2
       ],
       "roots": [
-        6,
+        8,
         2
       ],
       "rye": [
-        7,
+        9,
         2
       ],
       "grain": [
-        8,
+        10,
         2
       ],
       "rice": [
-        9,
+        11,
         2
       ],
       "millet": [
-        10,
+        12,
         2
       ],
       "flour": [
-        11,
+        13,
         2
       ],
       "cabbage": [
-        12,
+        14,
         2
       ],
       "turnip": [
-        13,
+        15,
         2
       ],
       "chickpeas": [
-        14,
-        2
+        0,
+        3
       ],
       "melon": [
-        15,
-        2
+        1,
+        3
       ],
       "pears": [
-        0,
+        2,
         3
       ],
       "olives": [
-        1,
+        3,
         3
       ],
       "olive_oil": [
-        2,
+        4,
         3
       ],
       "oranges": [
-        3,
+        5,
         3
       ],
       "dates": [
-        4,
+        6,
         3
       ],
       "roasted_chickpeas": [
-        5,
+        7,
         3
       ],
       "cabbage_soup": [
-        6,
+        8,
         3
       ],
       "honey_preserves": [
-        7,
+        9,
         3
       ],
       "oil_preserves": [
-        8,
+        10,
         3
       ],
       "hunters_stew": [
-        9,
+        11,
         3
       ],
       "meat_pie": [
-        10,
+        12,
         3
       ],
       "seafood_platter": [
-        11,
+        13,
         3
       ],
       "royal_banquet": [
-        12,
+        14,
         3
       ],
       "meat": [
-        13,
+        15,
         3
       ],
       "cooked_meat": [
-        14,
-        3
+        0,
+        4
       ],
       "dried_meat": [
-        15,
-        3
+        1,
+        4
       ],
       "salted_meat": [
-        0,
+        2,
         4
       ],
       "smoked_meat": [
-        1,
+        3,
         4
       ],
       "fish": [
-        2,
+        4,
         4
       ],
       "cooked_fish": [
-        3,
+        5,
         4
       ],
       "dried_fish": [
-        4,
+        6,
         4
       ],
       "salted_fish": [
-        5,
+        7,
         4
       ],
       "smoked_fish": [
-        6,
+        8,
         4
       ],
       "milk": [
-        7,
+        9,
         4
       ],
       "cheese": [
-        8,
+        10,
         4
       ],
       "waxed_cheese": [
-        9,
+        11,
         4
       ],
       "eggs": [
-        10,
+        12,
         4
       ],
       "apples": [
-        11,
+        13,
         4
       ],
       "vegetables": [
-        12,
+        14,
         4
       ],
       "honey": [
-        13,
+        15,
         4
       ],
       "bread": [
-        14,
-        4
+        0,
+        5
       ],
       "honey_bread": [
-        15,
-        4
+        1,
+        5
       ],
       "copper_nugget": [
-        0,
+        2,
         5
       ],
       "iron_nugget": [
-        1,
+        3,
         5
       ],
       "tin_nugget": [
-        2,
+        4,
         5
       ],
       "nickel_nugget": [
-        3,
+        5,
         5
       ],
       "silver_nugget": [
-        4,
+        6,
         5
       ],
       "gold_nugget": [
-        5,
+        7,
         5
       ],
       "gems_nugget": [
-        6,
+        8,
         5
       ],
       "copper_ingot": [
-        7,
+        9,
         5
       ],
       "bronze_ingot": [
-        8,
+        10,
         5
       ],
       "iron_ingot": [
-        9,
+        11,
         5
       ],
       "steel_ingot": [
-        10,
+        12,
         5
       ],
       "black_steel_ingot": [
-        11,
+        13,
         5
       ],
       "red_steel_ingot": [
-        12,
-        5
-      ],
-      "blue_steel_ingot": [
-        13,
-        5
-      ],
-      "copper_ore": [
         14,
         5
       ],
-      "tin_ore": [
+      "blue_steel_ingot": [
         15,
         5
       ],
-      "iron_ore": [
+      "copper_ore": [
         0,
         6
       ],
-      "nickel_ore": [
+      "tin_ore": [
         1,
         6
       ],
-      "silver_ore": [
+      "iron_ore": [
         2,
         6
       ],
-      "gold_ore": [
+      "nickel_ore": [
         3,
         6
       ],
-      "coal": [
+      "silver_ore": [
         4,
         6
       ],
-      "flux": [
+      "gold_ore": [
         5,
         6
       ],
-      "gems": [
+      "coal": [
         6,
         6
       ],
-      "horse": [
+      "flux": [
         7,
         6
       ],
-      "donkey": [
+      "gems": [
         8,
         6
       ],
-      "goat": [
+      "horse": [
         9,
         6
       ],
-      "sheep": [
+      "donkey": [
         10,
         6
       ],
-      "chicken": [
+      "goat": [
         11,
         6
       ],
-      "queen_bee": [
+      "sheep": [
         12,
         6
       ],
-      "water": [
+      "chicken": [
         13,
+        6
+      ],
+      "queen_bee": [
+        14,
+        6
+      ],
+      "water": [
+        15,
         6
       ]
     }

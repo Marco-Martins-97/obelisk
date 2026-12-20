@@ -313,7 +313,7 @@ describe('Sprite Atlases, PNG Integrity & Stackable Tile Overlays', () => {
     ]);
   });
 
-  it('gives all 110 item sprites in items.png a distinct pixel signature', () => {
+  it('gives all 112 item sprites in items.png a distinct pixel signature', () => {
     const buf = fs.readFileSync(path.join(SPRITE_DIR, 'items.png'));
     const width = buf.readUInt32BE(16);
     const height = buf.readUInt32BE(20);
@@ -339,7 +339,7 @@ describe('Sprite Atlases, PNG Integrity & Stackable Tile Overlays', () => {
 
     const signatures = new Map();
     const entries = Object.entries(frames);
-    expect(entries.length).toBe(110);
+    expect(entries.length).toBe(112);
 
     for (const [key, [col, row]] of entries) {
       const hash = crypto.createHash('sha256');
@@ -352,7 +352,7 @@ describe('Sprite Atlases, PNG Integrity & Stackable Tile Overlays', () => {
       signatures.set(sig, key);
     }
 
-    expect(signatures.size).toBe(110);
+    expect(signatures.size).toBe(112);
   });
 
   it('loads saved neutral/ally/enemy Continent settlements while filtering invalid or excluded tiles', () => {

@@ -298,8 +298,8 @@ describe('Stage 8 Extraction AoE, Farming, Apiary, Stables Breeding, Academy & C
     );
   });
 
-  it('supports 10 year-round crops, nutrient pause at 0, moisture/temp loss, and 5 climate orchards', () => {
-    expect(Object.keys(CROPS)).toHaveLength(10);
+  it('supports 11 year-round crops, nutrient pause at 0, moisture/temp loss, and 5 climate orchards', () => {
+    expect(Object.keys(CROPS)).toHaveLength(11);
     expect(Object.keys(ORCHARD_TREES)).toHaveLength(5);
 
     const planted = plantCropPlot({

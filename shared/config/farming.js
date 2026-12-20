@@ -282,6 +282,22 @@ export const CROPS = Object.freeze({
     yieldMax: 6,
     description: 'Hydrating warm-climate fruit (K; 3 food value).',
   }),
+  cotton: createCrop({
+    id: 'cotton',
+    name: 'Cotton',
+    seedItemId: 'cotton',
+    harvestItemId: 'cotton',
+    biomes: ['savanna', 'tropical_forest', 'grassland', 'desert'],
+    nutrientType: 'K',
+    nutrientCost: 25,
+    minTempC: 10,
+    maxTempC: 38,
+    minMoisture: 0.25,
+    maxMoisture: 0.85,
+    yieldMin: 3,
+    yieldMax: 10,
+    description: 'Warm-climate fiber crop (K); 10 Cotton weaves into 1 Cloth at the Workshop.',
+  }),
 });
 
 /** 5 Stage 8 climate-matched Orchard tree templates. */

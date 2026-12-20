@@ -873,6 +873,30 @@ export const RECIPES = Object.freeze({
     craftTimeHours: 0.4,
     description: `Seal ${WATER_BARREL_BALANCE.waterPerBarrel} Water Jars inside a Wooden Barrel for inter-territory trade or convoys.`,
   }),
+  craft_cloth_wool: createRecipe({
+    id: 'craft_cloth_wool',
+    name: 'Weave Cloth (Wool)',
+    age: 'copper',
+    buildingId: 'workshop',
+    minBuildingTier: 2,
+    inputs: { wool: 1 },
+    outputs: { cloth: 1 },
+    primaryOutputId: 'cloth',
+    craftTimeHours: 0.4,
+    description: 'Spin and weave 1 Sheep Wool into 1 bolt of durable Cloth.',
+  }),
+  craft_cloth_cotton: createRecipe({
+    id: 'craft_cloth_cotton',
+    name: 'Weave Cloth (Cotton)',
+    age: 'copper',
+    buildingId: 'workshop',
+    minBuildingTier: 2,
+    inputs: { cotton: 10 },
+    outputs: { cloth: 1 },
+    primaryOutputId: 'cloth',
+    craftTimeHours: 0.6,
+    description: 'Gin, spin, and weave 10 Cotton fibers into 1 bolt of durable Cloth (10:1 Wool equivalent).',
+  }),
 });
 
 /** Ordered array of all defined recipes. */

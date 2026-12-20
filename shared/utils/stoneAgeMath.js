@@ -140,11 +140,11 @@ function pickBiomeSeedId(rng, biome = 'grassland', tileMoisture = 0.5) {
   if (biome === 'tundra' || biome === 'taiga') {
     pool = ['rye', 'turnip', 'roots'];
   } else if (biome === 'tropical_forest' || tileMoisture >= 0.68) {
-    pool = ['rice', 'melon', 'cabbage'];
+    pool = ['rice', 'melon', 'cabbage', 'cotton'];
   } else if (biome === 'savanna' || biome === 'desert') {
-    pool = ['millet', 'chickpeas', 'melon'];
+    pool = ['millet', 'chickpeas', 'melon', 'cotton'];
   } else {
-    pool = ['grain', 'cabbage', 'flax', 'roots'];
+    pool = ['grain', 'cabbage', 'flax', 'roots', 'cotton'];
   }
   return pool[Math.floor(rng() * pool.length)];
 }

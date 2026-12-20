@@ -655,6 +655,15 @@ function drawBuilding48(s, id, tier = 1) {
             s.px(cx + 1, ry - 2, '#16a34a', 2, 2);
             s.px(cx + 1, ry - 2, '#4ade80', 1, 1);
           }
+        } else if (cState === 'cotton') {
+          s.px(cx, ry - 3, '#166534', 2, 4);
+          s.px(cx - 1, ry - 2, '#15803d', 1, 2);
+          if ((c + r) % 2 === 0) {
+            s.px(cx, ry - 5, '#e2e8f0', 3, 3);
+            s.px(cx, ry - 5, '#f8fafc', 2, 2);
+          } else {
+            s.px(cx + 1, ry - 4, '#f8fafc', 2, 2);
+          }
         } else if (cState === 'withered') {
           s.px(cx, ry - 1, '#78716c', 2, 2);
         } else {
@@ -1165,6 +1174,20 @@ function drawDesignCItem32(id) {
     circ(6, 9, 3.2, '#f8fafc', '#ffffff');
     circ(10, 9, 3.2, '#e2e8f0', '#ffffff');
     circ(8, 6.2, 3.3, '#ffffff', '#ffffff');
+  } else if (id === 'cotton') {
+    hi.px(7.4 * u, 11.2 * u, '#78350f', 1.4 * u, 3.0 * u);
+    hi.fillPolygon([[8 * u, 12.2 * u], [3.5 * u, 9.5 * u], [5.8 * u, 8.2 * u]], '#15803d');
+    hi.fillPolygon([[8 * u, 12.2 * u], [12.5 * u, 9.5 * u], [10.2 * u, 8.2 * u]], '#166534');
+    hi.fillPolygon([[8 * u, 12.4 * u], [6.5 * u, 9.0 * u], [9.5 * u, 9.0 * u]], '#4ade80');
+    circ(5.8, 7.6, 2.7, '#f1f5f9', '#ffffff');
+    circ(10.2, 7.6, 2.7, '#e2e8f0', '#ffffff');
+    circ(8, 5.2, 3.0, '#ffffff', '#ffffff');
+  } else if (id === 'cloth') {
+    rRect(2.2, 5.0, 11.6, 7.2, '#f8fafc', '#ffffff');
+    hi.px(2.4 * u, 8.6 * u, '#cbd5e1', 11.2 * u, 3.4 * u);
+    hi.px(2.4 * u, 6.4 * u, '#38bdf8', 11.2 * u, 1.3 * u);
+    hi.px(2.4 * u, 10.1 * u, '#d97706', 11.2 * u, 1.0 * u);
+    rRect(2.2, 3.2, 4.2, 2.0, '#fef3c7', '#ffffff');
   } else if (id === 'rope') {
     circ(8, 8, 5, '#d97706', '#fde68a');
     circ(8, 8, 2.2, '#1e293b');
