@@ -104,12 +104,14 @@ export default function HowToPlayModal({ isOpen, onClose }) {
                   </p>
                 </section>
                 <section>
-                  <h3 className="font-semibold text-amber-200">2. Auto-Feeding (FEFO) &amp; Water Jars</h3>
+                  <h3 className="font-semibold text-amber-200">2. Auto-Feeding (FEFO), Rats &amp; Water Jars</h3>
                   <p>
-                    Only active <strong>Pop Used</strong> consumes <strong>1 Food + 1 Water Jar</strong> per in-game
-                    day (4 real hours at 6× Offline speed). Fastest-spoiling food is eaten first; build a{' '}
-                    <strong>Granary</strong> to reduce food spoilage by -60%. On water tiles, Gatherers/Hunters
-                    haul <strong>10 Water Jars</strong> per trip.
+                    Daily order is <strong>Villager FEFO → Rats → Overnight Spoilage</strong>. Only active{' '}
+                    <strong>Pop Used</strong> consumes <strong>1 Food + 1 Water Jar</strong>/day (4 real hours at 6×).
+                    Keep average building condition at <strong>≥80%</strong> to prevent Rats (10 rats eat 1 food/day);
+                    upgrading any building restores it to <strong>100%</strong>. Cook Rich Meals (<strong>Hunter&apos;s Stew</strong>,{' '}
+                    <strong>Meat Pie</strong>, <strong>Seafood Platter</strong>, <strong>Royal Banquet</strong>) for
+                    high nutrition.
                   </p>
                 </section>
                 <section>
@@ -160,15 +162,16 @@ export default function HowToPlayModal({ isOpen, onClose }) {
             {activeTab === 'economy' && (
               <>
                 <section>
-                  <h3 className="font-semibold text-amber-200">1. Expanding Farmstead Zones, Crops &amp; Orchards</h3>
+                  <h3 className="font-semibold text-amber-200">1. Daily Farms, Greenhouses &amp; Orchards</h3>
                   <p>
                     <strong>Farmsteads</strong> unlock an expanding placement zone (<strong>5 → 9 → 13 → 21</strong>{' '}
-                    tiles across T2–T5) for <strong>Crop Fields</strong> (10 year-round crops, N/P/K soil
-                    nutrients), <strong>Orchards</strong> (5 climate tree species), <strong>Animal Pens</strong>,
-                    and <strong>Apiaries</strong>. Use <strong>Clear Field</strong> or <strong>Clear Orchard</strong>{' '}
-                    to remove live or dead plots (keeping Soil Nutrients intact); adding orchard saplings resets the
-                    growth timer. <strong>Windmills</strong> &amp; <strong>Watermills</strong> run{' '}
-                    <strong>1–5</strong> automated recipe slots in parallel.
+                    tiles) for daily auto-producing <strong>Crop Fields</strong>, <strong>Greenhouses</strong>{' '}
+                    (Iron Age, max 3, <strong>±10°C</strong> temp buffer), <strong>Orchards</strong>,{' '}
+                    <strong>Animal Pens</strong>, and <strong>Apiaries</strong>. Plots produce immediately every day
+                    per planted slot and pause safely (0/day, no death) outside temp/moisture limits. Use{' '}
+                    <strong>Clear Field</strong> / <strong>Clear Orchard</strong> anytime (preserving N/P/K nutrients).{' '}
+                    <strong>Windmills</strong> &amp; <strong>Watermills</strong> run up to <strong>5</strong> parallel
+                    recipe slots.
                   </p>
                 </section>
                 <section>
@@ -181,13 +184,13 @@ export default function HowToPlayModal({ isOpen, onClose }) {
                   </p>
                 </section>
                 <section>
-                  <h3 className="font-semibold text-amber-200">3. Water Barrels &amp; 2-Tab Market</h3>
+                  <h3 className="font-semibold text-amber-200">3. Water Barrels, Ports &amp; Market</h3>
                   <p>
                     Seal <strong>2 Planks + 100 Water Jars</strong> into a <strong>Water Barrel</strong> at the{' '}
-                    <strong>Workshop</strong> to trade or ship bulk water via Caravans/Convoys, and unpack barrels
-                    inside your <strong>Cistern</strong> or <strong>Stockpile</strong> (or automatically before
-                    thirst). <strong>Regional Caravan Trade</strong> supports resources, <strong>Water Barrels</strong>,
-                    and live livestock (with Pen/Stables checks); <strong>1:1 Local Barter</strong> stays resources-only.
+                    <strong>Workshop</strong>. <strong>Ports</strong> produce fish strictly from{' '}
+                    <strong>idle Fishing Boats</strong> within a combined vessel cap (<strong>6/12/20/30</strong>).{' '}
+                    <strong>Regional Caravan Trade</strong> supports resources, Water Barrels, and live livestock
+                    across all players (<code>@username</code>). Local <code>sizeClass</code> Barter is Sandbox-only.
                   </p>
                 </section>
               </>
@@ -240,12 +243,12 @@ export default function HowToPlayModal({ isOpen, onClose }) {
                   </p>
                 </section>
                 <section>
-                  <h3 className="font-semibold text-amber-200">2. Sandbox Tools</h3>
+                  <h3 className="font-semibold text-amber-200">2. Sandbox Tools &amp; Username Switcher</h3>
                   <p>
-                    Switch to <strong>Sandbox</strong> to test custom seeds, Dev heatmaps &amp; remaining deposits,{' '}
+                    Switch to <strong>Sandbox</strong> to test custom seeds, <strong>Top &amp; Deep Stone</strong>{' '}
+                    Dev layers, <strong>Username</strong>-scoped saves (other usernames show as Neutral villages),{' '}
                     <strong>1×–3600×</strong> speed, <strong>Test Mode</strong> (free/instant), time jumps, resource
-                    grants, <strong>Climate Event</strong> triggers, Colony spawning, and <strong>Revive Village</strong>{' '}
-                    recovery for abandoned towns.
+                    grants, <strong>Climate Event</strong> triggers, Colony spawning, and <strong>Revive Village</strong>.
                   </p>
                 </section>
                 <p className="text-[11px] text-amber-300">

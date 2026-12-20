@@ -213,6 +213,14 @@ export default function TerritoryCanvas({
     });
 
     const { tileSize, offsetX, offsetY } = viewport;
+    const isExcavationAoeActive =
+      Boolean(activeAoe) &&
+      (activeAoe.buildingId === 'quarry' ||
+        activeAoe.buildingId === 'mine' ||
+        activeAoe.buildingId === 'clay_pit');
+    const excavationOverlayKeys = isExcavationAoeActive
+      ? new Set(activeAoe.coords.map((pt) => `${pt.x},${pt.y}`))
+      : null;
 
     for (let y = startY; y <= endY; y += 1) {
       const dy = Math.floor(offsetY + y * tileSize);
@@ -268,7 +276,7 @@ export default function TerritoryCanvas({
             }
           }
 
-          if (!building) {
+          if (!building && excavationOverlayKeys?.has(`${x},${y}`)) {
             const excavationKey = resolveExcavationSpriteKey(subTile, tileDetail);
             if (excavationKey) {
               drawAtlasSprite(ctx, 'terrain', excavationKey, dx, dy, w, h);
@@ -311,7 +319,7 @@ export default function TerritoryCanvas({
 
         // Draw placed building sprite (with constructing & Crop/Orchard states) or clean fallback badge
         if (building) {
-          const spriteKey = resolveBuildingSpriteKey(building, tileDetail, calendar);
+          const spriteKey = resolveBuildingSpriteKey(building, tileDetail);
           const drewSprite = drawAtlasSprite(ctx, 'buildings', spriteKey, dx, dy, w, h);
           if (!drewSprite) {
             const meta = BUILDING_COLORS[building.buildingId] ?? { fill: '#e2e8f0', badge: 'B' };

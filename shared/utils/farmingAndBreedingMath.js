@@ -6,10 +6,21 @@
 
 import { BUILDINGS, getBuildingTierConfig } from '../config/buildings.js';
 import { CROPS, LIVESTOCK, ORCHARD_TREES } from '../config/farming.js';
-import { BREEDING_BALANCE, FARMING_BALANCE, WATER_BARREL_BALANCE } from '../config/gameBalance.js';
+import {
+  BREEDING_BALANCE,
+  FARMING_BALANCE,
+  GREENHOUSE_BALANCE,
+  WATER_BARREL_BALANCE,
+} from '../config/gameBalance.js';
 import { GRAIN_ITEM_IDS } from '../config/resources.js';
 import { HOURS_PER_INGAME_DAY } from '../config/worldConstants.js';
-import { calculateScaledActionHours, calculateTierLevelValue, getBestUnlockedTool } from './stoneAgeMath.js';
+import {
+  calculateScaledActionHours,
+  calculateStorageCapacity,
+  calculateStorageUsed,
+  calculateTierLevelValue,
+} from './stoneAgeMath.js';
+import { RESOURCES } from '../config/resources.js';
 
 /** Species housed inside standalone Stables vs Farmstead Animal Pens. */
 export const STABLES_SPECIES = Object.freeze(['horse', 'donkey']);
@@ -22,24 +33,24 @@ export const FERTILIZER_TO_NUTRIENT = Object.freeze({
   wood_ash: 'K',
 });
 
-/** Normalizes legacy `A/B/C` soil nutrient keys into `N/P/K`. */
+/** Returns a clamped N/P/K nutrient map for a plot. */
 function normalizeCropNutrients(raw) {
   return {
-    N: raw?.N ?? raw?.A ?? 100,
-    P: raw?.P ?? raw?.B ?? 100,
-    K: raw?.K ?? raw?.C ?? 100,
+    N: Math.max(0, Math.min(100, Number(raw?.N ?? 100))),
+    P: Math.max(0, Math.min(100, Number(raw?.P ?? 100))),
+    K: Math.max(0, Math.min(100, Number(raw?.K ?? 100))),
   };
 }
 
-/** Creates a default empty Crop Field plot state (nutrients N/P/K at 100). */
+/** Creates a default empty Crop Field / Greenhouse plot state (nutrients N/P/K at 100). */
 export function createEmptyCropPlot() {
   return {
     cropId: null,
     plantedSlots: 0,
     survivingSlots: 0,
-    grownDays: 0,
-    matureDays: 0,
     status: 'empty',
+    pausedByClimate: false,
+    lowNutrient: false,
     nutrients: { N: 100, P: 100, K: 100 },
   };
 }
@@ -50,10 +61,8 @@ export function createEmptyOrchardPlot() {
     treeId: 'apple_tree',
     plantedSlots: 0,
     survivingSlots: 0,
-    grownDays: 0,
-    stressedDays: 0,
-    deepFreezeDays: 0,
-    lastHarvestYear: 0,
+    status: 'empty',
+    pausedByClimate: false,
   };
 }
 
@@ -401,7 +410,8 @@ export function advanceDailyLivestock({ animals = {}, inventory = {}, water = 0 
     let fedCount = 0;
     for (let i = 0; i < qty; i += 1) {
       const hasGrain = GRAIN_ITEM_IDS.some((id) => (nextInventory[id] ?? 0) >= spec.dailyFeedQty);
-      if (!hasGrain || nextWater < spec.dailyWaterBowls) {
+      const waterNeed = spec.dailyWaterJars ?? 1;
+      if (!hasGrain || nextWater < waterNeed) {
         break;
       }
       // Consume feed unit(s)
@@ -415,7 +425,7 @@ export function advanceDailyLivestock({ animals = {}, inventory = {}, water = 0 
         if (nextInventory[grainId] <= 0) delete nextInventory[grainId];
         remainingNeed -= take;
       }
-      nextWater -= spec.dailyWaterBowls;
+      nextWater -= waterNeed;
       fedCount += 1;
     }
 
@@ -471,48 +481,70 @@ export function advanceDailyApiaries({
 }
 
 /**
- * Advances all Crop Fields and Orchards by `elapsedDays` in-game days:
- * - Crop Fields grow all year, **pause** (never die) when required `N/P/K` reaches `0`,
- *   scale growth time by `-10%/level`, and lose slots if ambient temperature OR tile moisture
- *   is outside the crop's safe range.
- * - Orchards take `336` days to mature and **never die** from climate stress (tracking `stressedDays`
- *   and `deepFreezeDays` for `-50%` or `0%` harvest yield penalties).
+ * Advances all active Crop Fields, Greenhouses, and Orchards by `elapsedDays` in-game days
+ * using immediate daily auto-production (zero waiting/maturity timers):
+ * - Planted slots produce `plantedSlots * baseDailyYield * levelMult * nutrientMult * climateMult` per day.
+ * - Grain crops also produce daily Straw (`round(mainYield * secondaryYieldRatio)`).
+ * - Outside temp/moisture comfort range: pauses cleanly (`0/day`, `status: 'paused'`) without killing plants.
+ * - Greenhouses expand crop temp tolerance by `±10°C` and buffer moisture into `[0.15, 0.95]`.
+ * - Required `N/P/K` drains daily proportional to planted fraction; at `0`, yield drops to `25%`.
  *
  * @param {object} params
- * @returns {Record<string, object>} Updated sparse tileDetails map.
+ * @returns {{ tileDetails: Record<string, object>, inventory: Record<string, number>, produced: Record<string, number> }}
  */
 export function advanceCropFieldsAndOrchards({
   buildings = [],
   territory = null,
   tileDetails = {},
+  inventory = {},
   ambientTempC = 15,
   moistureOffset = 0,
   cropGrowthMult = 1,
   dailyPotassiumBonus = 0,
   elapsedDays = 1,
 }) {
-  if (elapsedDays <= 0) return tileDetails;
+  if (elapsedDays <= 0) {
+    return { tileDetails, inventory, produced: {} };
+  }
   const nextDetails = { ...tileDetails };
+  const nextInventory = { ...inventory };
+  const produced = {};
   const size = territory?.size ?? 25;
+  const maxStorage = calculateStorageCapacity(buildings).totalCapacity;
+  let usedStorage = calculateStorageUsed(nextInventory);
+
+  const creditItem = (resId, qty) => {
+    const whole = Math.max(0, Math.floor(qty));
+    if (!resId || whole <= 0) return;
+    const bulk = RESOURCES[resId]?.sizeClass ?? 1;
+    const fit = Math.min(whole, Math.floor(Math.max(0, maxStorage - usedStorage) / bulk));
+    if (fit <= 0) return;
+    nextInventory[resId] = (nextInventory[resId] ?? 0) + fit;
+    usedStorage += fit * bulk;
+    produced[resId] = (produced[resId] ?? 0) + fit;
+  };
 
   for (const bld of buildings) {
     if (bld.status && bld.status !== 'active') continue;
     const key = `${bld.x},${bld.y}`;
     const tile = territory?.tiles?.[bld.y * size + bld.x];
-    const effectiveMoisture = Math.max(
+    const rawMoist = Math.max(
       0,
       Math.min(1, (Number(tile?.moisture ?? 0.5) || 0.5) + (Number(moistureOffset) || 0)),
     );
 
-    if (bld.buildingId === 'crop_field') {
+    if (bld.buildingId === 'crop_field' || bld.buildingId === 'greenhouse') {
+      const isGreenhouse = bld.buildingId === 'greenhouse';
       const detail = { ...(nextDetails[key] ?? {}) };
       const plot = detail.cropPlot
         ? { ...detail.cropPlot, nutrients: normalizeCropNutrients(detail.cropPlot.nutrients) }
         : createEmptyCropPlot();
-      const levelSpeedFactor = Math.max(
-        0.5,
-        1 - Math.max(0, (bld.level ?? 1) - 1) * FARMING_BALANCE.cropGrowthLevelStep,
-      );
+      const bldDef = BUILDINGS[bld.buildingId];
+      const maxSlots = bldDef?.slotsByTier?.[bld.tier ?? bldDef.tier] ?? 64;
+      const levelMult = 1 + Math.max(0, (bld.level ?? 1) - 1) * FARMING_BALANCE.cropYieldLevelStep;
+      const effMoist = isGreenhouse
+        ? Math.max(GREENHOUSE_BALANCE.minMoisture, Math.min(GREENHOUSE_BALANCE.maxMoisture, rawMoist))
+        : rawMoist;
 
       for (let d = 0; d < elapsedDays; d += 1) {
         if (dailyPotassiumBonus > 0) {
@@ -520,53 +552,62 @@ export function advanceCropFieldsAndOrchards({
         }
 
         const crop = plot.cropId ? CROPS[plot.cropId] : null;
+        const planted = Math.max(0, Math.floor(plot.plantedSlots ?? plot.survivingSlots ?? 0));
+
         for (const nKey of ['N', 'P', 'K']) {
-          if (!crop || crop.nutrientType !== nKey || plot.status === 'empty' || plot.status === 'withered') {
+          if (!crop || crop.nutrientType !== nKey || planted <= 0) {
             plot.nutrients[nKey] = Math.min(100, Math.round((plot.nutrients[nKey] + 2) * 10) / 10);
           }
         }
 
-        if (!crop || plot.survivingSlots <= 0 || plot.status === 'empty' || plot.status === 'withered') continue;
+        if (!crop || planted <= 0) {
+          plot.status = 'empty';
+          plot.pausedByClimate = false;
+          plot.lowNutrient = false;
+          continue;
+        }
 
-        const outOfTemp = ambientTempC < crop.minTempC || ambientTempC > crop.maxTempC;
+        const minTemp = crop.minTempC - (isGreenhouse ? GREENHOUSE_BALANCE.tempBufferC : 0);
+        const maxTemp = crop.maxTempC + (isGreenhouse ? GREENHOUSE_BALANCE.tempBufferC : 0);
+        const outOfTemp = ambientTempC < minTemp || ambientTempC > maxTemp;
         const outOfMoist =
-          effectiveMoisture < (crop.minMoisture ?? 0) || effectiveMoisture > (crop.maxMoisture ?? 1);
+          effMoist < (crop.minMoisture ?? 0) || effMoist > (crop.maxMoisture ?? 1);
+
         if (outOfTemp || outOfMoist) {
-          plot.survivingSlots = Math.max(
-            0,
-            Math.floor(plot.survivingSlots * (1 - FARMING_BALANCE.cropDailyClimateLossRate)),
-          );
-          if (plot.survivingSlots === 0) {
-            plot.status = 'withered';
-            continue;
-          }
+          plot.status = 'paused';
+          plot.pausedByClimate = true;
+          continue;
         }
 
-        const requiredGrowthDays = Math.max(1, Math.round(crop.growthDays * levelSpeedFactor));
-        if (plot.status === 'growing') {
-          const curNutrient = plot.nutrients[crop.nutrientType] ?? 0;
-          // Pause cleanly when required nutrient hits 0 (crops stay alive until fertilized).
-          if (curNutrient > 0) {
-            plot.pausedByNutrient = false;
-            const growthStep = Math.max(0.5, Number(cropGrowthMult) || 1);
-            plot.grownDays = Math.round((plot.grownDays + growthStep) * 100) / 100;
-            const drainPerDay = crop.nutrientCost / requiredGrowthDays;
-            plot.nutrients[crop.nutrientType] = Math.max(0, curNutrient - drainPerDay);
-            if (plot.grownDays >= requiredGrowthDays) {
-              plot.status = 'ready';
-            }
-          } else {
-            plot.pausedByNutrient = true;
-          }
-        } else if (plot.status === 'ready') {
-          plot.matureDays += 1;
-          if (plot.matureDays >= crop.harvestWindowDays) {
-            plot.status = 'withered';
-            plot.survivingSlots = 0;
-          }
+        plot.pausedByClimate = false;
+        plot.status = 'producing';
+
+        const curNutrient = plot.nutrients[crop.nutrientType] ?? 0;
+        const lowNutrient = curNutrient <= 0;
+        plot.lowNutrient = lowNutrient;
+        const nutrientMult = lowNutrient ? FARMING_BALANCE.zeroNutrientYieldMult : 1;
+        const basePerSeed = crop.dailyYieldPerPlant ?? FARMING_BALANCE.cropDailyBaseYieldPerSeed;
+        const climMult = Math.max(0.25, Number(cropGrowthMult) || 1);
+        const mainYield = Math.max(
+          1,
+          Math.round(planted * basePerSeed * levelMult * nutrientMult * climMult),
+        );
+
+        creditItem(crop.harvestItemId, mainYield);
+        if (crop.secondaryHarvestItemId && crop.secondaryYieldRatio > 0) {
+          const secYield = Math.max(1, Math.round(mainYield * crop.secondaryYieldRatio));
+          creditItem(crop.secondaryHarvestItemId, secYield);
         }
+
+        const drainFraction = Math.min(1, planted / Math.max(1, maxSlots));
+        const drain = FARMING_BALANCE.cropDailyNutrientDrain * drainFraction;
+        plot.nutrients[crop.nutrientType] = Math.max(
+          0,
+          Math.round((curNutrient - drain) * 10) / 10,
+        );
       }
 
+      plot.survivingSlots = Math.max(0, Math.floor(plot.plantedSlots ?? 0));
       detail.cropPlot = plot;
       nextDetails[key] = detail;
     }
@@ -575,134 +616,106 @@ export function advanceCropFieldsAndOrchards({
       const detail = { ...(nextDetails[key] ?? {}) };
       const plot = detail.orchardPlot ? { ...detail.orchardPlot } : createEmptyOrchardPlot();
       const tree = ORCHARD_TREES[plot.treeId] ?? ORCHARD_TREES.apple_tree;
+      const levelMult = 1 + Math.max(0, (bld.level ?? 1) - 1) * FARMING_BALANCE.orchardYieldLevelStep;
+      const planted = Math.max(0, Math.floor(plot.plantedSlots ?? plot.survivingSlots ?? 0));
 
       for (let d = 0; d < elapsedDays; d += 1) {
-        if (plot.survivingSlots <= 0) break;
-        const deepFreeze = ambientTempC < tree.minTempC - FARMING_BALANCE.orchardDeepFreezeOffsetC;
+        if (planted <= 0) {
+          plot.status = 'empty';
+          plot.pausedByClimate = false;
+          continue;
+        }
         const outOfTemp = ambientTempC < tree.minTempC || ambientTempC > tree.maxTempC;
         const outOfMoist =
-          effectiveMoisture < (tree.minMoisture ?? 0) || effectiveMoisture > (tree.maxMoisture ?? 1);
+          rawMoist < (tree.minMoisture ?? 0) || rawMoist > (tree.maxMoisture ?? 1);
 
-        if (deepFreeze) {
-          plot.deepFreezeDays = (plot.deepFreezeDays ?? 0) + 1;
-        } else if (outOfTemp || outOfMoist) {
-          plot.stressedDays = (plot.stressedDays ?? 0) + 1;
+        if (outOfTemp || outOfMoist) {
+          plot.status = 'paused';
+          plot.pausedByClimate = true;
+          continue;
         }
 
-        if (plot.grownDays < tree.matureDays) {
-          plot.grownDays += 1;
-        }
+        plot.pausedByClimate = false;
+        plot.status = 'producing';
+        const basePerTree = tree.dailyYieldPerTree ?? FARMING_BALANCE.orchardDailyBaseYieldPerTree;
+        const climMult = Math.max(0.25, Number(cropGrowthMult) || 1);
+        const dailyFruit = Math.max(1, Math.round(planted * basePerTree * levelMult * climMult));
+        creditItem(tree.outputItemId, dailyFruit);
       }
 
+      plot.survivingSlots = planted;
       detail.orchardPlot = plot;
       nextDetails[key] = detail;
     }
   }
 
-  return nextDetails;
+  return { tileDetails: nextDetails, inventory: nextInventory, produced };
 }
 
 /**
- * Harvests a ready `Crop Field`, returning produced crop units + optional Straw byproduct.
- *
- * @param {object} params
- * @returns {object}
- */
-export function resolveCropHarvest({ plot, unlockedTechs = [], activeMythicSteel = null }) {
-  if (!plot || plot.status !== 'ready' || !plot.cropId || plot.survivingSlots <= 0) {
-    return {
-      harvestedQty: 0,
-      itemId: null,
-      secondaryItemId: null,
-      secondaryQty: 0,
-      items: {},
-      plot: plot ?? createEmptyCropPlot(),
-    };
-  }
-  const crop = CROPS[plot.cropId];
-  const normalizedNutrients = normalizeCropNutrients(plot.nutrients);
-  const hoeTool = getBestUnlockedTool(unlockedTechs, 'hoe', activeMythicSteel);
-  const sickleTool = getBestUnlockedTool(unlockedTechs, 'sickle', activeMythicSteel);
-  const toolBonus = (hoeTool?.modifiers?.yieldBonus ?? 0) + (sickleTool?.modifiers?.yieldBonus ?? 0);
-  const nutrientFactor = Math.max(0.35, Math.min(1, 0.35 + (normalizedNutrients[crop.nutrientType] ?? 0) / 150));
-  const avgYield = (crop.yieldMin + crop.yieldMax) / 2 + toolBonus;
-  const harvestedQty = Math.max(1, Math.round(plot.survivingSlots * avgYield * nutrientFactor));
-
-  const secondaryItemId = crop.secondaryHarvestItemId ?? null;
-  const secondaryQty =
-    secondaryItemId && crop.secondaryYieldRatio > 0
-      ? Math.max(1, Math.round(harvestedQty * crop.secondaryYieldRatio))
-      : 0;
-  const items = { [crop.harvestItemId]: harvestedQty };
-  if (secondaryItemId && secondaryQty > 0) {
-    items[secondaryItemId] = (items[secondaryItemId] ?? 0) + secondaryQty;
-  }
-
-  return {
-    harvestedQty,
-    itemId: crop.harvestItemId,
-    secondaryItemId,
-    secondaryQty,
-    items,
-    plot: {
-      ...createEmptyCropPlot(),
-      nutrients: normalizedNutrients,
-    },
-  };
-}
-
-/**
- * Seeds up to `slotsByTier[tier]` (`64 -> 100 -> 144 -> 256`) slots of a Crop Field in any season.
+ * Plants `1..freeSlots` seeds into a Crop Field or Greenhouse in any season.
+ * Starts producing immediately on the next daily tick. Switching crop type requires Clear Field first.
  *
  * @param {object} params
  * @returns {{ planted: number, plot: object }}
  */
-export function plantCropPlot({ plot, cropId, availableSeedQty, buildingTier = 2 }) {
+export function plantCropPlot({
+  plot,
+  cropId,
+  count = null,
+  availableSeedQty = 0,
+  buildingTier = 2,
+  buildingId = 'crop_field',
+}) {
   const crop = CROPS[cropId];
-  const current = plot ?? createEmptyCropPlot();
-  if (!crop || current.status !== 'empty' || availableSeedQty <= 0) {
+  const current = plot
+    ? { ...plot, nutrients: normalizeCropNutrients(plot.nutrients) }
+    : createEmptyCropPlot();
+  if (!crop || availableSeedQty <= 0) {
     return { planted: 0, plot: current };
   }
-  const maxSlots = BUILDINGS.crop_field.slotsByTier?.[buildingTier] ?? crop.slotsPerField ?? 64;
-  const planted = Math.min(maxSlots, Math.max(0, Math.floor(availableSeedQty)));
+  const existingSlots = Math.max(0, Math.floor(current.plantedSlots ?? 0));
+  if (existingSlots > 0 && current.cropId && current.cropId !== cropId) {
+    return { planted: 0, plot: current };
+  }
+  const bldDef = BUILDINGS[buildingId] ?? BUILDINGS.crop_field;
+  const maxSlots = bldDef.slotsByTier?.[buildingTier] ?? crop.slotsPerField ?? 64;
+  const freeSlots = Math.max(0, maxSlots - existingSlots);
+  const desired =
+    count === null || count === undefined
+      ? availableSeedQty
+      : Math.max(0, Math.floor(Number(count) || 0));
+  const planted = Math.min(freeSlots, Math.max(0, Math.floor(availableSeedQty)), desired);
   if (planted <= 0) return { planted: 0, plot: current };
 
+  const totalSlots = existingSlots + planted;
   return {
     planted,
     plot: {
       ...current,
       cropId,
-      plantedSlots: planted,
-      survivingSlots: planted,
-      grownDays: 0,
-      matureDays: 0,
-      status: 'growing',
+      plantedSlots: totalSlots,
+      survivingSlots: totalSlots,
+      status: current.pausedByClimate ? 'paused' : 'producing',
     },
   };
 }
 
 /**
- * Clears all live or withered crops from a Crop Field plot while preserving current N/P/K soil nutrients.
+ * Clears all planted crops from a Crop Field / Greenhouse while preserving N/P/K soil nutrients.
  *
- * @param {object | null} plot - Existing Crop Field plot state.
- * @returns {object} Empty Crop Field plot with preserved nutrients.
+ * @param {object | null} plot - Existing plot state.
+ * @returns {object} Empty plot with preserved nutrients.
  */
 export function clearCropPlot(plot) {
-  const nutrients = normalizeCropNutrients(plot?.nutrients);
   return {
-    cropId: null,
-    plantedSlots: 0,
-    survivingSlots: 0,
-    grownDays: 0,
-    matureDays: 0,
-    status: 'empty',
-    pausedByNutrient: false,
-    nutrients,
+    ...createEmptyCropPlot(),
+    nutrients: normalizeCropNutrients(plot?.nutrients),
   };
 }
 
 /**
- * Clears all live or dead trees from an Orchard plot so a new species or fresh grove can be planted.
+ * Clears all planted trees from an Orchard plot so a new species or fresh grove can be planted.
  *
  * @returns {object} Fresh empty Orchard plot state.
  */
@@ -763,6 +776,7 @@ export function fertilizeCropPlot(plot, itemId = 'manure') {
 
   return {
     ...current,
+    lowNutrient: false,
     nutrients: {
       ...nutrients,
       [targetKey]: Math.min(100, Math.round(((nutrients[targetKey] ?? 0) + 25) * 10) / 10),
@@ -771,7 +785,8 @@ export function fertilizeCropPlot(plot, itemId = 'manure') {
 }
 
 /**
- * Plants saplings into up to `slotsByTier[tier]` (`9 -> 16 -> 25 -> 36`) empty Orchard slots.
+ * Plants `1..freeSlots` saplings into an Orchard plot in any season.
+ * Starts producing fruit immediately on the next daily tick.
  *
  * @param {object} params
  * @returns {{ planted: number, plot: object }}
@@ -779,80 +794,34 @@ export function fertilizeCropPlot(plot, itemId = 'manure') {
 export function plantOrchardPlot({
   plot,
   treeId = 'apple_tree',
+  count = null,
   availableSaplings = 0,
   buildingTier = 2,
 }) {
   const tree = ORCHARD_TREES[treeId] ?? ORCHARD_TREES.apple_tree;
   const current = plot ?? createEmptyOrchardPlot();
-  if (current.survivingSlots > 0 && current.treeId && current.treeId !== tree.id) {
+  const existingSlots = Math.max(0, Math.floor(current.plantedSlots ?? current.survivingSlots ?? 0));
+  if (existingSlots > 0 && current.treeId && current.treeId !== tree.id) {
     return { planted: 0, plot: current };
   }
   const maxSlots = BUILDINGS.orchard.slotsByTier?.[buildingTier] ?? tree.slotsPerOrchard ?? 9;
-  const freeSlots = Math.max(0, maxSlots - current.survivingSlots);
-  const planted = Math.min(freeSlots, Math.max(0, Math.floor(availableSaplings)));
+  const freeSlots = Math.max(0, maxSlots - existingSlots);
+  const desired =
+    count === null || count === undefined
+      ? availableSaplings
+      : Math.max(0, Math.floor(Number(count) || 0));
+  const planted = Math.min(freeSlots, Math.max(0, Math.floor(availableSaplings)), desired);
   if (planted <= 0) return { planted: 0, plot: current };
 
+  const totalSlots = existingSlots + planted;
   return {
     planted,
     plot: {
       ...current,
       treeId: tree.id,
-      plantedSlots: current.plantedSlots + planted,
-      survivingSlots: current.survivingSlots + planted,
-      // Reset growth cycle whenever new saplings are added so mature trees don't instant-mature new ones
-      grownDays: 0,
-      stressedDays: 0,
-      deepFreezeDays: 0,
-      lastHarvestYear: 0,
-    },
-  };
-}
-
-/**
- * Harvests an annual yield from a mature Orchard during its matching harvest seasons.
- * Applies `+10%/level` Orchard yield bonus and climate stress/deep-freeze modifiers (`50%` / `0%`).
- *
- * @param {object} params
- * @returns {{ harvestedQty: number, itemId: string | null, plot: object }}
- */
-export function resolveOrchardHarvest({
-  plot,
-  season,
-  year,
-  buildingLevel = 1,
-  unlockedTechs = [],
-  activeMythicSteel = null,
-}) {
-  const current = plot ?? createEmptyOrchardPlot();
-  const tree = ORCHARD_TREES[current.treeId] ?? ORCHARD_TREES.apple_tree;
-  if (
-    current.survivingSlots <= 0 ||
-    current.grownDays < tree.matureDays ||
-    !tree.harvestSeasons.includes(season) ||
-    current.lastHarvestYear >= year
-  ) {
-    return { harvestedQty: 0, itemId: null, plot: current };
-  }
-
-  let climateMult = 1;
-  if ((current.deepFreezeDays ?? 0) > 10) {
-    climateMult = 0;
-  } else if ((current.stressedDays ?? 0) > 15) {
-    climateMult = FARMING_BALANCE.orchardStressYieldMult;
-  }
-
-  const hoeBonus = getBestUnlockedTool(unlockedTechs, 'hoe', activeMythicSteel)?.modifiers?.yieldBonus ?? 0;
-  const levelMult = 1 + Math.max(0, buildingLevel - 1) * FARMING_BALANCE.orchardYieldLevelStep;
-  const harvestedQty = Math.round(current.survivingSlots * (tree.yieldPerTree + hoeBonus) * levelMult * climateMult);
-
-  return {
-    harvestedQty,
-    itemId: harvestedQty > 0 ? tree.outputItemId : null,
-    plot: {
-      ...current,
-      stressedDays: 0,
-      deepFreezeDays: 0,
-      lastHarvestYear: year,
+      plantedSlots: totalSlots,
+      survivingSlots: totalSlots,
+      status: current.pausedByClimate ? 'paused' : 'producing',
     },
   };
 }

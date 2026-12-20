@@ -4,6 +4,7 @@ import {
   AGES,
   BUILDINGS,
   OBELISK_DEPTHS,
+  RATS_BALANCE,
   RECIPES,
   RESOURCES,
   TECHNOLOGIES,
@@ -14,14 +15,15 @@ import {
   getTaskPhase,
   getVillageDailyProductionSummary,
 } from '@obelisk/shared';
+import QuantitySelector from './QuantitySelector.jsx';
 import SpriteIcon from './SpriteIcon.jsx';
+import UnitCard from './UnitCard.jsx';
 import { getTaskOverlayKind } from '../utils/spriteAtlas.js';
 import {
   formatRealConclusionTimeHMS,
   formatRealDurationHMS,
   getCapacityHighColorClass,
   getReserveLowColorClass,
-  getUnitAvailabilityColorClass,
 } from '../utils/timeFormat.js';
 
 const PHASE_BADGE_STYLES = {
@@ -236,6 +238,18 @@ export function VillageHeaderBar({
           >
             Cond {avgCondition}% (Deg {avgDegradation}%)
           </span>
+          {(state.rats ?? 0) > 0 && (
+            <span
+              aria-label="Rat infestation warning"
+              title={`Below ${RATS_BALANCE.conditionThreshold}% avg condition rats breed and eat 1 food per ${RATS_BALANCE.ratsPerFood} rats/day`}
+              className="inline-flex items-center gap-1 rounded border border-rose-600/80 bg-rose-950/75 px-2 py-0.5 font-mono text-[11px] font-semibold text-rose-200"
+            >
+              <SpriteIcon sheet="overlays" name="status_rats" size={14} />
+              <span>
+                Rats: {state.rats} (-{Math.floor((state.rats ?? 0) / RATS_BALANCE.ratsPerFood)} food/d)
+              </span>
+            </span>
+          )}
           <button
             type="button"
             onClick={() => mainBuilding && onOpenBuilding(mainBuilding)}
@@ -357,6 +371,7 @@ export function VillageSidebarPanels({ village, territory = null }) {
     activeMythicSteel: state.activeMythicSteel ?? null,
     efficiencyPenalty: state.efficiencyPenalty ?? 0,
     animals: state.animals,
+    idleFishingBoats: village.idleFishingBoats ?? 0,
   });
 
   return (
@@ -409,35 +424,20 @@ export function VillageSidebarPanels({ village, territory = null }) {
                 (state.units[unitId] ?? 0) > 0,
             )
             .map((unitId) => {
-            const totalCount = state.units[unitId] ?? 0;
-            const freeCount = freeUnits[unitId] ?? 0;
-            const availabilityColorClass = getUnitAvailabilityColorClass(freeCount, totalCount);
-            return (
-              <div
-                key={unitId}
-                className="flex flex-col items-center justify-between rounded border border-slate-800 bg-slate-950/70 px-2 py-1.5 text-center"
-              >
-                <SpriteIcon sheet="units" name={unitId} size={22} className="mb-0.5" />
-                <div className="text-[10px] text-white">{UNITS[unitId].name}</div>
-                <div className="flex items-center justify-center gap-1.5 font-bold">
-                  <span className={availabilityColorClass}>
-                    {freeCount}/{totalCount}
-                  </span>
-                  {totalCount > 0 && village.dismissUnit && (
-                    <button
-                      type="button"
-                      aria-label={`Dispense 1 ${UNITS[unitId].name}`}
-                      disabled={Boolean(state.isAbandoned) || freeCount < 1}
-                      onClick={() => village.dismissUnit(unitId)}
-                      className="rounded border border-rose-700/70 bg-rose-950/60 px-1 py-0 text-[9px] font-semibold text-rose-200 hover:bg-rose-900/70 disabled:cursor-not-allowed disabled:opacity-40"
-                    >
-                      -1
-                    </button>
-                  )}
-                </div>
-              </div>
-            );
-          })}
+              const totalCount = state.units[unitId] ?? 0;
+              const freeCount = freeUnits[unitId] ?? 0;
+              return (
+                <UnitCard
+                  key={unitId}
+                  unitId={unitId}
+                  count={totalCount}
+                  freeCount={freeCount}
+                  tier={state.unitTiers?.[unitId] ?? 1}
+                  mythicSteel={state.unitMythicSteels?.[unitId] ?? null}
+                  compact
+                />
+              );
+            })}
         </div>
       </section>
 
@@ -469,11 +469,9 @@ export function VillageSidebarPanels({ village, territory = null }) {
 
                 const teamTag =
                   t.kind === 'unit_action'
-                    ? [
-                        t.units?.gatherer ? `${t.units.gatherer}G` : '',
-                        t.units?.hunter ? `${t.units.hunter}H` : '',
-                      ]
-                        .filter(Boolean)
+                    ? Object.entries(t.units ?? {})
+                        .filter(([, q]) => q > 0)
+                        .map(([id, q]) => `${q}${(UNITS[id]?.name ?? id)[0]}`)
                         .join('+') || UNITS[t.unitId]?.name
                     : '';
 
@@ -678,63 +676,143 @@ export function VillageSidebarPanels({ village, territory = null }) {
 
 const STOCKPILE_TABS = [
   { id: 'all', label: 'All' },
-  { id: 'material', label: 'Materials' },
   { id: 'food', label: 'Food' },
+  { id: 'material', label: 'Materials' },
   { id: 'ore', label: 'Ores' },
   { id: 'ingot', label: 'Ingots' },
+  { id: 'blueprint', label: 'Blueprints' },
+];
+
+const STOCKPILE_SORTS = [
+  { id: 'name_asc', label: 'Name A–Z' },
+  { id: 'name_desc', label: 'Name Z–A' },
+  { id: 'qty_desc', label: 'Qty High → Low' },
+  { id: 'qty_asc', label: 'Qty Low → High' },
 ];
 
 /**
- * Stockpile Modal rendering category tabs and left-clickable resource item cards (`[img, name, qty]`).
- * Left-clicking an item card opens its item action bar (`Remove` with quantity + `Max`).
+ * Stockpile Modal rendering category tabs, sorting, vertical item cards (`32×32` sprite, name, qty)
+ * with hover details (`sizeClass`, bulk, nutrition, spoilage), and right-click/click context menu
+ * (`Use`, `Destroy`, `Trade`, `Send` colony picker) powered by `<QuantitySelector />`.
  *
  * @param {object} props
  * @param {boolean} props.isOpen
  * @param {object} props.village
+ * @param {Array<{ x: number, y: number }>} [props.ownedTerritories=[]]
+ * @param {{ x: number, y: number } | null} [props.activeCoords=null]
+ * @param {(resourceId: string, qty: number) => void} [props.onTradeItem=null]
+ * @param {(params: { targetCoords: { x: number, y: number }, resourceId: string, qty: number }) => void} [props.onSendItemToColony=null]
  * @param {() => void} props.onClose
  * @returns {import('react').JSX.Element}
  */
-export function StockpileModal({ isOpen, village, onClose }) {
+export function StockpileModal({
+  isOpen,
+  village,
+  ownedTerritories = [],
+  activeCoords = null,
+  onTradeItem = null,
+  onSendItemToColony = null,
+  onClose,
+}) {
   const dialogRef = useRef(null);
+  const backdropDownRef = useRef(false);
   const titleId = useId();
   const [activeCategory, setActiveCategory] = useState('all');
+  const [sortBy, setSortBy] = useState('name_asc');
   const [contextItemId, setContextItemId] = useState(null);
-  const [discardAmount, setDiscardAmount] = useState(1);
+  const [selectedQty, setSelectedQty] = useState(1);
+  const [showColonyPicker, setShowColonyPicker] = useState(false);
 
   const handleClose = () => {
     setActiveCategory('all');
     setContextItemId(null);
+    setShowColonyPicker(false);
     onClose();
   };
 
-  useNativeDialogSync(dialogRef, isOpen, handleClose);
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return undefined;
+    if (isOpen && !dialog.open) {
+      if (typeof dialog.showModal === 'function') dialog.showModal();
+      else dialog.setAttribute('open', '');
+    } else if (!isOpen && dialog.open) {
+      if (typeof dialog.close === 'function') dialog.close();
+      else dialog.removeAttribute('open');
+    }
+    return undefined;
+  }, [isOpen]);
 
   const { state, removeResource, storageUsed, storageCapacity } = village;
+  const hasActiveMarket = (state.buildings ?? []).some(
+    (b) => b.buildingId === 'market' && b.status === 'active',
+  );
+  const otherColonies = (ownedTerritories ?? []).filter(
+    (t) => !activeCoords || t.x !== activeCoords.x || t.y !== activeCoords.y,
+  );
   const inventoryItems = Object.entries(state.inventory ?? {}).filter(([, qty]) => qty > 0);
-  const filteredItems = inventoryItems.filter(([id]) => {
-    if (activeCategory === 'all') return true;
-    const cat = RESOURCES[id]?.category ?? 'material';
-    if (activeCategory === 'ore') return cat === 'ore' || cat === 'ore_nugget';
-    return cat === activeCategory;
-  });
+  const filteredItems = inventoryItems
+    .filter(([id]) => {
+      if (activeCategory === 'all') return true;
+      const cat = RESOURCES[id]?.category ?? 'material';
+      if (activeCategory === 'ore') return cat === 'ore' || cat === 'ore_nugget';
+      if (activeCategory === 'blueprint') return cat === 'blueprint' || id.includes('blueprint');
+      return cat === activeCategory;
+    })
+    .sort(([aId, aQty], [bId, bQty]) => {
+      const aName = RESOURCES[aId]?.name ?? aId;
+      const bName = RESOURCES[bId]?.name ?? bId;
+      if (sortBy === 'name_desc') return bName.localeCompare(aName);
+      if (sortBy === 'qty_desc') return bQty - aQty || aName.localeCompare(bName);
+      if (sortBy === 'qty_asc') return aQty - bQty || aName.localeCompare(bName);
+      return aName.localeCompare(bName);
+    });
+
   const activeItemQty = contextItemId ? (state.inventory?.[contextItemId] ?? 0) : 0;
   const activeRes = contextItemId ? RESOURCES[contextItemId] : null;
-  const clampedDiscard = Math.max(1, Math.min(Math.max(1, activeItemQty), discardAmount));
+  const clampedQty = Math.max(1, Math.min(Math.max(1, activeItemQty), selectedQty));
+  const canUseActive = contextItemId === 'water_barrel' && Boolean(village.unpackWaterBarrelsAction);
+  const canTradeActive =
+    hasActiveMarket && contextItemId !== 'water_barrel' && Boolean(onTradeItem) && !state.isAbandoned;
+  const canSendActive = otherColonies.length > 0 && Boolean(onSendItemToColony) && !state.isAbandoned;
+
+  const selectItem = (id, qty) => {
+    setContextItemId(id);
+    setSelectedQty(Math.max(1, Math.min(qty, 1)));
+    setShowColonyPicker(false);
+  };
 
   return (
     <dialog
       ref={dialogRef}
-      closedby="any"
       aria-labelledby={titleId}
       onClose={handleClose}
-      className="m-auto w-full max-w-2xl rounded-xl border border-slate-700 bg-slate-900 p-5 text-slate-100 shadow-2xl backdrop:bg-slate-950/75"
+      onCancel={(e) => {
+        e.preventDefault();
+        handleClose();
+      }}
+      onPointerDown={(e) => {
+        backdropDownRef.current = e.button === 0 && e.target === dialogRef.current;
+      }}
+      onClick={(e) => {
+        if (backdropDownRef.current && e.button === 0 && e.target === dialogRef.current) {
+          handleClose();
+        }
+        backdropDownRef.current = false;
+      }}
+      className="m-auto w-full max-w-3xl rounded-xl border border-slate-700 bg-slate-900 p-5 text-slate-100 shadow-2xl backdrop:bg-slate-950/75"
     >
       {isOpen && (
         <>
           <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-            <h2 id={titleId} className="text-base font-bold text-amber-300">
-              Stockpile ({storageUsed}/{storageCapacity})
-            </h2>
+            <div>
+              <h2 id={titleId} className="text-base font-bold text-amber-300">
+                Stockpile ({storageUsed}/{storageCapacity})
+              </h2>
+              <p className="text-[11px] text-slate-400">
+                Left-click or right-click any card for actions (Use, Destroy, Trade, Send).
+              </p>
+            </div>
             <button
               type="button"
               onClick={handleClose}
@@ -744,45 +822,63 @@ export function StockpileModal({ isOpen, village, onClose }) {
             </button>
           </div>
 
-          <div
-            role="tablist"
-            aria-label="Stockpile categories"
-            className="mt-3 flex flex-wrap gap-1.5 border-b border-slate-800 pb-2.5 text-xs"
-          >
-            {STOCKPILE_TABS.map((tab) => {
-              const active = activeCategory === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => {
-                    setActiveCategory(tab.id);
-                    setContextItemId(null);
-                  }}
-                  className={`rounded-md border px-2.5 py-1 font-medium transition ${
-                    active
-                      ? 'border-amber-500/70 bg-amber-500/20 text-amber-200'
-                      : 'border-slate-800 bg-slate-950 text-slate-400 hover:border-slate-700 hover:text-slate-200'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              );
-            })}
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2.5 text-xs">
+            <div role="tablist" aria-label="Stockpile categories" className="flex flex-wrap gap-1.5">
+              {STOCKPILE_TABS.map((tab) => {
+                const active = activeCategory === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => {
+                      setActiveCategory(tab.id);
+                      setContextItemId(null);
+                      setShowColonyPicker(false);
+                    }}
+                    className={`rounded-md border px-2.5 py-1 font-medium transition ${
+                      active
+                        ? 'border-amber-500/70 bg-amber-500/20 text-amber-200'
+                        : 'border-slate-800 bg-slate-950 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-400">
+              <span>Sort</span>
+              <select
+                aria-label="Sort stockpile items"
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value)}
+                className="rounded-md border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-[11px] text-slate-200"
+              >
+                {STOCKPILE_SORTS.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.label}
+                  </option>
+                ))}
+              </select>
+            </label>
           </div>
 
-          <div className="mt-3 max-h-96 overflow-y-auto pr-1">
+          <div className="mt-3 max-h-96 overflow-y-auto pr-1 pt-1">
             {inventoryItems.length === 0 ? (
               <p className="text-xs text-slate-500">Storage empty.</p>
             ) : filteredItems.length === 0 ? (
               <p className="text-xs text-slate-500">No items in this category.</p>
             ) : (
-              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+              <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-4 md:grid-cols-5">
                 {filteredItems.map(([id, qty]) => {
                   const res = RESOURCES[id];
                   const isSelected = contextItemId === id;
+                  const sizeClass = res?.sizeClass ?? 1;
+                  const totalBulk = qty * sizeClass;
+                  const spoilPct = res?.spoilageRate ? Math.round(res.spoilageRate * 100) : 0;
 
                   return (
                     <button
@@ -790,28 +886,58 @@ export function StockpileModal({ isOpen, village, onClose }) {
                       type="button"
                       aria-label={`${res?.name ?? id} item card`}
                       onClick={() => {
-                        setContextItemId((prev) => (prev === id ? null : id));
-                        setDiscardAmount(1);
+                        if (isSelected) {
+                          setContextItemId(null);
+                          setShowColonyPicker(false);
+                        } else {
+                          selectItem(id, qty);
+                        }
                       }}
-                      className={`flex items-center gap-2.5 rounded-lg border p-2.5 text-left transition ${
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        selectItem(id, qty);
+                      }}
+                      className={`group relative flex flex-col items-center gap-1 rounded-lg border p-2.5 text-center transition hover:z-30 focus-visible:z-30 ${
                         isSelected
-                          ? 'border-amber-500 bg-slate-800/90'
-                          : 'border-slate-800 bg-slate-950/80 hover:border-slate-700'
+                          ? 'border-amber-400 bg-amber-500/15'
+                          : 'border-slate-800 bg-slate-950/80 hover:border-slate-600'
                       }`}
                     >
                       <div
                         data-item-icon={id}
-                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-slate-700 bg-slate-900 font-mono text-xs font-bold text-amber-300"
+                        className="flex h-10 w-10 items-center justify-center rounded-md border border-slate-700/80 bg-slate-900"
                       >
-                        <SpriteIcon sheet="items" name={id} size={30} />
+                        <SpriteIcon sheet="items" name={id} size={32} />
                       </div>
+                      <span className="max-w-full truncate text-[11px] font-semibold text-slate-100">
+                        {res?.name ?? id}
+                      </span>
+                      <span className="font-mono text-xs font-bold text-emerald-300">
+                        {qty.toLocaleString()}
+                      </span>
 
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate text-xs font-semibold text-slate-100">
+                      <span
+                        role="tooltip"
+                        className="pointer-events-none invisible absolute bottom-full left-1/2 z-40 mb-1.5 w-44 -translate-x-1/2 rounded-lg border border-slate-700 bg-slate-950/95 p-2 text-left font-mono text-[10px] text-slate-200 opacity-0 shadow-xl backdrop-blur-sm transition-opacity group-hover:visible group-hover:opacity-100 group-focus-visible:visible group-focus-visible:opacity-100"
+                      >
+                        <span className="block border-b border-slate-800 pb-0.5 font-sans text-[11px] font-semibold text-amber-300">
                           {res?.name ?? id}
-                        </div>
-                        <div className="font-mono text-xs font-bold text-emerald-300">Qty: {qty}</div>
-                      </div>
+                        </span>
+                        <span className="mt-1 block text-slate-300">
+                          Cat: {res?.category ?? 'material'}
+                        </span>
+                        <span className="block text-slate-300">
+                          Size: {sizeClass} (Bulk: {totalBulk.toLocaleString()})
+                        </span>
+                        {res?.foodValue > 0 && (
+                          <span className="block text-emerald-300">
+                            Nutrition: {res.foodValue} food
+                          </span>
+                        )}
+                        {spoilPct > 0 && (
+                          <span className="block text-rose-300">Spoils: {spoilPct}% / day</span>
+                        )}
+                      </span>
                     </button>
                   );
                 })}
@@ -823,14 +949,39 @@ export function StockpileModal({ isOpen, village, onClose }) {
             <div
               role="menu"
               aria-label={`Item actions for ${activeRes?.name ?? contextItemId}`}
-              className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-600/50 bg-slate-950 p-3 text-xs"
+              className="mt-4 space-y-2.5 rounded-lg border border-amber-600/50 bg-slate-950 p-3 text-xs"
             >
-              <div className="font-semibold text-amber-200">
-                {activeRes?.name ?? contextItemId} ({activeItemQty})
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 font-semibold text-amber-200">
+                  <SpriteIcon sheet="items" name={contextItemId} size={20} />
+                  <span>
+                    {activeRes?.name ?? contextItemId} ({activeItemQty.toLocaleString()})
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setContextItemId(null);
+                    setShowColonyPicker(false);
+                  }}
+                  className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[11px] text-slate-300 hover:bg-slate-800"
+                >
+                  Cancel
+                </button>
               </div>
 
-              <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px]">
-                {contextItemId === 'water_barrel' && village.unpackWaterBarrelsAction && (
+              <QuantitySelector
+                label={`Amount for ${activeRes?.name ?? contextItemId}`}
+                value={clampedQty}
+                min={1}
+                max={activeItemQty}
+                disabled={Boolean(state.isAbandoned)}
+                onChange={(nextVal) => setSelectedQty(Math.max(1, nextVal))}
+                compact
+              />
+
+              <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                {canUseActive && (
                   <>
                     <button
                       type="button"
@@ -838,10 +989,10 @@ export function StockpileModal({ isOpen, village, onClose }) {
                         Boolean(state.isAbandoned) ||
                         (state.water ?? 0) >= (village.waterCapacity ?? 0)
                       }
-                      onClick={() => village.unpackWaterBarrelsAction(1)}
-                      className="rounded bg-sky-500 px-2 py-1 font-sans font-semibold text-slate-950 hover:bg-sky-400 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500"
+                      onClick={() => village.unpackWaterBarrelsAction(clampedQty)}
+                      className="rounded bg-sky-500 px-2.5 py-1 font-semibold text-slate-950 hover:bg-sky-400 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500"
                     >
-                      Empty 1 (+100 Jars)
+                      Use ({clampedQty} → +{clampedQty * 100} Jars)
                     </button>
                     <button
                       type="button"
@@ -850,51 +1001,80 @@ export function StockpileModal({ isOpen, village, onClose }) {
                         (state.water ?? 0) >= (village.waterCapacity ?? 0)
                       }
                       onClick={() => village.unpackWaterBarrelsAction('fill')}
-                      className="rounded border border-sky-600/70 bg-sky-950/60 px-2 py-1 font-sans font-semibold text-sky-200 hover:bg-sky-900/70 disabled:cursor-not-allowed disabled:opacity-40"
+                      className="rounded border border-sky-600/70 bg-sky-950/60 px-2.5 py-1 font-semibold text-sky-200 hover:bg-sky-900/70 disabled:cursor-not-allowed disabled:opacity-40"
                     >
                       Fill Cistern
                     </button>
                   </>
                 )}
-                <input
-                  type="number"
-                  min={1}
-                  max={activeItemQty}
-                  disabled={Boolean(state.isAbandoned)}
-                  value={clampedDiscard}
-                  aria-label={`Remove amount for ${activeRes?.name ?? contextItemId}`}
-                  onChange={(e) => setDiscardAmount(Math.max(1, Number(e.target.value) || 1))}
-                  className="w-16 rounded border border-slate-700 bg-slate-900 px-1.5 py-1 text-center text-slate-100 disabled:opacity-40"
-                />
+
                 <button
                   type="button"
-                  disabled={Boolean(state.isAbandoned)}
-                  onClick={() => setDiscardAmount(activeItemQty)}
-                  className="rounded border border-amber-600/60 bg-amber-950/50 px-2 py-1 text-amber-200 hover:bg-amber-900/60 disabled:opacity-40"
+                  disabled={!canTradeActive}
+                  title={
+                    hasActiveMarket
+                      ? 'Open Market with this item pre-selected'
+                      : 'Build a Market first to trade items'
+                  }
+                  onClick={() => onTradeItem?.(contextItemId, clampedQty)}
+                  className="rounded border border-amber-600/70 bg-amber-950/60 px-2.5 py-1 font-semibold text-amber-200 hover:bg-amber-900/70 disabled:cursor-not-allowed disabled:opacity-40"
                 >
-                  Max
+                  Trade
                 </button>
+
+                <button
+                  type="button"
+                  disabled={!canSendActive}
+                  title={
+                    otherColonies.length > 0
+                      ? 'Send this item to one of your colonies'
+                      : 'Colonize another territory first to send cargo'
+                  }
+                  onClick={() => setShowColonyPicker((v) => !v)}
+                  className="rounded border border-emerald-600/70 bg-emerald-950/60 px-2.5 py-1 font-semibold text-emerald-200 hover:bg-emerald-900/70 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  Send to Colony
+                </button>
+
                 <button
                   type="button"
                   disabled={Boolean(state.isAbandoned)}
                   aria-label={`Remove ${activeRes?.name ?? contextItemId}`}
                   onClick={() => {
-                    removeResource(contextItemId, clampedDiscard);
+                    removeResource(contextItemId, clampedQty);
                     setContextItemId(null);
-                    setDiscardAmount(1);
+                    setSelectedQty(1);
+                    setShowColonyPicker(false);
                   }}
-                  className="rounded border border-rose-700/70 bg-rose-950/70 px-2.5 py-1 font-sans font-semibold text-rose-200 hover:bg-rose-900/70 disabled:cursor-not-allowed disabled:opacity-40"
+                  className="ml-auto rounded border border-rose-700/70 bg-rose-950/70 px-2.5 py-1 font-semibold text-rose-200 hover:bg-rose-900/70 disabled:cursor-not-allowed disabled:opacity-40"
                 >
-                  Remove
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setContextItemId(null)}
-                  className="rounded border border-slate-700 bg-slate-900 px-2 py-1 font-sans text-slate-300 hover:bg-slate-800"
-                >
-                  Cancel
+                  Destroy ({clampedQty})
                 </button>
               </div>
+
+              {showColonyPicker && otherColonies.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 rounded border border-emerald-800/60 bg-emerald-950/25 p-2 text-[11px]">
+                  <span className="font-semibold text-emerald-200">Select Destination:</span>
+                  {otherColonies.map((col, idx) => (
+                    <button
+                      key={`${col.x},${col.y}`}
+                      type="button"
+                      onClick={() => {
+                        onSendItemToColony?.({
+                          targetCoords: { x: col.x, y: col.y },
+                          resourceId: contextItemId,
+                          qty: clampedQty,
+                        });
+                        setShowColonyPicker(false);
+                        setContextItemId(null);
+                      }}
+                      className="rounded border border-emerald-600/60 bg-slate-950 px-2 py-0.5 font-mono text-emerald-200 hover:bg-emerald-900/60"
+                    >
+                      Colony {idx + 1} ({col.x}, {col.y})
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           )}
         </>

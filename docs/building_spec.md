@@ -89,3 +89,15 @@ MongoDB stores only dynamic building instances per settlement:
    - Active buildings start at `condition: 100` with `graceDaysRemaining: 3` (`BUILDING_DEGRADATION_GRACE_DAYS`), then lose `1%/day` (`2%/day` in Winter, plus active climate event modifiers, reduced up to `80%` by internal `City Wall` inside active City tiles or covering `Watchtower` auras `9/13/21` without additive stacking).
    - Degradation scales continuous production efficiency; players repair individual buildings or `Repair All` inside `MAIN`.
    - If average active building condition falls below `20%` (`VILLAGE_ABANDON_AVG_CONDITION`), the village becomes **Abandoned**; clicking **Start New Village** relocates to a fresh Continent tile while keeping the ruined village marked on the Continent map.
+
+---
+
+## Stage 9 Building & Production Changes
+- **Daily Auto-Producing Crop Fields, Greenhouses & Orchards:** Growth/maturity timers and manual Harvest buttons are removed. Plant anytime (`1..freeSlots`); each planted seed/tree auto-deposits daily into Stockpile (`N/P/K` drains daily; `0` nutrient cuts output to `25%`). Outside safe temperature/moisture range, plots pause (`0/day`, no plant death).
+- **Greenhouse (`greenhouse`, T4–T5, `maxCount: 3`):** Iron Age Farmstead attachment (`128` T4 / `256` T5 slots) providing a **`±10°C` temperature buffer** around crop limits.
+- **Well Moisture Formula:** Uses `90%` parent Continent tile moisture + `10%` local Territory tile moisture (`moistureMult = 0.5 + effectiveMoisture`).
+- **Port & Combined Vessel Cap:** Port itself produces `0` base fish. Idle `fishing_boat` units produce fish/day scaling with Port tier/level (`10 / 16 / 24 / 36` per boat base). Combined cap (`6 / 12 / 20 / 30`) counts all boats/ships (`fishing_boat`, `transport_ship`, `merchant_ship`).
+- **Mine Deep Stone & `small_stones`:** Mines extract Top ores at `T1–T3` and both Top + Deep ores at `T4–T5`, and now emit `small_stones` (deducting from `stoneLeft`; removed from `Quarry`). Every output stream across extractors deducts 1:1 from remaining finite deposits.
+- **Condition Restore on Upgrade:** Upgrading Level, Tier, or `MAIN` Tier restores building `condition: 100` + `graceDaysRemaining: 3`.
+- **Warehouse/Granary & Barracks UX:** Both Warehouse and Granary expose `Open Stockpile` quick actions. Unit `-1` dismissal stays inside the Barracks modal (removed from sidebar unit cards).
+- **Worked-Only Excavation Overlays:** `quarry_tile_*`, `mine_tile_*`, and `clay_tile_*` remain-resource overlays render only when hovering/selecting a matching extractor or its AoE tiles; 4-stage Forest sprites stay always visible.

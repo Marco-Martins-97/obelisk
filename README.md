@@ -2,9 +2,9 @@
 
 > **An asynchronous, browser-based MMORTS** combining *Tribal Wars*-style world exploration and marketplace trading with *TerraFirmaCraft*-inspired geological scarcity, prospecting, and seasonal survival.
 
-**Current Version:** `v0.8.0` *(Stages 0–8 Complete — Stone through Steel Age Vertical Slices, Stage 8 Economy & Endgame Rebalance, Parallel Multi-Line Crafting & 5-Slot Mills, Water Barrels & Jars, Contextual AoE & Timber Finds, 3/4 Hybrid PNG Sprite Atlases, 4-Stage Tile Depletion & Continent Neutral Settlements)*  
+**Current Version:** `v0.9.0 (Stage 9 — Pre-Backend Overhaul)` *(Stages 0–9 Complete — Stone through Steel Age Vertical Slices, Organic Island Continent & 2-Layer Deep Stone, Daily Auto-Producing Farms + Greenhouse, Rats & Rich Meals, Port Fishing Boats & Vessel Cap, Reusable `<QuantitySelector />` & `<UnitCard />`, Username-Scoped Saves, 110 Unique Item Sprites & Synchronous Regional Trade)*  
 **Platform Note:** Built for **Desktop web browsers** (left/right-click context menus, tile hover tooltips, and scroll-wheel map zoom); some interactions do not work on phones or small touch screens yet.  
-**Tech Stack:** React 19 · React Router 8 · Vite 8 · Tailwind CSS v4 · Pure ES6+ ESM Workspaces · Vitest · ESLint *(Backend Stage 9+: Node.js, Express, MongoDB, Socket.io, BullMQ)*
+**Tech Stack:** React 19 · React Router 8 · Vite 8 · Tailwind CSS v4 · Pure ES6+ ESM Workspaces · Vitest · ESLint *(Backend Stage 10+: Node.js, Express, MongoDB, Socket.io, BullMQ)*
 
 ---
 
@@ -65,7 +65,7 @@ Obelisk/
 │   ├── generators/          # prng.js, noise.js, continentGenerator.js, territoryGenerator.js
 │   ├── utils/               # tileMasks, stoneAgeMath, extractionMath, farmingAndBreedingMath, climateEvents, copperAgeMath
 │   └── tests/               # Vitest determinism, invariant, Stone Age, Stage 8 calibration, and benchmark suites
-├── server/                  # @obelisk/server — Backend workspace (Stage 9+)
+├── server/                  # @obelisk/server — Backend workspace (Stage 10+)
 ├── docs/                    # Tracked domain specifications & player guide
 │   ├── how_to_play.md
 │   ├── architecture_spec.md

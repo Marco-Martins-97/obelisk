@@ -14,10 +14,10 @@
 
 ### Continent Generator (`continentGenerator.js`)
 Generates the `N×N` world map from `masterWorldSeed` using multi-octave seeded 2D gradient noise (fBm):
-- **Elevation:** Ocean (`< 0.38`), buildable land (`0.38`–`0.78`), and mountains (`>= 0.78`). **No rivers** are generated at the continent level.
+- **Elevation (Organic Island):** Domain-warped radial Island falloff surrounded by an outer Ocean rim (`oceanRim = 3` at `size >= 16`). Ocean (`< 0.38`), buildable land (`0.38`–`0.78`), and mountains (`>= 0.78`). **No rivers** are generated at the continent level.
 - **Temperature:** North-to-south latitude gradient (north colder than south) + elevation cooling + noise jitter.
-- **Moisture:** Noise-driven regional humidity (used for continent biomes and territory river prevalence).
-- **Single-Layer Rock Strata (TFC-inspired):** Seeded, domain-warped Voronoi provinces guaranteeing all 7 stone types (`limestone`, `shale`, `granite`, `gabbro`, `basalt`, `slate`, `marble`) generate across the continent.
+- **Moisture:** Noise-driven regional humidity (used for continent biomes, territory river prevalence, and `90%` of Well moisture scaling).
+- **Two-Layer Rock Strata (Top & Deep Stone, TFC-inspired):** Two independent seeded, domain-warped Voronoi provinces (`rockType` Top and `deepRockType` Deep) guaranteeing all 7 stone types (`limestone`, `shale`, `granite`, `gabbro`, `basalt`, `slate`, `marble`) generate across both layers (`7×7 = 49` pairings, `5|5` Top/Deep ore split). `Prospector` reveals Deep ores only once `iron_pickaxe`/`steel_pickaxe` is unlocked.
 - **Biomes:** Derived from `(elevation, temperature, moisture)` lookup matrix (`classifyBiome`).
 - **The Obelisk & 50 Ruins:** Exactly **1** unique Obelisk tile (`isObelisk: true`) plus **50** deterministic Ruins (`isRuin: true`) placed on buildable non-Obelisk land tiles. Ruins can be looted repeatedly for treasure and yield up to **1** of each Ruin Blueprint (`blueprint_crossbow`, `blueprint_windmill`, `blueprint_watermill`). The Obelisk supports repeatable 3-Depth expeditions (`Outer Ring`, `Inner Sanctum`, `Obelisk Core`), wiping out underpowered forces (`combatAttack < guardianPower`) and dropping up to **1** of each Mythic Blueprint (`blueprint_black_steel`, `blueprint_red_steel`, `blueprint_blue_steel`).
 
@@ -27,7 +27,8 @@ Generates an `M×M` regional grid from `(tileSeed, worldTileContext)`:
 - **Water (Lakes, Rivers & Minimum Guarantee):** Carves local lakes and downhill streams, guaranteeing **at least 1 water tile** (`spring` fallback) per territory.
 - **Water-Driven Moisture:** Computed via multi-source BFS distance from Territory water tiles (`isWater`).
 - **Forest Layer:** Territory-only `forestDensity` (`0.0`–`1.0`) guaranteeing **at least 1 buildable forest tile** (`>= 0.52`) on the immediate `9×9` ring adjacent to the centered `7×7` settlement zone (outside water).
-- **Per-Ore Prospecting Layers:** No pre-spawned ore nodes; instead, each ore hosted by the parent tile's `rockType` gets an independent `ores[oreId]` (`0.0`–`1.0`) density field scaled by ore rarity (`common` → broader veins, `very_rare` → tiny concentrated pockets).
+- **Per-Ore Prospecting Layers:** No pre-spawned ore nodes; instead, each ore hosted by the parent tile's `rockType` (Top) and `deepRockType` (Deep) gets an independent `ores[oreId]` (`0.0`–`1.0`) density field scaled by ore rarity (`common` → broader veins, `very_rare` → tiny concentrated pockets).
+- **Multi-User Username Scoping (Stage 9):** Local saves namespace villages, colonies, abandoned tiles, techs, and blueprints by `obelisk_active_username` (`'User'` default, switchable in Sandbox). Switching username spawns on a fresh unoccupied tile while previous usernames' villages appear as Neutral on the shared Continent map (`@username`).
 - **Settlement Zone & Spawn Rules:**
   - Reserves a dry, forest-free central `7×7` buildable pad (`inSettlementZone`) at terrain generation time so settlements can expand safely up to `Steel` Tier without hitting lakes or forests.
   - Active rendered/fortified City bounds scale radially with `Main Village Hall` Tier (`getCityZoneTileCount`: **`1 → 5 → 9 → 13 → 21`** tiles across Stone–Steel `T1–T5`, expanding to **`49` tiles (`7×7`)** only upon **Capital Promotion**).

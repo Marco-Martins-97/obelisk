@@ -639,7 +639,8 @@ export default function ContinentCanvas({
                 <>
                   {' '}
                   · {hoveredTile.biome}
-                  {viewMode === 'dev' && ` · ${hoveredTile.rockType}`}
+                  {viewMode === 'dev' &&
+                    ` · ${hoveredTile.rockType}${hoveredTile.deepRockType ? ` / ${hoveredTile.deepRockType}` : ''}`}
                   {hoveredTile.isObelisk && ' · ★'}
                   {hoveredTile.isRuin && ' · Ruin'}
                 </>
@@ -649,11 +650,13 @@ export default function ContinentCanvas({
                 : hoveredOwned
                   ? ' · Colony (Owned)'
                   : !hoveredShrouded && hoveredOtherVillage
-                    ? hoveredOtherVillage.relation === 'ally'
-                      ? ' · Allied Village'
-                      : hoveredOtherVillage.relation === 'enemy'
-                        ? ' · Enemy Village'
-                        : ' · Neutral Village'
+                    ? ` · ${
+                        hoveredOtherVillage.relation === 'ally'
+                          ? 'Allied Village'
+                          : hoveredOtherVillage.relation === 'enemy'
+                            ? 'Enemy Village'
+                            : 'Neutral Village'
+                      }${hoveredOtherVillage.ownerUsername ? ` (@${hoveredOtherVillage.ownerUsername})` : ''}`
                     : ''}
               {hoveredAbandoned && ' · Abandoned'}
               {coordsOnlyTooltip && hoveredShrouded ? ' · Fog' : ''}

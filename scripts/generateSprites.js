@@ -751,6 +751,24 @@ function drawBuilding48(s, id, tier = 1) {
       s.px(hx + 3, hy + 7, '#111827', 2, 3);
     }
     s.outlineBox(6, 33, 7, 6, '#f59e0b', p.out, '#fef3c7');
+  } else if (id === 'greenhouse') {
+    const frame = tier >= 5 ? '#cbd5e1' : '#64748b';
+    const roofHi = tier >= 5 ? '#7dd3fc' : '#38bdf8';
+    s.outlineBox(6, 28, 36, 13, tier >= 5 ? '#475569' : '#78350f', p.out, '#94a3b8');
+    s.outlineBox(7, 14, 34, 17, '#0284c7', p.out, '#bae6fd');
+    s.px(9, 16, '#e0f2fe', 9, 12);
+    s.px(20, 16, '#7dd3fc', 9, 12);
+    s.px(31, 16, '#38bdf8', 8, 12);
+    s.px(10, 24, '#16a34a', 7, 4);
+    s.px(21, 23, '#22c55e', 7, 5);
+    s.px(32, 24, '#4ade80', 6, 4);
+    s.outlineBox(5, 10, 38, 5, frame, p.out, roofHi);
+    s.px(18, 14, frame, 2, 17);
+    s.px(29, 14, frame, 2, 17);
+    if (tier >= 5) {
+      s.outlineBox(18, 6, 12, 5, '#fbbf24', p.out, '#fef08a');
+    }
+    s.outlineBox(19, 31, 10, 10, '#1e293b', p.out, '#38bdf8');
   } else if (id === 'market') {
     s.outlineBox(7, 22, 34, 18, p.wall, p.out, p.trim);
     for (let x = 5; x < 42; x += 6) {
@@ -1101,7 +1119,7 @@ function drawDesignCItem32(id) {
       else if (id === 'donkey') hi.px(10.5 * u, 1.2 * u, '#94a3b8', 1.4 * u, 2.8 * u);
       else if (id === 'horse') hi.px(8.5 * u, 4 * u, '#451a03', 2 * u, 4 * u);
     }
-  } else if (id.includes('meat')) {
+  } else if (id.includes('meat') && id !== 'meat_pie') {
     const col = id === 'cooked_meat' ? '#9a3412' : id === 'dried_meat' ? '#78350f' : id === 'salted_meat' ? '#b45309' : id === 'smoked_meat' ? '#57534e' : '#ef4444';
     rRect(3, 5, 10, 7, col, '#fca5a5');
     circ(3.5, 6, 2, '#f8fafc');
@@ -1213,6 +1231,30 @@ function drawDesignCItem32(id) {
   } else if (id === 'eggs') {
     circ(5.5, 8.5, 3, '#fef3c7', '#ffffff');
     circ(10.5, 9.2, 2.8, '#fde68a', '#ffffff');
+  } else if (id === 'hunters_stew') {
+    circ(8, 9.2, 4.8, '#78350f', '#fef08a');
+    circ(8, 8.2, 3.8, '#c2410c');
+    circ(6.4, 7.8, 1.2, '#fca5a5', '#7f1d1d');
+    circ(9.6, 8.6, 1.0, '#4ade80', '#166534');
+    hi.px(6 * u, 2.2 * u, '#e2e8f0', 0.8 * u, 2.2 * u);
+    hi.px(9 * u, 1.8 * u, '#e2e8f0', 0.8 * u, 2.4 * u);
+  } else if (id === 'meat_pie') {
+    circ(8, 9, 5, '#d97706', '#fde68a');
+    circ(8, 8.6, 3.9, '#fbbf24', '#92400e');
+    hi.px(5 * u, 8.3 * u, '#92400e', 6 * u, 0.8 * u);
+    hi.px(7.6 * u, 5.5 * u, '#92400e', 0.8 * u, 6 * u);
+  } else if (id === 'seafood_platter') {
+    hi.fillEllipse(8 * u, 9 * u, 6.2 * u, 4.2 * u, '#cbd5e1', out, '#f8fafc');
+    hi.fillEllipse(7.4 * u, 8.5 * u, 3.6 * u, 1.6 * u, '#0ea5e9', '#0369a1', '#bae6fd');
+    circ(10.6, 9.6, 1.3, '#fbbf24', '#a16207');
+    circ(5.0, 10.0, 1.0, '#f97316', '#9a3412');
+  } else if (id === 'royal_banquet') {
+    hi.fillEllipse(8 * u, 9.5 * u, 6.4 * u, 4.0 * u, '#fbbf24', out, '#fef08a');
+    circ(6.8, 8.2, 2.5, '#b45309', '#fde68a');
+    circ(10.5, 8.0, 1.5, '#e11d48', '#fda4af');
+    hi.px(4.2 * u, 3.4 * u, '#fef08a', 1.0 * u, 2.0 * u);
+    hi.px(7.5 * u, 2.7 * u, '#fde047', 1.0 * u, 2.4 * u);
+    hi.px(10.8 * u, 3.4 * u, '#fef08a', 1.0 * u, 2.0 * u);
   }
 
   return hi.downsample2x();
@@ -1360,6 +1402,19 @@ function drawOverlayBadgeSprite(s, id) {
 
   const [bg, hi] = badgeColors[id] || ['#334155', '#e2e8f0'];
   s.outlineBox(1, 1, 14, 14, bg, '#090d16', hi);
+
+  if (id === 'status_rats') {
+    s.px(2, 11, '#fda4af', 4, 1);
+    s.px(1, 10, '#fda4af', 2, 1);
+    s.px(4, 7, '#0f172a', 8, 6);
+    s.px(5, 8, '#64748b', 6, 4);
+    s.px(10, 8, '#0f172a', 5, 4);
+    s.px(11, 9, '#94a3b8', 3, 2);
+    s.px(10, 6, '#fda4af', 2, 2);
+    s.px(13, 9, '#ef4444', 1, 1);
+    s.px(14, 10, '#f43f5e', 1, 1);
+    return;
+  }
 
   if (id === 'action_gather' || id === 'status_ready') {
     s.px(5, 4, '#fef08a', 2, 7);
@@ -1571,6 +1626,7 @@ function main() {
     'status_damaged',
     'status_crafting',
     'status_depleted',
+    'status_rats',
     'mission_explore',
     'mission_obelisk',
     'mission_colonize',

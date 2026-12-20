@@ -17,10 +17,11 @@ function clamp01(value) {
 }
 
 /**
- * Deterministically generates the Continent grid from a masterWorldSeed.
+ * Deterministically generates a natural Island Continent grid surrounded by Ocean
+ * with two independent geological Voronoi layers (`rockType` surface & `deepRockType` deep).
  *
  * Note: Continent tiles have no rivers (rivers & lakes live at the Territory
- * level). Each tile stores a single rockType and a deterministic tileSeed.
+ * level). Each tile stores `rockType`, `deepRockType`, and a deterministic `tileSeed`.
  *
  * @param {string | number} masterWorldSeed - Secret server world seed (or sandbox seed).
  * @param {object} [options] - Optional configuration.
@@ -36,6 +37,7 @@ function clamp01(value) {
  *     temperature: number,
  *     moisture: number,
  *     rockType: string,
+ *     deepRockType: string,
  *     biome: string,
  *     buildable: boolean,
  *     isObelisk: boolean,
@@ -60,9 +62,12 @@ export function generateContinent(
   const moistureNoise = createNoise2D(hashCoords(masterWorldSeed, 0, 0, 3));
   const rockWarpX = createNoise2D(hashCoords(masterWorldSeed, 0, 0, 4));
   const rockWarpY = createNoise2D(hashCoords(masterWorldSeed, 0, 0, 5));
+  const coastNoise = createNoise2D(hashCoords(masterWorldSeed, 0, 0, 11));
+  const deepRockWarpX = createNoise2D(hashCoords(masterWorldSeed, 0, 0, 12));
+  const deepRockWarpY = createNoise2D(hashCoords(masterWorldSeed, 0, 0, 13));
 
-  // Seeded Voronoi rock provinces (3x per rock type) guarantee every stone type
-  // spawns in organic, non-onion-ringed regions across the continent.
+  // Two independent seeded Voronoi rock province sets (3x per rock type) create
+  // organic 7x7 Top + Deep Stone geological pairings across the island.
   const provinceRng = createPrng(hashCoords(masterWorldSeed, 0, 0, 6));
   const provincesPerRock = 3;
   const rockProvinces = [];
@@ -73,11 +78,23 @@ export function generateContinent(
       rockType: ROCK_TYPES[p % ROCK_TYPES.length].id,
     });
   }
+  const deepProvinceRng = createPrng(hashCoords(masterWorldSeed, 0, 0, 14));
+  const deepRockProvinces = [];
+  for (let p = 0; p < ROCK_TYPES.length * provincesPerRock; p += 1) {
+    deepRockProvinces.push({
+      px: deepProvinceRng() * size,
+      py: deepProvinceRng() * size,
+      rockType: ROCK_TYPES[p % ROCK_TYPES.length].id,
+    });
+  }
   const warpAmplitude = Math.max(2, size * 0.08);
+  const deepWarpAmplitude = Math.max(2, size * 0.09);
 
   const tiles = new Array(size * size);
   const buildableIndices = [];
   const maxCoord = Math.max(1, size - 1);
+  const half = maxCoord / 2;
+  const oceanRim = size >= 16 ? 3 : size >= 8 ? 1 : 0;
 
   for (let y = 0; y < size; y += 1) {
     // North (y=0) is colder than South (y=size-1).
@@ -85,14 +102,29 @@ export function generateContinent(
     const baseTemp = 0.15 + latitude * 0.75;
 
     for (let x = 0; x < size; x += 1) {
-      const elevation = fbm2D(elevationNoise, x, y, { scale: 0.045, octaves: 4 });
+      const rawElevation = fbm2D(elevationNoise, x, y, { scale: 0.048, octaves: 4 });
+      // Domain-warped radial island mask creates natural bays, peninsulas & ocean edges.
+      const nx = (x - half) / Math.max(1, half);
+      const ny = (y - half) / Math.max(1, half);
+      const coastWarp = (fbm2D(coastNoise, x, y, { scale: 0.032, octaves: 3 }) - 0.5) * 0.52;
+      const islandDist = Math.hypot(nx, ny) + coastWarp;
+      const edgeDrop = Math.pow(Math.max(0, islandDist) / 0.94, 2.35) * 0.55;
+      const centerBoost = 0.24 * Math.max(0, 1 - islandDist * 0.95);
+      let elevation = clamp01(rawElevation + centerBoost - edgeDrop);
+      if (
+        oceanRim > 0 &&
+        (x < oceanRim || y < oceanRim || x >= size - oceanRim || y >= size - oceanRim)
+      ) {
+        elevation = Math.min(elevation, ELEVATION_BANDS.SEA_LEVEL - 0.08);
+      }
+
       const tempJitter = (fbm2D(tempNoise, x, y, { scale: 0.03, octaves: 3 }) - 0.5) * 0.25;
       const elevationCooling = Math.max(0, elevation - ELEVATION_BANDS.SEA_LEVEL) * 0.45;
       const temperature = clamp01(baseTemp + tempJitter - elevationCooling);
 
       const moisture = fbm2D(moistureNoise, x, y, { scale: 0.04, octaves: 4 });
 
-      // Domain-warped Voronoi lookup for organic regional rock provinces.
+      // Domain-warped Voronoi lookup for Surface (Top) rock provinces.
       const wx = x + (fbm2D(rockWarpX, x, y, { scale: 0.06, octaves: 2 }) - 0.5) * warpAmplitude;
       const wy = y + (fbm2D(rockWarpY, x, y, { scale: 0.06, octaves: 2 }) - 0.5) * warpAmplitude;
       let nearestRock = rockProvinces[0].rockType;
@@ -107,6 +139,23 @@ export function generateContinent(
       }
       const rockType = nearestRock;
 
+      // Independent domain-warped Voronoi lookup for Deep Stone rock provinces.
+      const dwx =
+        x + (fbm2D(deepRockWarpX, x, y, { scale: 0.055, octaves: 2 }) - 0.5) * deepWarpAmplitude;
+      const dwy =
+        y + (fbm2D(deepRockWarpY, x, y, { scale: 0.055, octaves: 2 }) - 0.5) * deepWarpAmplitude;
+      let nearestDeepRock = deepRockProvinces[0].rockType;
+      let nearestDeepDistSq = Infinity;
+      for (let p = 0; p < deepRockProvinces.length; p += 1) {
+        const prov = deepRockProvinces[p];
+        const distSq = (dwx - prov.px) ** 2 + (dwy - prov.py) ** 2;
+        if (distSq < nearestDeepDistSq) {
+          nearestDeepDistSq = distSq;
+          nearestDeepRock = prov.rockType;
+        }
+      }
+      const deepRockType = nearestDeepRock;
+
       const biome = classifyBiome(elevation, temperature, moisture);
       const buildable =
         elevation >= ELEVATION_BANDS.SEA_LEVEL && elevation < ELEVATION_BANDS.MOUNTAIN_LEVEL;
@@ -119,6 +168,7 @@ export function generateContinent(
         temperature,
         moisture,
         rockType,
+        deepRockType,
         biome,
         buildable,
         isObelisk: false,

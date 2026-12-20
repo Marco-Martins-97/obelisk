@@ -15,6 +15,7 @@ import {
   MYTHIC_STEEL_SPECS,
   OBELISK_DEPTHS,
   ORCHARD_TREES,
+  PORT_VESSEL_UNIT_IDS,
   REAL_MS_PER_INGAME_DAY,
   REAL_MS_PER_INGAME_HOUR,
   RECIPES,
@@ -25,6 +26,7 @@ import {
   STARTER_LAYOUT,
   STARTER_UNLOCKED_TECHS,
   STARTER_VILLAGE_POOLS,
+  TEAM_ELIGIBLE_UNIT_IDS,
   TECHNOLOGIES,
   UNITS,
   advanceContinuousProduction,
@@ -33,6 +35,7 @@ import {
   advanceDailyBreedingJobs,
   advanceDailyBuildingDegradation,
   advanceDailyLivestock,
+  advanceDailyRats,
   advanceMillAutoCrafting,
   advanceStarvationState,
   applyDailySpoilage,
@@ -46,11 +49,13 @@ import {
   calculateFarmSeedCapacity,
   calculateLevelUpgradeCost,
   calculateLevelUpgradeTimeHours,
+  calculateLocalBarterExchange,
   calculateMarketTradePlan,
   calculateMarketTransportCap,
   calculateMaxPopulation,
   calculateObeliskExpeditionPlan,
   calculatePopUsed,
+  calculatePortVesselCap,
   calculateRepairAllCost,
   calculateScaledActionHours,
   calculateSendResourcesPlan,
@@ -77,6 +82,7 @@ import {
   fertilizeCropPlot,
   getAcademyBlueprintOptions,
   getActiveClimateEvents,
+  getActivePortVesselCount,
   getActiveTransportUnitCount,
   getAmbientTemperatureCelsius,
   getAnimalHousingRemainingForSpecies,
@@ -104,9 +110,7 @@ import {
   plantOrchardPlot,
   resolveAcademyBlueprintUnlock,
   resolveContinentExpedition,
-  resolveCropHarvest,
   resolveObeliskExpedition,
-  resolveOrchardHarvest,
   resolveTeamActionYield,
   revealBox3x3,
   rollDailyTimberForestDiscoveries,
@@ -590,6 +594,7 @@ export function createInitialVillageState({
   spawnTile,
   continentSize,
   territorySize,
+  ownerUsername = 'User',
   globalUnlockedTechs = null,
   globalUnlockedBlueprints = null,
   startAsCopperColony = false,
@@ -623,6 +628,7 @@ export function createInitialVillageState({
 
   return {
     sessionKey,
+    ownerUsername,
     seed,
     spawnKey: `${spawnTile.x},${spawnTile.y}`,
     continentSize,
@@ -636,6 +642,7 @@ export function createInitialVillageState({
     inventory: startInv,
     foodCarry: 0,
     spoilageCarry: {},
+    rats: 0,
     water: startWater,
     starvationDays: 0,
     efficiencyPenalty: 0,
@@ -769,7 +776,7 @@ function advanceVillageSimulation(
       };
       tileDetails = initializeAreaTileDeposits(builtBld, territory, tileDetails);
       const nextDetail = { ...(tileDetails[coordKey] ?? {}) };
-      if (task.buildingId === 'crop_field' && !nextDetail.cropPlot) {
+      if ((task.buildingId === 'crop_field' || task.buildingId === 'greenhouse') && !nextDetail.cropPlot) {
         nextDetail.cropPlot = createEmptyCropPlot();
       } else if (task.buildingId === 'orchard' && !nextDetail.orchardPlot) {
         nextDetail.orchardPlot = createEmptyOrchardPlot();
@@ -805,10 +812,16 @@ function advanceVillageSimulation(
       task.resolvedUpgrade = true;
       buildings = buildings.map((b) =>
         b.instanceId === task.instanceId
-          ? { ...b, level: task.targetLevel, status: 'active' }
+          ? {
+              ...b,
+              level: task.targetLevel,
+              status: 'active',
+              condition: 100,
+              graceDaysRemaining: BUILDING_DEGRADATION_GRACE_DAYS,
+            }
           : b,
       );
-      newLogs.push(`Upgraded ${BUILDINGS[task.buildingId].name} to Lv ${task.targetLevel}.`);
+      newLogs.push(`Upgraded ${BUILDINGS[task.buildingId].name} to Lv ${task.targetLevel} (restored to 100%).`);
     }
 
     if (
@@ -819,7 +832,14 @@ function advanceVillageSimulation(
       task.resolvedTierReset = true;
       buildings = buildings.map((b) =>
         b.instanceId === task.instanceId
-          ? { ...b, tier: task.targetTier, level: 1, status: 'active' }
+          ? {
+              ...b,
+              tier: task.targetTier,
+              level: 1,
+              status: 'active',
+              condition: 100,
+              graceDaysRemaining: BUILDING_DEGRADATION_GRACE_DAYS,
+            }
           : b,
       );
       const upgradedBld = buildings.find((b) => b.instanceId === task.instanceId);
@@ -862,7 +882,15 @@ function advanceVillageSimulation(
     ) {
       task.resolvedTier = true;
       buildings = buildings.map((b) =>
-        b.buildingId === 'main' ? { ...b, tier: task.targetTier, status: 'active' } : b,
+        b.buildingId === 'main'
+          ? {
+              ...b,
+              tier: task.targetTier,
+              status: 'active',
+              condition: 100,
+              graceDaysRemaining: BUILDING_DEGRADATION_GRACE_DAYS,
+            }
+          : b,
       );
       const ageName = AGES[task.targetTier - 1] ?? `Tier ${task.targetTier}`;
       newLogs.push(`Main Village Hall reached Tier ${task.targetTier} (${ageName} Age)!`);
@@ -1391,9 +1419,11 @@ function advanceVillageSimulation(
   }
   nextSeq = seqBox.next;
 
-  // 1b. Continuous Tribal-Wars-style production (Mine, Timber Camp, Quarry, Clay Pit, Well) & Mill Automation.
+  // 1b. Continuous Tribal-Wars-style production (Mine, Timber Camp, Quarry, Clay Pit, Well, Port Fishing Boats) & Mill Automation.
   const deltaVirtualMs = Math.max(0, nextVirtualTimeMs - prev.virtualTimeMs);
   if (deltaVirtualMs > 0) {
+    const busyNow = calculateBusyUnits(nextTasks, prev.marketEscrows, deployedSupport);
+    const idleFishingBoats = Math.max(0, (units.fishing_boat ?? 0) - (busyNow.fishing_boat ?? 0));
     const prod = advanceContinuousProduction({
       buildings,
       territory,
@@ -1408,6 +1438,7 @@ function advanceVillageSimulation(
       climateModifiers: currentClimate,
       isCapital,
       deltaVirtualMs,
+      idleFishingBoats,
     });
     inventory = prod.inventory;
     water = prod.water;
@@ -1448,6 +1479,7 @@ function advanceVillageSimulation(
   //    and 5-stage starvation/recovery day by day so multi-day catchups resolve cleanly.
   const currentDay = Math.floor(nextVirtualTimeMs / REAL_MS_PER_INGAME_DAY);
   let lastSurvivalDay = prev.lastSurvivalDay;
+  let rats = Math.max(0, Math.floor(prev.rats ?? 0));
   if (currentDay > lastSurvivalDay) {
     const elapsedDays = currentDay - lastSurvivalDay;
 
@@ -1466,14 +1498,19 @@ function advanceVillageSimulation(
       const ambientTempC =
         getAmbientTemperatureCelsius(spawnTile.temperature ?? 0.5, dayCal) +
         (dayClimate.tempOffsetC ?? 0);
-      tileDetails = advanceCropFieldsAndOrchards({
+      const cropTick = advanceCropFieldsAndOrchards({
         buildings,
         territory,
         tileDetails,
+        inventory,
         ambientTempC,
-        climateModifiers: dayClimate,
+        moistureOffset: dayClimate.moistureOffset ?? 0,
+        cropGrowthMult: dayClimate.cropGrowthMult ?? 1,
+        dailyPotassiumBonus: dayClimate.dailyPotassiumBonus ?? 0,
         elapsedDays: 1,
       });
+      tileDetails = cropTick.tileDetails;
+      inventory = cropTick.inventory;
 
       const apiaryTick = advanceDailyApiaries({
         buildings,
@@ -1595,6 +1632,22 @@ function advanceVillageSimulation(
         hasDeficit = feed.isStarving || waterDeficit > 0;
       }
 
+      // Strict daily order: Villager FEFO -> Rats growth/consumption -> Overnight Spoilage on remainder
+      const ratStep = advanceDailyRats({
+        rats,
+        buildings,
+        inventory,
+        foodCarry,
+      });
+      rats = ratStep.rats;
+      inventory = ratStep.inventory;
+      foodCarry = ratStep.foodCarry;
+      if (ratStep.foodConsumed > 0) {
+        newLogs.push(
+          `Rats (${rats}) consumed ${ratStep.foodConsumed} food overnight (avg condition ${Math.round(ratStep.avgCondition)}%).`,
+        );
+      }
+
       const spoilStep = applyDailySpoilage({
         inventory,
         spoilageCarry,
@@ -1684,6 +1737,7 @@ function advanceVillageSimulation(
     inventory,
     foodCarry,
     spoilageCarry,
+    rats,
     water,
     units,
     animals,
@@ -1738,8 +1792,10 @@ function loadSavedOrFreshState(storageKey, worldParams) {
       ) {
         return {
           ...parsed,
+          ownerUsername: parsed.ownerUsername ?? worldParams.ownerUsername ?? 'User',
           foodCarry: parsed.foodCarry ?? 0,
           spoilageCarry: parsed.spoilageCarry ?? {},
+          rats: Math.max(0, Math.floor(parsed.rats ?? 0)),
           testMode: Boolean(parsed.testMode),
           forcedClimateEvents: Array.isArray(parsed.forcedClimateEvents)
             ? parsed.forcedClimateEvents
@@ -1844,6 +1900,9 @@ export function useStoneAgeVillage({
   continent = null,
   fixedSpeedFactor = null,
   marketStorageKey = null,
+  techStorageKey = null,
+  username = 'User',
+  isSandbox = false,
   globalUnlockedTechs = null,
   hasExistingCapital = false,
   onColonizeComplete = null,
@@ -1853,13 +1912,14 @@ export function useStoneAgeVillage({
   onRecallSupportFromTarget = null,
   onSendBackSupportToOrigin = null,
 }) {
+  const effectiveTechBaseKey = techStorageKey || marketStorageKey;
   const globalTechStorageKey = useMemo(
-    () => (marketStorageKey ? `${marketStorageKey}:techs` : null),
-    [marketStorageKey],
+    () => (effectiveTechBaseKey ? `${effectiveTechBaseKey}:techs` : null),
+    [effectiveTechBaseKey],
   );
   const globalBlueprintStorageKey = useMemo(
-    () => (marketStorageKey ? `${marketStorageKey}:blueprints` : null),
-    [marketStorageKey],
+    () => (effectiveTechBaseKey ? `${effectiveTechBaseKey}:blueprints` : null),
+    [effectiveTechBaseKey],
   );
   const readGlobalTechs = useCallback(() => {
     const base = new Set([...STARTER_UNLOCKED_TECHS, ...(globalUnlockedTechs ?? [])]);
@@ -1896,10 +1956,11 @@ export function useStoneAgeVillage({
       spawnTile,
       continentSize,
       territorySize: territory.size,
+      ownerUsername: username,
       globalUnlockedTechs: readGlobalTechs(),
       globalUnlockedBlueprints: readGlobalBlueprints(),
     }),
-    [sessionKey, seed, spawnTile, continentSize, territory.size, readGlobalTechs, readGlobalBlueprints],
+    [sessionKey, seed, spawnTile, continentSize, territory.size, username, readGlobalTechs, readGlobalBlueprints],
   );
 
   const [rawState, setRawState] = useState(() => loadSavedOrFreshState(storageKey, worldParams));
@@ -1923,6 +1984,11 @@ export function useStoneAgeVillage({
         : loadSavedOrFreshState(storageKey, worldParams),
     [rawState, sessionKey, storageKey, worldParams],
   );
+
+  const stateRef = useRef(state);
+  useEffect(() => {
+    stateRef.current = state;
+  }, [state]);
 
   const updateSessionState = useCallback(
     (updater) => {
@@ -2182,10 +2248,20 @@ export function useStoneAgeVillage({
   const farmAttachmentsUsed = state.buildings.filter(
     (b) =>
       b.buildingId === 'crop_field' ||
+      b.buildingId === 'greenhouse' ||
       b.buildingId === 'animal_pen' ||
       b.buildingId === 'orchard' ||
       b.buildingId === 'apiary',
   ).length;
+  const portVesselCap = useMemo(
+    () => calculatePortVesselCap(state.buildings),
+    [state.buildings],
+  );
+  const portVesselUsed = useMemo(
+    () => getActivePortVesselCount(state.units, state.tasks),
+    [state.units, state.tasks],
+  );
+  const idleFishingBoats = Math.max(0, (state.units.fishing_boat ?? 0) - (busyUnits.fishing_boat ?? 0));
   const animalPenCapacity = calculateAnimalPenCapacity(state.buildings);
   const stablesCapacity = calculateStablesCapacity(state.buildings);
   const animalHousing = useMemo(
@@ -2250,6 +2326,11 @@ export function useStoneAgeVillage({
           const transportCap = calculateMarketTransportCap(prev.buildings);
           const usedTransport = getActiveTransportUnitCount(prev.units, prev.tasks);
           if (usedTransport + batchQty > transportCap) return prev;
+        }
+        if (!isTestMode && PORT_VESSEL_UNIT_IDS.includes(unitId)) {
+          const vesselCap = calculatePortVesselCap(prev.buildings);
+          const usedVessels = getActivePortVesselCount(prev.units, prev.tasks);
+          if (usedVessels + batchQty > vesselCap) return prev;
         }
         const scaledAnimalsReq = scaleCostMap(unitDef.requiredAnimal ?? {}, batchQty);
         if (!isTestMode && !Object.entries(scaledAnimalsReq).every(([a, q]) => (prev.animals?.[a] ?? 0) >= q)) {
@@ -2677,70 +2758,113 @@ export function useStoneAgeVillage({
         const tile = territory.tiles[y * prev.territorySize + x];
         if (action === 'collect_water' && !tile?.isWater) return prev;
 
-        const defaultUnits =
-          action === 'hunt' ? { gatherer: 0, hunter: 1 } : { gatherer: 1, hunter: 0 };
+        const busy = calculateBusyUnits(prev.tasks, prev.marketEscrows, prev.deployedSupport);
+        const availByUnit = {};
+        for (const uid of TEAM_ELIGIBLE_UNIT_IDS) {
+          availByUnit[uid] = Math.max(0, (prev.units[uid] ?? 0) - (busy[uid] ?? 0));
+        }
 
-        let reqGatherers;
-        let reqHunters;
+        const committedUnits = {};
         let roleUnits;
 
-        let busyGatherers = 0;
-        let busyHunters = 0;
-        for (const t of prev.tasks) {
-          if (t.kind === 'unit_action') {
-            busyGatherers += t.units ? (t.units.gatherer ?? 0) : t.unitId === 'gatherer' ? 1 : 0;
-            busyHunters += t.units ? (t.units.hunter ?? 0) : t.unitId === 'hunter' ? 1 : 0;
-          }
+        const requestedMap = {};
+        for (const uid of TEAM_ELIGIBLE_UNIT_IDS) {
+          const q = Math.max(0, Math.floor(Number(units?.[uid] ?? 0) || 0));
+          if (q > 0) requestedMap[uid] = q;
         }
-        const availG = Math.max(0, (prev.units.gatherer ?? 0) - busyGatherers);
-        const availH = Math.max(0, (prev.units.hunter ?? 0) - busyHunters);
+        const totalExplicit = Object.values(requestedMap).reduce((s, q) => s + q, 0);
 
         if (action === 'team') {
           const teamG = Math.max(0, Math.floor(units?.gatherer ?? 0));
           const teamH = Math.max(0, Math.floor(units?.hunter ?? 0));
           const teamW = Math.max(0, Math.floor(units?.water ?? 0));
-          if (teamG + teamH + teamW < 1) return prev;
           if (teamW > 0 && !tile?.isWater) return prev;
-          if (teamG > availG || teamH > availH) return prev;
 
-          const extraG = Math.min(availG - teamG, teamW);
-          const extraH = Math.min(availH - teamH, teamW - extraG);
-          if (extraG + extraH < teamW) return prev;
-
-          reqGatherers = teamG + extraG;
-          reqHunters = teamH + extraH;
-          roleUnits = { gatherer: teamG, hunter: teamH, water: teamW };
-        } else if (action === 'collect_water') {
-          const requestedTotal = Math.max(
-            0,
-            Math.floor((units?.water ?? 0) || (units?.gatherer ?? 0) + (units?.hunter ?? 0) || 1),
-          );
-          if (units && (units.gatherer !== undefined || units.hunter !== undefined) && !units.water) {
-            reqGatherers = Math.max(0, Math.floor(units.gatherer ?? 0));
-            reqHunters = Math.max(0, Math.floor(units.hunter ?? 0));
-          } else {
-            reqGatherers = Math.min(availG, requestedTotal);
-            reqHunters = Math.min(availH, requestedTotal - reqGatherers);
+          // Legacy { gatherer, hunter, water } counts OR explicit per-unit map for combat/eligible units.
+          const extraUnits = {};
+          let extraTotal = 0;
+          for (const [uid, q] of Object.entries(requestedMap)) {
+            if (uid === 'gatherer' || uid === 'hunter') continue;
+            extraUnits[uid] = q;
+            extraTotal += q;
           }
-          if (reqGatherers + reqHunters < 1) return prev;
-          roleUnits = { gatherer: reqGatherers, hunter: reqHunters };
+          if (teamG + teamH + teamW + extraTotal < 1) return prev;
+          if (teamG > availByUnit.gatherer || teamH > availByUnit.hunter) return prev;
+          for (const [uid, q] of Object.entries(extraUnits)) {
+            if (q > (availByUnit[uid] ?? 0)) return prev;
+          }
+
+          let needWater = teamW;
+          const extraG = Math.min(availByUnit.gatherer - teamG, needWater);
+          needWater -= extraG;
+          const extraH = Math.min(availByUnit.hunter - teamH, needWater);
+          needWater -= extraH;
+          if (needWater > 0) {
+            for (const uid of TEAM_ELIGIBLE_UNIT_IDS) {
+              if (uid === 'gatherer' || uid === 'hunter' || needWater <= 0) continue;
+              const spare = (availByUnit[uid] ?? 0) - (extraUnits[uid] ?? 0);
+              const take = Math.min(spare, needWater);
+              if (take > 0) {
+                extraUnits[uid] = (extraUnits[uid] ?? 0) + take;
+                needWater -= take;
+              }
+            }
+          }
+          if (needWater > 0) return prev;
+
+          if (teamG + extraG > 0) committedUnits.gatherer = teamG + extraG;
+          if (teamH + extraH > 0) committedUnits.hunter = teamH + extraH;
+          for (const [uid, q] of Object.entries(extraUnits)) {
+            if (q > 0) committedUnits[uid] = q;
+          }
+          roleUnits = { gatherer: teamG, hunter: teamH, water: teamW, ...extraUnits };
+        } else if (action === 'collect_water') {
+          if (totalExplicit > 0 && !units?.water) {
+            for (const [uid, q] of Object.entries(requestedMap)) {
+              if (q > (availByUnit[uid] ?? 0)) return prev;
+              committedUnits[uid] = q;
+            }
+          } else {
+            let need = Math.max(1, Math.floor(Number(units?.water ?? 1) || 1));
+            for (const uid of TEAM_ELIGIBLE_UNIT_IDS) {
+              if (need <= 0) break;
+              const take = Math.min(availByUnit[uid] ?? 0, need);
+              if (take > 0) {
+                committedUnits[uid] = take;
+                need -= take;
+              }
+            }
+            if (need > 0) return prev;
+          }
+          roleUnits = { ...committedUnits };
         } else {
-          reqGatherers = Math.max(0, Math.floor(units?.gatherer ?? defaultUnits.gatherer));
-          reqHunters = Math.max(0, Math.floor(units?.hunter ?? defaultUnits.hunter));
-          if (action === 'gather' && reqGatherers < 1) return prev;
-          if (action === 'hunt' && reqHunters < 1) return prev;
-          roleUnits = { gatherer: reqGatherers, hunter: reqHunters };
+          if (totalExplicit > 0) {
+            for (const [uid, q] of Object.entries(requestedMap)) {
+              if (q > (availByUnit[uid] ?? 0)) return prev;
+              committedUnits[uid] = q;
+            }
+          } else {
+            const preferred = action === 'hunt' ? 'hunter' : 'gatherer';
+            const fallback = TEAM_ELIGIBLE_UNIT_IDS.find((uid) => (availByUnit[uid] ?? 0) >= 1);
+            const chosen = (availByUnit[preferred] ?? 0) >= 1 ? preferred : fallback;
+            if (!chosen) return prev;
+            committedUnits[chosen] = 1;
+          }
+          roleUnits = { ...committedUnits };
         }
 
-        if (reqGatherers > availG || reqHunters > availH) return prev;
+        const totalCommitted = Object.values(committedUnits).reduce((s, q) => s + q, 0);
+        if (totalCommitted < 1) return prev;
 
-        const committedUnits = { gatherer: reqGatherers, hunter: reqHunters };
+        const nonZeroIds = Object.keys(committedUnits);
         const teamType =
-          reqGatherers > 0 && reqHunters > 0
+          nonZeroIds.length > 1
             ? 'mixed'
-            : reqHunters > 0
+            : nonZeroIds[0] === 'hunter'
               ? 'hunter'
-              : 'gatherer';
+              : nonZeroIds[0] === 'gatherer'
+                ? 'gatherer'
+                : 'mixed';
 
         const main = prev.buildings.find((b) => b.buildingId === 'main');
         const timing = calculateTeamActionTimestamps({
@@ -2757,7 +2881,7 @@ export function useStoneAgeVillage({
         const task = {
           id: `act-${prev.nextSeq}`,
           kind: 'unit_action',
-          unitId: teamType === 'hunter' ? 'hunter' : 'gatherer',
+          unitId: nonZeroIds[0] ?? 'gatherer',
           units: committedUnits,
           roleUnits,
           teamType,
@@ -2771,12 +2895,9 @@ export function useStoneAgeVillage({
           resolvedReturn: false,
         };
 
-        const teamDesc =
-          teamType === 'mixed'
-            ? `${reqGatherers}G + ${reqHunters}H`
-            : teamType === 'hunter'
-              ? `${reqHunters} Hunter(s)`
-              : `${reqGatherers} Gatherer(s)`;
+        const teamDesc = nonZeroIds
+          .map((uid) => `${committedUnits[uid]} ${UNITS[uid]?.name ?? uid}`)
+          .join(', ');
 
         return {
           ...prev,
@@ -2970,7 +3091,7 @@ export function useStoneAgeVillage({
             prev.tileDetails ?? {},
           );
           const nextDetail = { ...(nextTileDetails[coordKey] ?? {}) };
-          if (buildingId === 'crop_field' && !nextDetail.cropPlot) {
+          if ((buildingId === 'crop_field' || buildingId === 'greenhouse') && !nextDetail.cropPlot) {
             nextDetail.cropPlot = createEmptyCropPlot();
           } else if (buildingId === 'orchard' && !nextDetail.orchardPlot) {
             nextDetail.orchardPlot = createEmptyOrchardPlot();
@@ -3116,7 +3237,15 @@ export function useStoneAgeVillage({
           return {
             ...prev,
             buildings: prev.buildings.map((b) =>
-              b.instanceId === instanceId ? { ...b, level: nextLevel, status: 'active' } : b,
+              b.instanceId === instanceId
+                ? {
+                    ...b,
+                    level: nextLevel,
+                    status: 'active',
+                    condition: 100,
+                    graceDaysRemaining: BUILDING_DEGRADATION_GRACE_DAYS,
+                  }
+                : b,
             ),
             logs: [`Test Mode: Instantly upgraded ${def.name} to Lv ${nextLevel}.`, ...prev.logs].slice(0, 24),
           };
@@ -3224,7 +3353,14 @@ export function useStoneAgeVillage({
           return {
             ...prev,
             buildings: prev.buildings.map((b) =>
-              b.buildingId === 'main' ? { ...b, tier: targetTier } : b,
+              b.buildingId === 'main'
+                ? {
+                    ...b,
+                    tier: targetTier,
+                    condition: 100,
+                    graceDaysRemaining: BUILDING_DEGRADATION_GRACE_DAYS,
+                  }
+                : b,
             ),
             logs: [
               isTestMode && !rule.isFree
@@ -3576,7 +3712,14 @@ export function useStoneAgeVillage({
         if (isTestMode) {
           const nextBuildings = prev.buildings.map((b) =>
             b.instanceId === instanceId
-              ? { ...b, tier: rule.targetTier, level: 1, status: 'active' }
+              ? {
+                  ...b,
+                  tier: rule.targetTier,
+                  level: 1,
+                  status: 'active',
+                  condition: 100,
+                  graceDaysRemaining: BUILDING_DEGRADATION_GRACE_DAYS,
+                }
               : b,
           );
           const evolvedBld = nextBuildings.find((b) => b.instanceId === instanceId);
@@ -4048,14 +4191,19 @@ export function useStoneAgeVillage({
   );
 
   const plantCropPlotAction = useCallback(
-    ({ x, y, cropId }) => {
+    ({ x, y, cropId, count = null }) => {
       updateSessionState((prev) => {
         if (prev.isAbandoned) return prev;
         const crop = CROPS[cropId];
         if (!crop) return prev;
         const fieldBld = prev.buildings.find(
-          (b) => b.buildingId === 'crop_field' && b.x === x && b.y === y && b.status === 'active',
+          (b) =>
+            (b.buildingId === 'crop_field' || b.buildingId === 'greenhouse') &&
+            b.x === x &&
+            b.y === y &&
+            b.status === 'active',
         );
+        if (!fieldBld) return prev;
         const key = `${x},${y}`;
         const detail = prev.tileDetails?.[key] ?? {};
         const fromVault = prev.seedReserve?.[crop.seedItemId] ?? 0;
@@ -4063,8 +4211,10 @@ export function useStoneAgeVillage({
         const result = plantCropPlot({
           plot: detail.cropPlot,
           cropId,
+          count,
           availableSeedQty: fromVault + fromInv,
-          buildingTier: fieldBld?.tier ?? 2,
+          buildingTier: fieldBld.tier ?? 2,
+          buildingId: fieldBld.buildingId,
         });
         if (result.planted <= 0) return prev;
 
@@ -4072,6 +4222,7 @@ export function useStoneAgeVillage({
         const takeInv = result.planted - takeVault;
         const nextInv = takeInv > 0 ? spendResources(prev.inventory, { [crop.seedItemId]: takeInv }) : prev.inventory;
         if (takeInv > 0 && (nextInv[crop.seedItemId] ?? 0) <= 0) delete nextInv[crop.seedItemId];
+        const maxSlots = BUILDINGS[fieldBld.buildingId]?.slotsByTier?.[fieldBld.tier ?? 2] ?? 64;
 
         return {
           ...prev,
@@ -4085,48 +4236,9 @@ export function useStoneAgeVillage({
             [key]: { ...detail, cropPlot: result.plot },
           },
           logs: [
-            `Planted ${result.planted}/${BUILDINGS.crop_field.slotsByTier?.[fieldBld?.tier ?? 2] ?? 64} ${crop.name} at (${x}, ${y}).`,
+            `Planted ${result.planted} ${crop.name} (${result.plot.plantedSlots}/${maxSlots}) at (${x}, ${y}).`,
             ...prev.logs,
           ].slice(0, 24),
-        };
-      });
-    },
-    [updateSessionState],
-  );
-
-  const harvestCropPlotAction = useCallback(
-    ({ x, y }) => {
-      updateSessionState((prev) => {
-        if (prev.isAbandoned) return prev;
-        const key = `${x},${y}`;
-        const detail = prev.tileDetails?.[key] ?? {};
-        const res = resolveCropHarvest({
-          plot: detail.cropPlot,
-          unlockedTechs: prev.unlockedTechs,
-          activeMythicSteel: prev.activeMythicSteel ?? null,
-        });
-        const harvestItems =
-          res.items && Object.keys(res.items).length > 0
-            ? res.items
-            : res.itemId && res.harvestedQty > 0
-              ? { [res.itemId]: res.harvestedQty }
-              : {};
-        if (Object.keys(harvestItems).length === 0) return prev;
-
-        const maxStorage = calculateStorageCapacity(prev.buildings, prev.inventory).totalCapacity;
-        const added = addItemsWithinCapacity(prev.inventory, harvestItems, maxStorage);
-        const yieldSummary = Object.entries(harvestItems)
-          .map(([id, q]) => `+${q} ${RESOURCES[id]?.name ?? id}`)
-          .join(', ');
-
-        return {
-          ...prev,
-          inventory: added.inventory,
-          tileDetails: {
-            ...(prev.tileDetails ?? {}),
-            [key]: { ...detail, cropPlot: res.plot },
-          },
-          logs: [`Harvested ${yieldSummary} from (${x}, ${y}).`, ...prev.logs].slice(0, 24),
         };
       });
     },
@@ -4324,7 +4436,7 @@ export function useStoneAgeVillage({
   );
 
   const plantOrchardAction = useCallback(
-    ({ x, y, treeId = 'apple_tree' }) => {
+    ({ x, y, treeId = 'apple_tree', count = null }) => {
       updateSessionState((prev) => {
         if (prev.isAbandoned) return prev;
         const tree = ORCHARD_TREES[treeId] ?? ORCHARD_TREES.apple_tree;
@@ -4337,6 +4449,7 @@ export function useStoneAgeVillage({
         const res = plantOrchardPlot({
           plot: detail.orchardPlot,
           treeId,
+          count,
           availableSaplings: avail,
           buildingTier: orchardBld?.tier ?? 2,
         });
@@ -4353,43 +4466,6 @@ export function useStoneAgeVillage({
             [key]: { ...detail, orchardPlot: res.plot },
           },
           logs: [`Planted ${res.planted} ${tree.name} sapling(s) in Orchard (${x}, ${y}).`, ...prev.logs].slice(0, 24),
-        };
-      });
-    },
-    [updateSessionState],
-  );
-
-  const harvestOrchardAction = useCallback(
-    ({ x, y }) => {
-      updateSessionState((prev) => {
-        if (prev.isAbandoned) return prev;
-        const cal = getCalendarState(prev.virtualTimeMs);
-        const orchardBld = prev.buildings.find(
-          (b) => b.buildingId === 'orchard' && b.x === x && b.y === y && b.status === 'active',
-        );
-        const key = `${x},${y}`;
-        const detail = prev.tileDetails?.[key] ?? {};
-        const res = resolveOrchardHarvest({
-          plot: detail.orchardPlot,
-          season: cal.season,
-          year: cal.year,
-          unlockedTechs: prev.unlockedTechs,
-          activeMythicSteel: prev.activeMythicSteel ?? null,
-          buildingLevel: orchardBld?.level ?? 1,
-        });
-        if (!res.itemId || res.harvestedQty <= 0) return prev;
-
-        const maxStorage = calculateStorageCapacity(prev.buildings, prev.inventory).totalCapacity;
-        const added = addItemsWithinCapacity(prev.inventory, { [res.itemId]: res.harvestedQty }, maxStorage);
-
-        return {
-          ...prev,
-          inventory: added.inventory,
-          tileDetails: {
-            ...(prev.tileDetails ?? {}),
-            [key]: { ...detail, orchardPlot: res.plot },
-          },
-          logs: [`Harvested +${res.harvestedQty} ${RESOURCES[res.itemId]?.name ?? res.itemId} from Orchard (${x}, ${y}).`, ...prev.logs].slice(0, 24),
         };
       });
     },
@@ -4467,6 +4543,8 @@ export function useStoneAgeVillage({
 
   const tradeMarketResources = useCallback(
     ({ giveId, giveQty = 1, receiveId }) => {
+      // Local Barter is Sandbox-only (removed from Offline `/`).
+      if (!isSandbox) return;
       updateSessionState((prev) => {
         if (prev.isAbandoned || !giveId || !receiveId || giveId === receiveId) return prev;
         if (!prev.buildings.some((b) => b.buildingId === 'market' && b.status === 'active')) return prev;
@@ -4475,19 +4553,25 @@ export function useStoneAgeVillage({
         if (!Number.isFinite(qty) || qty <= 0 || (prev.inventory[giveId] ?? 0) < qty) return prev;
         if (!RESOURCES[receiveId] || RESOURCES[receiveId].category === 'livestock') return prev;
 
-        const spent = spendResources(prev.inventory, { [giveId]: qty });
+        const exchange = calculateLocalBarterExchange({ giveId, giveQty: qty, receiveId });
+        if (exchange.receiveQty <= 0 || exchange.usedGiveQty <= 0) return prev;
+
+        const spent = spendResources(prev.inventory, { [giveId]: exchange.usedGiveQty });
         if ((spent[giveId] ?? 0) <= 0) delete spent[giveId];
         const maxStorage = calculateStorageCapacity(prev.buildings, prev.inventory).totalCapacity;
-        const added = addItemsWithinCapacity(spent, { [receiveId]: qty }, maxStorage);
+        const added = addItemsWithinCapacity(spent, { [receiveId]: exchange.receiveQty }, maxStorage);
 
         return {
           ...prev,
           inventory: added.inventory,
-          logs: [`Market 1:1 trade: ${qty} ${RESOURCES[giveId]?.name ?? giveId} -> ${qty} ${RESOURCES[receiveId]?.name ?? receiveId}.`, ...prev.logs].slice(0, 24),
+          logs: [
+            `Sandbox Barter (${exchange.giveSize}:${exchange.receiveSize} size): ${exchange.usedGiveQty} ${RESOURCES[giveId]?.name ?? giveId} -> ${exchange.receiveQty} ${RESOURCES[receiveId]?.name ?? receiveId}.`,
+            ...prev.logs,
+          ].slice(0, 24),
         };
       });
     },
-    [updateSessionState],
+    [isSandbox, updateSessionState],
   );
 
   const repairBuilding = useCallback(
@@ -4570,7 +4654,7 @@ export function useStoneAgeVillage({
           // Preserve extracted tile deposits (`oreLeft`, `forestLeft`, `clayLeft`, `stoneLeft`)
           // permanently on the Territory grid so demolishing & rebuilding does not reset finite reserves.
           const cleanedDetail = { ...nextTileDetails[coordKey] };
-          if (target.buildingId === 'crop_field') delete cleanedDetail.cropPlot;
+          if (target.buildingId === 'crop_field' || target.buildingId === 'greenhouse') delete cleanedDetail.cropPlot;
           if (target.buildingId === 'orchard') delete cleanedDetail.orchardPlot;
           if (target.buildingId === 'apiary') delete cleanedDetail.apiaryHives;
           nextTileDetails[coordKey] = cleanedDetail;
@@ -4670,10 +4754,62 @@ export function useStoneAgeVillage({
       const offeringAnimal = isLiveAnimalResourceId(offerId);
       const requestingAnimal = isLiveAnimalResourceId(requestId);
 
-      let createdOffer = null;
+      // Validate synchronously against stateRef so React 19 async updaters never drop the offer.
+      const snap = stateRef.current;
+      if (!snap || snap.isAbandoned) return;
+      if (!snap.buildings.some((b) => b.buildingId === 'market' && b.status === 'active')) return;
+      const snapAnimals = {
+        horse: 0,
+        donkey: 0,
+        goat: 0,
+        sheep: 0,
+        chicken: 0,
+        ...(snap.animals ?? {}),
+      };
+      const ownedQty = offeringAnimal ? (snapAnimals[offerId] ?? 0) : (snap.inventory[offerId] ?? 0);
+      if (ownedQty < oQty) return;
+      const snapBusy = calculateBusyUnits(snap.tasks, snap.marketEscrows, snap.deployedSupport);
+      const freeCaravans = Math.max(0, (snap.units.caravan ?? 0) - (snapBusy.caravan ?? 0));
+      if (freeCaravans < caravansNeeded) return;
+      const projectedAnimals = offeringAnimal
+        ? { ...snapAnimals, [offerId]: Math.max(0, (snapAnimals[offerId] ?? 0) - oQty) }
+        : snapAnimals;
+      if (
+        requestingAnimal &&
+        getAnimalHousingRemainingForSpecies(requestId, projectedAnimals, snap.buildings) < rQty
+      ) {
+        return;
+      }
+
+      const offerRecordId = `offer-${Date.now().toString(36)}-${snap.nextSeq}`;
+      const createdOffer = {
+        id: offerRecordId,
+        sellerUsername: username,
+        sellerCoords: { x: spawnTile.x, y: spawnTile.y },
+        sellerStorageKey: storageKey,
+        sellerVirtualTimeMs: snap.virtualTimeMs,
+        offerId,
+        offerQty: oQty,
+        requestId,
+        requestQty: rQty,
+        caravansNeeded,
+        status: 'open',
+        buyerUsername: null,
+        buyerCoords: null,
+        buyerStorageKey: null,
+        buyerDelivered: false,
+        sellerDelivered: false,
+        startedAtMs: null,
+        arrivesAtMs: null,
+        returnsAtMs: null,
+      };
+
+      const nextOffers = [createdOffer, ...loadMarketOffers(marketStorageKey)];
+      saveMarketOffers(marketStorageKey, nextOffers);
+      setMarketOffers(nextOffers);
+
       updateSessionState((prev) => {
         if (prev.isAbandoned) return prev;
-        if (!prev.buildings.some((b) => b.buildingId === 'market' && b.status === 'active')) return prev;
         const baseAnimals = {
           horse: 0,
           donkey: 0,
@@ -4682,51 +4818,14 @@ export function useStoneAgeVillage({
           chicken: 0,
           ...(prev.animals ?? {}),
         };
-        const ownedQty = offeringAnimal ? (baseAnimals[offerId] ?? 0) : (prev.inventory[offerId] ?? 0);
-        if (ownedQty < oQty) return prev;
-
-        const busy = calculateBusyUnits(prev.tasks, prev.marketEscrows);
-        const freeCaravans = Math.max(0, (prev.units.caravan ?? 0) - (busy.caravan ?? 0));
-        if (freeCaravans < caravansNeeded) return prev;
-
         const nextAnimals = offeringAnimal
           ? { ...baseAnimals, [offerId]: Math.max(0, (baseAnimals[offerId] ?? 0) - oQty) }
           : baseAnimals;
-
-        if (
-          requestingAnimal &&
-          getAnimalHousingRemainingForSpecies(requestId, nextAnimals, prev.buildings) < rQty
-        ) {
-          return prev;
-        }
-
-        const offerRecordId = `offer-${Date.now().toString(36)}-${prev.nextSeq}`;
-        createdOffer = {
-          id: offerRecordId,
-          sellerCoords: { x: spawnTile.x, y: spawnTile.y },
-          sellerStorageKey: storageKey,
-          sellerVirtualTimeMs: prev.virtualTimeMs,
-          offerId,
-          offerQty: oQty,
-          requestId,
-          requestQty: rQty,
-          caravansNeeded,
-          status: 'open',
-          buyerCoords: null,
-          buyerStorageKey: null,
-          buyerDelivered: false,
-          sellerDelivered: false,
-          startedAtMs: null,
-          arrivesAtMs: null,
-          returnsAtMs: null,
-        };
-
         let nextInventory = prev.inventory;
         if (!offeringAnimal) {
           nextInventory = spendResources(prev.inventory, { [offerId]: oQty });
           if ((nextInventory[offerId] ?? 0) <= 0) delete nextInventory[offerId];
         }
-
         return {
           ...prev,
           nextSeq: prev.nextSeq + 1,
@@ -4742,14 +4841,8 @@ export function useStoneAgeVillage({
           ].slice(0, 24),
         };
       });
-
-      if (createdOffer) {
-        const nextOffers = [createdOffer, ...loadMarketOffers(marketStorageKey)];
-        saveMarketOffers(marketStorageKey, nextOffers);
-        setMarketOffers(nextOffers);
-      }
     },
-    [marketStorageKey, spawnTile, storageKey, updateSessionState],
+    [marketStorageKey, spawnTile, storageKey, username, updateSessionState],
   );
 
   const acceptMarketOffer = useCallback(
@@ -4762,10 +4855,65 @@ export function useStoneAgeVillage({
       const payingAnimal = isLiveAnimalResourceId(target.requestId);
       const receivingAnimal = isLiveAnimalResourceId(target.offerId);
 
-      let acceptedPlan = null;
+      // Validate and compute route synchronously against stateRef (React 19 safe).
+      const snap = stateRef.current;
+      if (!snap || snap.isAbandoned) return;
+      if (!snap.buildings.some((b) => b.buildingId === 'market' && b.status === 'active')) return;
+      const snapAnimals = {
+        horse: 0,
+        donkey: 0,
+        goat: 0,
+        sheep: 0,
+        chicken: 0,
+        ...(snap.animals ?? {}),
+      };
+      const ownedQty = payingAnimal
+        ? (snapAnimals[target.requestId] ?? 0)
+        : (snap.inventory[target.requestId] ?? 0);
+      if (ownedQty < target.requestQty) return;
+      const projectedAnimals = payingAnimal
+        ? {
+            ...snapAnimals,
+            [target.requestId]: Math.max(0, (snapAnimals[target.requestId] ?? 0) - target.requestQty),
+          }
+        : snapAnimals;
+      if (
+        receivingAnimal &&
+        getAnimalHousingRemainingForSpecies(target.offerId, projectedAnimals, snap.buildings) < target.offerQty
+      ) {
+        return;
+      }
+
+      const baseClockMs = Math.max(snap.virtualTimeMs, target.sellerVirtualTimeMs ?? 0);
+      const plan = calculateMarketTradePlan({
+        from: target.sellerCoords,
+        to: spawnTile,
+        offerId: target.offerId,
+        offerQty: target.offerQty,
+        nowMs: baseClockMs,
+        efficiencyPenalty: snap.efficiencyPenalty ?? 0,
+        travelSpeedMult: getDispatchTravelMult(snap, spawnTile),
+      });
+
+      const nextOffers = existing.map((o) =>
+        o.id === offerRecordId
+          ? {
+              ...o,
+              status: 'in_transit',
+              buyerUsername: username,
+              buyerCoords: { x: spawnTile.x, y: spawnTile.y },
+              buyerStorageKey: storageKey,
+              startedAtMs: baseClockMs,
+              arrivesAtMs: plan.arrivesAtMs,
+              returnsAtMs: plan.returnsAtMs,
+            }
+          : o,
+      );
+      saveMarketOffers(marketStorageKey, nextOffers);
+      setMarketOffers(nextOffers);
+
       updateSessionState((prev) => {
         if (prev.isAbandoned) return prev;
-        if (!prev.buildings.some((b) => b.buildingId === 'market' && b.status === 'active')) return prev;
         const baseAnimals = {
           horse: 0,
           donkey: 0,
@@ -4774,74 +4922,30 @@ export function useStoneAgeVillage({
           chicken: 0,
           ...(prev.animals ?? {}),
         };
-        const ownedQty = payingAnimal
-          ? (baseAnimals[target.requestId] ?? 0)
-          : (prev.inventory[target.requestId] ?? 0);
-        if (ownedQty < target.requestQty) return prev;
-
         const nextAnimals = payingAnimal
           ? {
               ...baseAnimals,
               [target.requestId]: Math.max(0, (baseAnimals[target.requestId] ?? 0) - target.requestQty),
             }
           : baseAnimals;
-
-        if (
-          receivingAnimal &&
-          getAnimalHousingRemainingForSpecies(target.offerId, nextAnimals, prev.buildings) < target.offerQty
-        ) {
-          return prev;
-        }
-
-        const baseClockMs = Math.max(prev.virtualTimeMs, target.sellerVirtualTimeMs ?? 0);
-        const plan = calculateMarketTradePlan({
-          from: target.sellerCoords,
-          to: spawnTile,
-          offerId: target.offerId,
-          offerQty: target.offerQty,
-          nowMs: baseClockMs,
-          efficiencyPenalty: prev.efficiencyPenalty ?? 0,
-          travelSpeedMult: getDispatchTravelMult(prev, spawnTile),
-        });
-        acceptedPlan = { ...plan, baseClockMs };
-
         let nextInventory = prev.inventory;
         if (!payingAnimal) {
           nextInventory = spendResources(prev.inventory, { [target.requestId]: target.requestQty });
           if ((nextInventory[target.requestId] ?? 0) <= 0) delete nextInventory[target.requestId];
         }
-
         return {
           ...prev,
           virtualTimeMs: Math.max(prev.virtualTimeMs, baseClockMs),
           inventory: nextInventory,
           animals: nextAnimals,
           logs: [
-            `Accepted trade from (${target.sellerCoords.x}, ${target.sellerCoords.y}): locked ${target.requestQty} ${RESOURCES[target.requestId]?.name ?? target.requestId}, Caravan en route.`,
+            `Accepted trade from ${target.sellerUsername ?? 'Village'} (${target.sellerCoords.x}, ${target.sellerCoords.y}): locked ${target.requestQty} ${RESOURCES[target.requestId]?.name ?? target.requestId}, Caravan en route.`,
             ...prev.logs,
           ].slice(0, 24),
         };
       });
-
-      if (acceptedPlan) {
-        const nextOffers = existing.map((o) =>
-          o.id === offerRecordId
-            ? {
-                ...o,
-                status: 'in_transit',
-                buyerCoords: { x: spawnTile.x, y: spawnTile.y },
-                buyerStorageKey: storageKey,
-                startedAtMs: acceptedPlan.baseClockMs,
-                arrivesAtMs: acceptedPlan.arrivesAtMs,
-                returnsAtMs: acceptedPlan.returnsAtMs,
-              }
-            : o,
-        );
-        saveMarketOffers(marketStorageKey, nextOffers);
-        setMarketOffers(nextOffers);
-      }
     },
-    [marketStorageKey, spawnTile, storageKey, updateSessionState],
+    [marketStorageKey, spawnTile, storageKey, username, updateSessionState],
   );
 
   const cancelMarketOffer = useCallback(
@@ -5044,6 +5148,7 @@ export function useStoneAgeVillage({
       return {
         ...prev,
         isAbandoned: false,
+        rats: 0,
         starvationDays: 0,
         efficiencyPenalty: 0,
         starvationPopLoss: 0,
@@ -5302,6 +5407,9 @@ export function useStoneAgeVillage({
     stablesBreedingSlots,
     marketTransportCap,
     activeTransportCount,
+    portVesselCap,
+    portVesselUsed,
+    idleFishingBoats,
     wallBonuses,
     storedFood,
     waterCapacity,
@@ -5341,11 +5449,9 @@ export function useStoneAgeVillage({
     setMillAutoRecipe,
     depositSeedReserve,
     plantCropPlotAction,
-    harvestCropPlotAction,
     fertilizeCropPlotAction,
     clearCropPlotAction,
     plantOrchardAction,
-    harvestOrchardAction,
     clearOrchardPlotAction,
     unpackWaterBarrelsAction,
     startStablesBreeding,

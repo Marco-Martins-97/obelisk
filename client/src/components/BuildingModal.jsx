@@ -4,8 +4,11 @@ import {
   AGE_TIERS,
   BUILDINGS,
   MYTHIC_STEEL_SPECS,
+  PORT_BALANCE,
+  PORT_VESSEL_UNIT_IDS,
   RECIPES,
   RESOURCES,
+  ROCK_TYPES,
   TECHNOLOGIES,
   UNITS,
   canBuildOrUpgradeBuilding,
@@ -14,10 +17,12 @@ import {
   calculateLevelUpgradeCost,
   calculateLevelUpgradeTimeHours,
   calculateMarketTransportCap,
+  calculatePortVesselCap,
   calculateRepairAllCost,
   calculateScaledActionHours,
   canDemolishBuilding,
   getAcademyBlueprintOptions,
+  getActivePortVesselCount,
   getActiveTransportUnitCount,
   getBuildingCraftLines,
   getBuildingTierConfig,
@@ -61,6 +66,10 @@ export default function BuildingModal({
   maxPop,
   popUsed,
   freeUnits,
+  isSandbox = false,
+  marketPreselectedItem = null,
+  onClearMarketPreselect = null,
+  onOpenStockpile = null,
   onClose,
   onTrainUnit,
   onRefitUnitTier,
@@ -575,6 +584,10 @@ export default function BuildingModal({
                         const transportCap = calculateMarketTransportCap(state.buildings);
                         const transportUsed = getActiveTransportUnitCount(state.units, state.tasks);
                         const transportOk = !isTransportUnit || transportUsed < transportCap;
+                        const isPortVessel = PORT_VESSEL_UNIT_IDS.includes(unitId);
+                        const portVesselCap = calculatePortVesselCap(state.buildings);
+                        const portVesselUsed = getActivePortVesselCount(state.units, state.tasks);
+                        const vesselCapOk = !isPortVessel || portVesselUsed < portVesselCap;
                         const scaledTrainHours = calculateScaledActionHours({
                           baseHours: u.trainingTimeHours ?? 0,
                           buildingTier: activeTier,
@@ -587,7 +600,11 @@ export default function BuildingModal({
                           prosOk &&
                           techsOk &&
                           (isTestMode ||
-                            (transportOk && hasAnimals && canAffordUnit && popUsed + u.popCost <= maxPop));
+                            (transportOk &&
+                              vesselCapOk &&
+                              hasAnimals &&
+                              canAffordUnit &&
+                              popUsed + u.popCost <= maxPop));
                         return (
                           <div
                             key={unitId}
@@ -1311,6 +1328,92 @@ export default function BuildingModal({
                 );
               })()}
 
+              {(building.buildingId === 'warehouse' || building.buildingId === 'granary') &&
+                onOpenStockpile && (
+                  <section className="flex items-center justify-between gap-2 rounded-lg border border-amber-700/60 bg-amber-950/25 p-3">
+                    <span className="text-xs text-amber-200">
+                      Manage items, sort inventory, trade, destroy, or send cargo to colonies.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenStockpile();
+                      }}
+                      className="shrink-0 rounded bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-400"
+                    >
+                      Open Stockpile
+                    </button>
+                  </section>
+                )}
+
+              {building.buildingId === 'port' && (() => {
+                const cap = village?.portVesselCap ?? calculatePortVesselCap(state.buildings);
+                const used = village?.portVesselUsed ?? getActivePortVesselCount(state.units, state.tasks);
+                const idleBoats =
+                  village?.idleFishingBoats ??
+                  Math.max(0, (state.units.fishing_boat ?? 0) - 0);
+                const baseFishPerBoat =
+                  PORT_BALANCE.fishPerBoatByTier?.[building.tier ?? 2] ?? 10;
+                const levelMult = 1 + (Math.max(1, building.level ?? 1) - 1) * 0.25;
+                const fishPerBoat = Math.round(baseFishPerBoat * levelMult);
+                return (
+                  <section className="space-y-1 rounded-lg border border-sky-700/60 bg-sky-950/25 p-3 text-xs text-sky-100">
+                    <div className="flex flex-wrap items-center justify-between gap-2 font-semibold">
+                      <span>Harbor Vessel Capacity</span>
+                      <span className="font-mono text-amber-300">
+                        {used} / {cap} Vessels
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-sky-200/90">
+                      Idle Fishing Boats: <strong>{idleBoats}</strong> · Output:{' '}
+                      <strong className="text-emerald-300">
+                        {fishPerBoat} Fish/day per boat
+                      </strong>{' '}
+                      (total +{idleBoats * fishPerBoat}/d). Vessels cap counts Fishing Boats,
+                      Transport Ships &amp; Merchant Ships combined.
+                    </div>
+                  </section>
+                );
+              })()}
+
+              {building.buildingId === 'mine' && (() => {
+                const topRock =
+                  ROCK_TYPES.find((r) => r.id === territory?.rockType) ?? ROCK_TYPES[0];
+                const deepRockId = territory?.deepRockType ?? territory?.rockType;
+                const deepRock = ROCK_TYPES.find((r) => r.id === deepRockId) ?? topRock;
+                const hasIronPick =
+                  state.unlockedTechs.includes('iron_pickaxe') ||
+                  state.unlockedTechs.includes('steel_pickaxe');
+                const reachesDeep = (building.tier ?? 1) >= 4;
+                return (
+                  <section className="space-y-1 rounded-lg border border-slate-700 bg-slate-950/70 p-3 text-[11px]">
+                    <div className="font-semibold text-slate-200">
+                      Geological Rock Layers (Mine also yields Small Stones)
+                    </div>
+                    <div className="grid gap-1 sm:grid-cols-2 font-mono">
+                      <div className="rounded border border-slate-800 bg-slate-900/70 px-2 py-1">
+                        <span className="text-amber-300">Top Layer:</span> {topRock?.name}
+                        <div className="text-[10px] text-slate-400">
+                          {(topRock?.topOres ?? topRock?.ores ?? []).join(', ') || 'none'}
+                        </div>
+                      </div>
+                      <div className="rounded border border-slate-800 bg-slate-900/70 px-2 py-1">
+                        <span className={reachesDeep ? 'text-sky-300' : 'text-slate-500'}>
+                          Deep Layer (T4+):
+                        </span>{' '}
+                        {hasIronPick || reachesDeep ? deepRock?.name : 'Hidden'}
+                        <div className="text-[10px] text-slate-400">
+                          {hasIronPick || reachesDeep
+                            ? (deepRock?.deepOres ?? deepRock?.ores ?? []).join(', ') || 'none'
+                            : 'Unlock Iron Pickaxe to prospect'}
+                        </div>
+                      </div>
+                    </div>
+                  </section>
+                );
+              })()}
+
               {village && (
                 <CopperAgeBuildingPanels
                   building={building}
@@ -1318,6 +1421,9 @@ export default function BuildingModal({
                   village={village}
                   territory={territory}
                   freeUnits={freeUnits}
+                  isSandbox={isSandbox}
+                  marketPreselectedItem={marketPreselectedItem}
+                  onClearMarketPreselect={onClearMarketPreselect}
                 />
               )}
 

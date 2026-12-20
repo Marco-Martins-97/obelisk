@@ -1,6 +1,5 @@
 import {
   BUILDINGS,
-  ORCHARD_TREES,
   TERRITORY_FOREST_THRESHOLD,
   getExtractionAoeTiles,
   getTileRemainingResources,
@@ -117,34 +116,31 @@ export function drawAtlasSprite(ctx, sheetName, key, dx, dy, dw, dh) {
  *
  * @param {object} building
  * @param {object | null} [tileDetail=null]
- * @param {{ season?: string, year?: number } | null} [calendar=null]
  * @returns {string} Sprite key in `SPRITE_SHEETS.buildings.frames`.
  */
-export function resolveBuildingSpriteKey(building, tileDetail = null, calendar = null) {
+export function resolveBuildingSpriteKey(building, tileDetail = null) {
   if (!building) return 'constructing';
   if (building.status === 'constructing') return 'constructing';
 
   if (building.buildingId === 'crop_field') {
-    const st = tileDetail?.cropPlot?.status;
-    if (st === 'ready') return 'crop_field_ready';
-    if (st === 'withered') return 'crop_field_withered';
-    if (st === 'growing') return 'crop_field_growing';
-    return 'crop_field_empty';
+    const plot = tileDetail?.cropPlot;
+    const planted = plot?.plantedSlots ?? plot?.survivingSlots ?? 0;
+    if (planted <= 0 || plot?.status === 'empty') return 'crop_field_empty';
+    if (plot?.status === 'paused') return 'crop_field_withered';
+    return 'crop_field_ready';
+  }
+
+  if (building.buildingId === 'greenhouse') {
+    const tier = building.tier ?? BUILDINGS.greenhouse?.tier ?? 4;
+    return `greenhouse_t${tier >= 5 ? 5 : 4}`;
   }
 
   if (building.buildingId === 'orchard') {
     const plot = tileDetail?.orchardPlot;
-    if (plot && plot.survivingSlots > 0) {
-      const tree = ORCHARD_TREES[plot.treeId] ?? ORCHARD_TREES.apple_tree;
-      const seasonOk = !calendar?.season || tree.harvestSeasons.includes(calendar.season);
-      const yearOk = !calendar?.year || (plot.lastHarvestYear ?? 0) < calendar.year;
-      if (plot.grownDays >= tree.matureDays && seasonOk && yearOk && !(plot.deepFreezeDays > 0)) {
-        return 'orchard_ready';
-      }
-      if (plot.deepFreezeDays > 0) return 'orchard_withered';
-      return 'orchard_growing';
-    }
-    return 'orchard_empty';
+    const planted = plot?.plantedSlots ?? plot?.survivingSlots ?? 0;
+    if (planted <= 0 || plot?.status === 'empty') return 'orchard_empty';
+    if (plot?.status === 'paused') return 'orchard_withered';
+    return 'orchard_ready';
   }
 
   const def = BUILDINGS[building.buildingId];
@@ -355,7 +351,6 @@ export function isExtractionBuildingDepleted(building, territory = null, tileDet
  * @param {object | null} [params.building=null]
  * @param {object | null} [params.tileDetail=null]
  * @param {Array<object>} [params.activeTasks=[]]
- * @param {{ season?: string, year?: number } | null} [params.calendar=null]
  * @param {object | null} [params.territory=null]
  * @param {Record<string, object> | null} [params.tileDetails=null]
  * @returns {Array<{ kind: string, count: number, color: string, label: string }>}
@@ -366,7 +361,6 @@ export function aggregateTerritoryTileOverlays({
   building = null,
   tileDetail = null,
   activeTasks = [],
-  calendar = null,
   territory = null,
   tileDetails = null,
 }) {
@@ -407,21 +401,14 @@ export function aggregateTerritoryTileOverlays({
     if (isExtractionBuildingDepleted(building, territory, tileDetails)) {
       addKind('status_depleted');
     }
-    if (building.buildingId === 'crop_field' && tileDetail?.cropPlot) {
-      if (tileDetail.cropPlot.status === 'ready') addKind('status_ready');
-      else if (tileDetail.cropPlot.status === 'withered') addKind('status_withered');
+    if ((building.buildingId === 'crop_field' || building.buildingId === 'greenhouse') && tileDetail?.cropPlot) {
+      const plot = tileDetail.cropPlot;
+      if (plot.status === 'paused' || plot.pausedByClimate) addKind('status_withered');
+      else if ((plot.plantedSlots ?? plot.survivingSlots ?? 0) > 0) addKind('status_ready');
     } else if (building.buildingId === 'orchard' && tileDetail?.orchardPlot) {
       const plot = tileDetail.orchardPlot;
-      if (plot.survivingSlots > 0) {
-        const tree = ORCHARD_TREES[plot.treeId] ?? ORCHARD_TREES.apple_tree;
-        const seasonOk = !calendar?.season || tree.harvestSeasons.includes(calendar.season);
-        const yearOk = !calendar?.year || (plot.lastHarvestYear ?? 0) < calendar.year;
-        if (plot.grownDays >= tree.matureDays && seasonOk && yearOk && !(plot.deepFreezeDays > 0)) {
-          addKind('status_ready');
-        } else if (plot.deepFreezeDays > 0) {
-          addKind('status_withered');
-        }
-      }
+      if (plot.status === 'paused' || plot.pausedByClimate) addKind('status_withered');
+      else if ((plot.plantedSlots ?? plot.survivingSlots ?? 0) > 0) addKind('status_ready');
     }
   }
 

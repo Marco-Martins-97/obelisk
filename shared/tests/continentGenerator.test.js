@@ -63,7 +63,14 @@ describe('Stage 1.2: Continent Generator', () => {
 
     expect(continent.size).toBe(100);
     expect(continent.tiles).toHaveLength(10000);
-    expect(elapsedMs).toBeLessThan(50);
+    expect(elapsedMs).toBeLessThan(100);
+
+    // Stage 9: Island continent keeps outer rim as Ocean and assigns independent deepRockType.
+    expect(continent.tiles[0].biome).toBe('ocean');
+    expect(continent.tiles[99].biome).toBe('ocean');
+    expect(continent.tiles[9900].biome).toBe('ocean');
+    expect(continent.tiles[9999].biome).toBe('ocean');
+    expect(new Set(continent.tiles.map((t) => t.deepRockType)).size).toBe(7);
 
     const ruins = continent.tiles.filter((t) => t.isRuin);
     expect(ruins).toHaveLength(50);

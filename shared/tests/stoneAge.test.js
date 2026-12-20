@@ -112,9 +112,7 @@ import {
   plantCropPlot,
   plantOrchardPlot,
   resolveContinentExpedition,
-  resolveCropHarvest,
   resolveObeliskExpedition,
-  resolveOrchardHarvest,
   resolveTeamActionYield,
   revealBox3x3,
   rollForestPredatorEncounter,
@@ -967,11 +965,11 @@ describe('Stage 4 Copper Age: Smithy tools, fractional Tier scaling, auto-produc
     const report = buildProspectionReport(richTile, 'limestone');
     expect(report.ores.find((o) => o.oreId === 'copper')).toMatchObject({
       sampleLabel: 'Very Large Sample',
-      estimatedDeposit: 80000,
+      estimatedDeposit: 9600,
     });
     expect(report.ores.find((o) => o.oreId === 'tin')).toMatchObject({
       sampleLabel: 'Medium Sample',
-      estimatedDeposit: 40000,
+      estimatedDeposit: 4800,
     });
 
     const bldMine = { instanceId: 'mine-1', buildingId: 'mine', x: 11, y: 11, tier: 2, level: 1, status: 'active' };
@@ -984,11 +982,13 @@ describe('Stage 4 Copper Age: Smithy tools, fractional Tier scaling, auto-produc
 
     const rates = getBuildingDailyProduction({ building: bldMine, tile: richTile });
     // Richness weights proportional across ores capped at sumMean = 1.0 -> copper 26.67/day, tin 13.33/day; gold < 0.05 skipped.
+    // Mine also emits small_stones drawn from stoneLeft!
     expect(rates.find((r) => r.oreId === 'copper').ratePerDay).toBeCloseTo(26.67, 1);
     expect(rates.find((r) => r.oreId === 'tin').ratePerDay).toBeCloseTo(13.33, 1);
+    expect(rates.find((r) => r.resourceId === 'small_stones').ratePerDay).toBeGreaterThan(0);
     expect(rates.find((r) => r.oreId === 'gold')).toBeUndefined();
 
-    // Advance 1 full in-game day with Warehouse storage -> harvests 26 copper_ore & 13 tin_ore & deducts deposits.
+    // Advance 1 full in-game day with Warehouse storage -> harvests 26 copper_ore, 13 tin_ore, small_stones & deducts deposits.
     const sim = advanceContinuousProduction({
       buildings: [{ buildingId: 'warehouse', tier: 2, level: 1, status: 'active' }, bldMine],
       territory: fakeTerritory,
@@ -999,15 +999,17 @@ describe('Stage 4 Copper Age: Smithy tools, fractional Tier scaling, auto-produc
     });
     expect(sim.inventory.copper_ore).toBe(26);
     expect(sim.inventory.tin_ore).toBe(13);
-    expect(sim.tileDetails['11,11'].oreLeft.copper).toBe(80000 - 26);
+    expect(sim.inventory.small_stones).toBeGreaterThan(0);
+    expect(sim.tileDetails['11,11'].oreLeft.copper).toBe(9600 - 26);
+    expect(sim.tileDetails['11,11'].stoneLeft).toBe(8000 - sim.inventory.small_stones);
 
     // Placement checks: Timber Camp fails on non-forest, Clay Pit needs adjacent water.
     expect(validateBuildingPlacement({ buildingId: 'timber_camp', x: 11, y: 11, territory: fakeTerritory }).allowed).toBe(false);
     expect(validateBuildingPlacement({ buildingId: 'clay_pit', x: 11, y: 11, territory: fakeTerritory }).allowed).toBe(true);
-    expect(BUILDINGS.clay_pit.baseDepositAmount).toBe(20000);
+    expect(BUILDINGS.clay_pit.baseDepositAmount).toBe(5000);
   });
 
-  it('handles Farmstead vaults, partial 42/64 Crop Fields, Nutrients A/B/C, Orchards & Livestock upkeep', () => {
+  it('handles Farmstead vaults, partial 42/64 daily Crop Fields, Nutrients N/P/K, daily Orchards & Livestock upkeep', () => {
     const buildings = [
       { buildingId: 'farm', x: 10, y: 10, tier: 2, level: 1, status: 'active' },
       { buildingId: 'crop_field', x: 10, y: 11, tier: 2, level: 1, status: 'active' },
@@ -1018,51 +1020,41 @@ describe('Stage 4 Copper Age: Smithy tools, fractional Tier scaling, auto-produc
     expect(calculateFarmMaxAttachments(buildings)).toBe(3);
     expect(calculateAnimalPenCapacity(buildings)).toBe(6);
 
-    // Partial seed plant: 42 available out of 64 slots.
+    // Partial seed plant: 42 available out of 64 slots — produces immediately every day!
     const planted = plantCropPlot({ plot: createEmptyCropPlot(), cropId: 'grain', availableSeedQty: 42 });
     expect(planted.planted).toBe(42);
-    expect(planted.plot.survivingSlots).toBe(42);
+    expect(planted.plot.plantedSlots).toBe(42);
 
-    // Grow for 60 days in safe temp -> Ready; wait 30 more days without harvest -> withered.
-    let details = advanceCropFieldsAndOrchards({
-      buildings,
+    const cropTick = advanceCropFieldsAndOrchards({
+      buildings: [...buildings, { buildingId: 'warehouse', x: 9, y: 10, tier: 2, level: 1, status: 'active' }],
       tileDetails: { '10,11': { cropPlot: planted.plot }, '11,11': { orchardPlot: createEmptyOrchardPlot() } },
+      inventory: {},
       ambientTempC: 18,
-      elapsedDays: CROPS.grain.growthDays,
+      elapsedDays: 1,
     });
-    expect(details['10,11'].cropPlot.status).toBe('ready');
+    expect(cropTick.tileDetails['10,11'].cropPlot.status).toBe('producing');
+    expect(cropTick.inventory.grain).toBe(42);
+    expect(cropTick.tileDetails['10,11'].cropPlot.nutrients.N).toBeLessThan(100);
 
-    const harvest = resolveCropHarvest({ plot: details['10,11'].cropPlot });
-    expect(harvest.itemId).toBe('grain');
-    expect(harvest.harvestedQty).toBeGreaterThanOrEqual(120);
-
-    const afterN = fertilizeCropPlot(details['10,11'].cropPlot, 'manure');
-    expect(afterN.nutrients.N).toBeGreaterThan(details['10,11'].cropPlot.nutrients.N);
+    const afterN = fertilizeCropPlot(cropTick.tileDetails['10,11'].cropPlot, 'manure');
+    expect(afterN.nutrients.N).toBeGreaterThan(cropTick.tileDetails['10,11'].cropPlot.nutrients.N);
     const afterP = fertilizeCropPlot({ ...createEmptyCropPlot(), nutrients: { N: 50, P: 50, K: 50 } }, 'bone_meal');
     expect(afterP.nutrients.P).toBe(75);
     const afterK = fertilizeCropPlot({ ...createEmptyCropPlot(), nutrients: { N: 50, P: 50, K: 50 } }, 'wood_ash');
     expect(afterK.nutrients.K).toBe(75);
     expect(RECIPES.smelt_copper_ingot.outputs.wood_ash).toBe(1);
 
-    details = advanceCropFieldsAndOrchards({
-      buildings,
-      tileDetails: details,
-      ambientTempC: 18,
-      elapsedDays: CROPS.grain.harvestWindowDays,
-    });
-    expect(details['10,11'].cropPlot.status).toBe('withered');
-
-    // Orchard takes 336 days and harvests in Summer/Autumn once per year.
+    // Orchard produces daily per planted tree immediately (no 336-day wait!).
     const orchardPlanted = plantOrchardPlot({ plot: createEmptyOrchardPlot(), availableSaplings: 5 });
-    const orchardYear = advanceCropFieldsAndOrchards({
-      buildings,
+    const orchardTick = advanceCropFieldsAndOrchards({
+      buildings: [...buildings, { buildingId: 'warehouse', x: 9, y: 10, tier: 2, level: 1, status: 'active' }],
       tileDetails: { '11,11': { orchardPlot: orchardPlanted.plot } },
+      inventory: {},
       ambientTempC: 18,
-      elapsedDays: 336,
+      elapsedDays: 1,
     });
-    const apples = resolveOrchardHarvest({ plot: orchardYear['11,11'].orchardPlot, season: 'autumn', year: 2 });
-    expect(apples.itemId).toBe('apples');
-    expect(apples.harvestedQty).toBe(120); // 5 trees * 24
+    expect(orchardTick.inventory.apples).toBe(5);
+    expect(orchardTick.tileDetails['11,11'].orchardPlot.status).toBe('producing');
 
     // Livestock daily feeding: 1 grain + 1 water -> 1 manure + goat milk (3) / sheep wool (1) / chicken eggs (3).
     const live = advanceDailyLivestock({
@@ -1425,12 +1417,21 @@ describe('Stage 4 Copper Age: Smithy tools, fractional Tier scaling, auto-produc
       nowMs: 0,
     });
     expect(navalPlan.carryCapacity).toBe(800);
+    // Port itself produces 0 fish; idle Fishing Boats produce fish scaled by Port tier & level.
     expect(
       getBuildingDailyProduction({
         building: { buildingId: 'port', tier: 3, level: 1, status: 'active' },
         tile: { isWater: false, buildable: true },
+        idleFishingBoats: 0,
+      }),
+    ).toEqual([]);
+    expect(
+      getBuildingDailyProduction({
+        building: { buildingId: 'port', tier: 3, level: 1, status: 'active' },
+        tile: { isWater: false, buildable: true },
+        idleFishingBoats: 2,
       })[0],
-    ).toMatchObject({ resourceId: 'fish', ratePerDay: 30 });
+    ).toMatchObject({ resourceId: 'fish', ratePerDay: 20 });
 
     // Inter-Territory Caravan trade plan scales distanceKm (distance * 12.5 km), caravansNeeded, arrival & return.
     const tradePlan = calculateMarketTradePlan({
@@ -1447,23 +1448,27 @@ describe('Stage 4 Copper Age: Smithy tools, fractional Tier scaling, auto-produc
     expect(tradePlan.returnsAtMs).toBeGreaterThan(tradePlan.arrivesAtMs);
   });
 
-  it('drops grain + straw on harvest, reserves pop during timed unit recruitment, and enforces 10% cancel window', () => {
-    const readyGrainPlot = {
+  it('produces grain + straw daily, reserves pop during timed unit recruitment, and enforces 10% cancel window', () => {
+    const grainPlot = {
       ...createEmptyCropPlot(),
       cropId: 'grain',
-      status: 'ready',
+      plantedSlots: 12,
       survivingSlots: 12,
+      status: 'producing',
       nutrients: { N: 100, P: 100, K: 100 },
     };
-    const harvest = resolveCropHarvest({ plot: readyGrainPlot, unlockedTechs: [] });
-    expect(harvest.itemId).toBe('grain');
-    expect(harvest.secondaryItemId).toBe('straw');
-    expect(harvest.harvestedQty).toBeGreaterThan(0);
-    expect(harvest.secondaryQty).toBe(Math.max(1, Math.round(harvest.harvestedQty * 0.6)));
-    expect(harvest.items).toEqual({
-      grain: harvest.harvestedQty,
-      straw: harvest.secondaryQty,
+    const tick = advanceCropFieldsAndOrchards({
+      buildings: [
+        { buildingId: 'warehouse', x: 9, y: 10, tier: 2, level: 1, status: 'active' },
+        { buildingId: 'crop_field', x: 10, y: 10, tier: 2, level: 1, status: 'active' },
+      ],
+      tileDetails: { '10,10': { cropPlot: grainPlot } },
+      inventory: {},
+      ambientTempC: 18,
+      elapsedDays: 1,
     });
+    expect(tick.inventory.grain).toBe(12);
+    expect(tick.inventory.straw).toBe(Math.max(1, Math.round(12 * 0.6)));
 
     expect(UNITS.gatherer.trainingTimeHours).toBe(0.15);
     expect(UNITS.hunter.trainingTimeHours).toBe(0.2);
@@ -2055,10 +2060,10 @@ describe('Stage 7 Steel Age: Tier 5 evolution, Mythic Steels, 3-Depth Obelisk & 
     };
     const full = getTileRemainingResources(tile, {});
     expect(full.woodLeft).toBe(full.woodMax);
-    expect(full.stoneLeft).toBe(50000);
-    expect(full.clayLeft).toBe(20000);
-    expect(full.oreLeft.iron).toBe(50000);
-    expect(full.oreLeft.coal).toBe(2000);
+    expect(full.stoneLeft).toBe(8000);
+    expect(full.clayLeft).toBe(5000);
+    expect(full.oreLeft.iron).toBe(6000);
+    expect(full.oreLeft.coal).toBe(240);
     expect(full.oreLeft.copper).toBe(0);
 
     const depleted = getTileRemainingResources(tile, {

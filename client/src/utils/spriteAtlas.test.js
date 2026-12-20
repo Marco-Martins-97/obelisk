@@ -195,8 +195,26 @@ describe('Sprite Atlases, PNG Integrity & Stackable Tile Overlays', () => {
     ]);
 
     const building = { instanceId: 'cf-1', buildingId: 'crop_field', x: 12, y: 11, tier: 4, status: 'active', condition: 45 };
-    const tileDetail = { cropPlot: { cropId: 'grain', status: 'ready' } };
+    const tileDetail = { cropPlot: { cropId: 'grain', plantedSlots: 10, pausedByClimate: false } };
     expect(resolveBuildingSpriteKey(building, tileDetail)).toBe('crop_field_ready');
+    expect(
+      resolveBuildingSpriteKey(building, {
+        cropPlot: { cropId: 'grain', plantedSlots: 10, status: 'paused' },
+      }),
+    ).toBe('crop_field_withered');
+    expect(
+      resolveBuildingSpriteKey(
+        { instanceId: 'gh-1', buildingId: 'greenhouse', tier: 4, status: 'active' },
+        { cropPlot: { cropId: 'grain', plantedSlots: 10 } },
+      ),
+    ).toBe('greenhouse_t4');
+    expect(
+      resolveBuildingSpriteKey(
+        { instanceId: 'gh-2', buildingId: 'greenhouse', tier: 5, status: 'active' },
+        {},
+      ),
+    ).toBe('greenhouse_t5');
+    expect(SPRITE_SHEETS.overlays.frames.status_rats).toBeDefined();
     expect(resolveBuildingSpriteKey({ instanceId: 'cf-2', buildingId: 'crop_field', tier: 2, status: 'active' })).toBe('crop_field_empty');
     expect(resolveBuildingSpriteKey({ instanceId: 'cf-3', buildingId: 'crop_field', tier: 2, status: 'active' }, {})).toBe('crop_field_empty');
     expect(resolveBuildingSpriteKey({ instanceId: 'oc-1', buildingId: 'orchard', tier: 2, status: 'active' })).toBe('orchard_empty');
@@ -235,7 +253,7 @@ describe('Sprite Atlases, PNG Integrity & Stackable Tile Overlays', () => {
     ]);
   });
 
-  it('gives all 106 item sprites in items.png a distinct pixel signature', () => {
+  it('gives all 110 item sprites in items.png a distinct pixel signature', () => {
     const buf = fs.readFileSync(path.join(SPRITE_DIR, 'items.png'));
     const width = buf.readUInt32BE(16);
     const height = buf.readUInt32BE(20);
@@ -261,7 +279,7 @@ describe('Sprite Atlases, PNG Integrity & Stackable Tile Overlays', () => {
 
     const signatures = new Map();
     const entries = Object.entries(frames);
-    expect(entries.length).toBe(106);
+    expect(entries.length).toBe(110);
 
     for (const [key, [col, row]] of entries) {
       const hash = crypto.createHash('sha256');
@@ -274,7 +292,7 @@ describe('Sprite Atlases, PNG Integrity & Stackable Tile Overlays', () => {
       signatures.set(sig, key);
     }
 
-    expect(signatures.size).toBe(106);
+    expect(signatures.size).toBe(110);
   });
 
   it('loads saved neutral/ally/enemy Continent settlements while filtering invalid or excluded tiles', () => {
@@ -352,8 +370,8 @@ describe('Sprite Atlases, PNG Integrity & Stackable Tile Overlays', () => {
     });
 
     const expectedSandbox = [
-      { x: coordA.x, y: coordA.y, relation: 'neutral', mainTier: 4, isCapital: true },
-      { x: coordB.x, y: coordB.y, relation: 'ally', mainTier: 2, isCapital: false },
+      { x: coordA.x, y: coordA.y, relation: 'neutral', mainTier: 4, isCapital: true, ownerUsername: 'Legacy' },
+      { x: coordB.x, y: coordB.y, relation: 'ally', mainTier: 2, isCapital: false, ownerUsername: 'Legacy' },
     ].sort((a, b) => a.y - b.y || a.x - b.x);
     expect(sandboxVillages).toEqual(expectedSandbox);
 
@@ -368,6 +386,11 @@ describe('Sprite Atlases, PNG Integrity & Stackable Tile Overlays', () => {
       [`${onlPrefix}_${coordA.x}_${coordA.y}`]: JSON.stringify({
         buildings: [{ buildingId: 'main', tier: 3 }],
       }),
+      [`obelisk_online_u_Marco_village_${SAVE_STORAGE_VERSION}_${seed}_${coordB.x}_${coordB.y}`]:
+        JSON.stringify({
+          ownerUsername: 'Marco',
+          buildings: [{ buildingId: 'main', tier: 2 }],
+        }),
     });
 
     const onlineVillages = loadOtherContinentVillages({
@@ -380,8 +403,9 @@ describe('Sprite Atlases, PNG Integrity & Stackable Tile Overlays', () => {
     });
 
     const expectedOnline = [
-      { x: legacyOnlineTile.x, y: legacyOnlineTile.y, relation: 'enemy', mainTier: 5, isCapital: false },
-      { x: coordA.x, y: coordA.y, relation: 'neutral', mainTier: 3, isCapital: false },
+      { x: legacyOnlineTile.x, y: legacyOnlineTile.y, relation: 'enemy', mainTier: 5, isCapital: false, ownerUsername: 'Legacy' },
+      { x: coordA.x, y: coordA.y, relation: 'neutral', mainTier: 3, isCapital: false, ownerUsername: 'Legacy' },
+      { x: coordB.x, y: coordB.y, relation: 'neutral', mainTier: 2, isCapital: false, ownerUsername: 'Marco' },
     ].sort((a, b) => a.y - b.y || a.x - b.x);
     expect(onlineVillages).toEqual(expectedOnline);
   });

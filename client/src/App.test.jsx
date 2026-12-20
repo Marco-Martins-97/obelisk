@@ -139,7 +139,8 @@ describe('Stage 3B: Continent Full Page Toggle, Top-Right Sidebar & Team Action 
     expect(screen.getByRole('button', { name: 'Elevation' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Temperature' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Moisture' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Stone' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Top Stone' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Deep Stone' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Forest' })).toBeInTheDocument();
     expect(screen.getByLabelText('Unbuildable (60% Red)')).toBeInTheDocument();
     expect(screen.getByText('Ores:')).toBeInTheDocument();
@@ -166,7 +167,13 @@ describe('Stage 3B: Continent Full Page Toggle, Top-Right Sidebar & Team Action 
     fireEvent.click(screen.getByRole('button', { name: 'Add Resource' }));
     fireEvent.click(screen.getByRole('button', { name: /Stockpile/i }));
     fireEvent.click(screen.getByRole('tab', { name: 'Ingots' }));
-    expect(screen.getByRole('button', { name: 'Copper Ingot item card' })).toHaveTextContent('Qty: 25');
+    expect(screen.getByRole('button', { name: 'Copper Ingot item card' })).toHaveTextContent('25');
+
+    // Stage 9: Sandbox username switcher updates active player badge cleanly.
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    fireEvent.change(screen.getByLabelText('User'), { target: { value: 'Marco' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Switch' }));
+    expect(screen.getByLabelText('Active player username')).toHaveTextContent('@Marco');
   });
 
   it('supports Sandbox 3600x speed, discarding X resources, [Gather - 1 +]/[Hunt - 1 +]/[Team >], Build colors, and real-time timers', () => {
@@ -202,7 +209,7 @@ describe('Stage 3B: Continent Full Page Toggle, Top-Right Sidebar & Team Action 
 
     fireEvent.click(screen.getByRole('tab', { name: 'All' }));
     fireEvent.click(screen.getByRole('button', { name: 'Sticks item card' }));
-    fireEvent.change(screen.getByLabelText('Remove amount for Sticks'), { target: { value: '2' } });
+    fireEvent.change(screen.getByLabelText('Amount for Sticks value'), { target: { value: '2' } });
     fireEvent.click(screen.getByRole('button', { name: 'Remove Sticks' }));
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(screen.getByText('64/250')).toBeInTheDocument();
@@ -245,10 +252,11 @@ describe('Stage 3B: Continent Full Page Toggle, Top-Right Sidebar & Team Action 
     expect(screen.getByRole('menu', { name: 'Actions for tile (14, 12)' })).toBeInTheDocument();
 
     const quickGatherBtn = screen.getByRole('menuitem', { name: 'Gather' });
+    const gatherGroup = quickGatherBtn.closest('div').parentElement;
     expect(quickGatherBtn).toBeEnabled();
-    fireEvent.click(screen.getByRole('button', { name: 'Clear quick gather count' }));
+    fireEvent.click(gatherGroup.querySelectorAll('button')[3]); // 0%
     expect(quickGatherBtn).toBeDisabled();
-    fireEvent.click(screen.getByRole('button', { name: 'Select all gatherers' }));
+    fireEvent.click(gatherGroup.querySelectorAll('button')[7]); // 100%
     expect(quickGatherBtn).toBeEnabled();
 
     expect(screen.getByRole('menuitem', { name: 'Hunt' })).toBeInTheDocument();
@@ -268,9 +276,10 @@ describe('Stage 3B: Continent Full Page Toggle, Top-Right Sidebar & Team Action 
     fireEvent.mouseEnter(houseBtn);
     expect(screen.getByText('0/4 Straw')).toHaveClass('text-rose-400');
 
-    // Open [Team >], click All on gatherers -> 2G + 1H, Send Team -> h:m:s + Traveling phase.
+    // Open [Team >], click 100% on gatherers -> 2G + 1H, Send Team -> h:m:s + Traveling phase.
     fireEvent.click(screen.getByRole('menuitem', { name: /Team/i }));
-    fireEvent.click(screen.getByRole('button', { name: 'Select all team gatherers' }));
+    const gatherTeamGroup = screen.getByText('Gather (2)').closest('div').parentElement;
+    fireEvent.click(Array.from(gatherTeamGroup.querySelectorAll('button')).find((b) => b.textContent === '100%'));
 
     fireEvent.click(screen.getByRole('button', { name: /Send Team \(3 units · 5 km\/h\)/i }));
     expect(screen.getByText('(14, 12)')).toBeInTheDocument();
@@ -608,8 +617,12 @@ describe('Stage 3B: Continent Full Page Toggle, Top-Right Sidebar & Team Action 
       vi.advanceTimersByTime(500);
     });
 
-    // Dispense directly from the top-right Units HUD card once recruitment finishes.
+    // Sidebar unit cards intentionally omit `-1` dispense; dismissal stays inside Barracks modal.
+    expect(screen.queryByRole('button', { name: 'Dispense 1 Gatherer' })).not.toBeInTheDocument();
+    fireEvent.mouseDown(territoryCanvas, { button: 0, clientX: 336, clientY: 408 });
+    fireEvent.mouseUp(territoryCanvas, { button: 0, clientX: 336, clientY: 408 });
     fireEvent.click(screen.getByRole('button', { name: 'Dispense 1 Gatherer' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(screen.getByText('0/10')).toBeInTheDocument();
   });
 
@@ -713,6 +726,7 @@ describe('Stage 3B: Continent Full Page Toggle, Top-Right Sidebar & Team Action 
       <BuildingModal
         building={market}
         state={baseState}
+        isSandbox
         village={{
           effectiveSpeedFactor: 6,
           marketOffers: [],
@@ -735,7 +749,7 @@ describe('Stage 3B: Continent Full Page Toggle, Top-Right Sidebar & Team Action 
       />,
     );
 
-    expect(screen.getByRole('button', { name: 'Trade 1:1' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Barter \(/ })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Regional Caravan Trade' }));
     fireEvent.click(screen.getByRole('button', { name: 'Create Offer' }));
     expect(createMarketOffer).toHaveBeenCalledWith({
@@ -839,7 +853,7 @@ describe('Stage 3B: Continent Full Page Toggle, Top-Right Sidebar & Team Action 
       </MemoryRouter>,
     );
 
-    expect(screen.getByText('Gatherer')).toHaveClass('text-white');
+    expect(screen.getAllByText('Gatherer')[0]).toHaveClass('text-slate-100');
     expect(screen.getAllByText('0/0')[0]).toHaveClass('text-slate-500');
 
     const territoryCanvas = screen.getByLabelText('Territory Map Canvas');
@@ -1376,9 +1390,11 @@ describe('Stage 7 Steel Age UI: Smithy Mythic Infusion, Barracks Mythic Refits, 
     );
 
     expect(screen.getByText(/The Obelisk · \(50, 50\)/)).toBeInTheDocument();
+    // Stage 9 fix: Expedition modal must not set closedby="any" (avoids right-click backdrop close bug).
+    expect(screen.getByRole('dialog')).not.toHaveAttribute('closedby');
     fireEvent.click(screen.getByRole('button', { name: /Inner Sanctum/i }));
-    const swordsmanRow = screen.getByText(/Swordsman \(Heavy Escort\)/).closest('div');
-    fireEvent.click(swordsmanRow.querySelectorAll('button')[2]);
+    fireEvent.click(screen.getAllByRole('button', { name: /Swordsman/i })[0]);
+    fireEvent.change(screen.getByLabelText('swordsman value'), { target: { value: '1' } });
     expect(screen.getByText(/100% total wipeout guaranteed/i)).toBeInTheDocument();
 
     // Global Add All / Remove All buttons select and clear all free expedition units.
@@ -1386,7 +1402,8 @@ describe('Stage 7 Steel Age UI: Smithy Mythic Infusion, Barracks Mythic Refits, 
     expect(screen.getByText(/Expedition Squad \(3 selected\)/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Remove All' }));
     expect(screen.getByText(/Expedition Squad \(0 selected\)/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Add all swordsman' }));
+    fireEvent.click(screen.getAllByRole('button', { name: /Swordsman/i })[0]);
+    fireEvent.click(screen.getByRole('button', { name: '100%' }));
 
     fireEvent.click(screen.getByRole('button', { name: 'Explore Obelisk (Inner Sanctum)' }));
     expect(dispatchContinentExpedition).toHaveBeenCalledWith(
@@ -1411,9 +1428,9 @@ describe('Stage 7 Steel Age UI: Smithy Mythic Infusion, Barracks Mythic Refits, 
     fireEvent.click(screen.getByRole('button', { name: 'Remove All' }));
     expect(screen.getByRole('button', { name: 'Send Support' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Send Resources' }));
-    const caravanRow = screen.getByText(/Caravan \(Donkey/).closest('div');
-    fireEvent.click(caravanRow.querySelectorAll('button')[2]);
-    fireEvent.change(screen.getByLabelText('Cargo amount for Steel Ingot'), {
+    fireEvent.click(screen.getAllByRole('button', { name: /Caravan/i })[0]);
+    fireEvent.click(screen.getAllByRole('button', { name: '100%' })[0]);
+    fireEvent.change(screen.getByLabelText('Cargo amount for Steel Ingot value'), {
       target: { value: '10' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Send Resource Convoy' }));
@@ -2027,6 +2044,7 @@ describe('Stage 7 Steel Age UI: Smithy Mythic Infusion, Barracks Mythic Refits, 
           cancelMarketOffer: vi.fn(),
           tradeMarketResources: vi.fn(),
         }}
+        isSandbox
         territory={null}
         maxPop={40}
         popUsed={8}
@@ -2049,7 +2067,7 @@ describe('Stage 7 Steel Age UI: Smithy Mythic Infusion, Barracks Mythic Refits, 
     expect(offerSelect).toContainElement(screen.getByRole('option', { name: 'Offer Horse (16)' }));
 
     fireEvent.change(offerSelect, { target: { value: 'horse' } });
-    fireEvent.change(screen.getByLabelText('Offer quantity'), { target: { value: '1' } });
+    fireEvent.change(screen.getByLabelText('Offer quantity value'), { target: { value: '1' } });
     fireEvent.change(screen.getByLabelText('Request resource'), { target: { value: 'bronze_ingot' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create Offer' }));
     expect(createMarketOffer).toHaveBeenCalledWith({
@@ -2284,9 +2302,8 @@ describe('Stage 7 Steel Age UI: Smithy Mythic Infusion, Barracks Mythic Refits, 
         onStartResearch={vi.fn()}
       />,
     );
-    // Water Barrel excluded from Local Barter 1:1, available in Regional Caravan Trade
-    expect(screen.queryByRole('option', { name: /Give Water Barrel/i })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Regional Caravan Trade' }));
+    // Offline mode hides Local Barter completely and opens straight to Regional Caravan Trade.
+    expect(screen.queryByRole('button', { name: /Local Barter/i })).not.toBeInTheDocument();
     expect(screen.getByRole('option', { name: 'Offer Water Barrel (3)' })).toBeInTheDocument();
     unmount();
 

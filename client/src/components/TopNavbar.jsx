@@ -14,6 +14,7 @@ import { formatClockTime } from '../utils/timeFormat.js';
  * @param {boolean} [props.showSpeedSelect=true] - When false (Offline mode), locks speed display at 6x.
  * @param {object} props.calendar
  * @param {number | null} [props.temperatureC=null]
+ * @param {string} [props.username='User']
  * @param {() => void} props.onResetVillage
  * @returns {import('react').JSX.Element}
  */
@@ -23,6 +24,7 @@ export default function TopNavbar({
   showSpeedSelect = true,
   calendar,
   temperatureC = null,
+  username = 'User',
   onResetVillage,
 }) {
   const [guideOpen, setGuideOpen] = useState(false);
@@ -59,6 +61,14 @@ export default function TopNavbar({
         </div>
 
         <div className="flex flex-wrap items-center gap-3 text-xs">
+          <span
+            aria-label="Active player username"
+            title="Active player username"
+            className="rounded-md border border-slate-700/80 bg-slate-950 px-2 py-1 font-mono text-[11px] font-semibold text-emerald-300"
+          >
+            @{username}
+          </span>
+
           <div
             className="flex items-center gap-2 rounded-md border border-slate-800 bg-slate-950 px-2.5 py-1 font-mono text-[11px] text-slate-200"
             aria-label="In-game calendar"

@@ -22,6 +22,9 @@ export default function TileInspector({
   const rockInfo = selectedTile
     ? ROCK_TYPES.find((r) => r.id === selectedTile.rockType)
     : null;
+  const deepRockInfo = selectedTile
+    ? ROCK_TYPES.find((r) => r.id === (selectedTile.deepRockType ?? selectedTile.rockType))
+    : null;
   const biomeName = selectedTile ? (BIOMES[selectedTile.biome]?.name ?? selectedTile.biome) : '';
 
   return (
@@ -42,10 +45,20 @@ export default function TileInspector({
           <dl className="grid grid-cols-2 gap-x-3 gap-y-1 rounded-lg bg-slate-950/70 p-2.5 font-mono text-[11px]">
             <dt className="text-slate-400">Biome</dt>
             <dd className="text-slate-100">{biomeName}</dd>
-            <dt className="text-slate-400">Rock Layer</dt>
+            <dt className="text-slate-400">Top Stone</dt>
             <dd className="text-slate-100">{rockInfo?.name ?? selectedTile.rockType}</dd>
-            <dt className="text-slate-400">Ores</dt>
-            <dd className="text-amber-300">{rockInfo?.ores.join(', ') ?? 'none'}</dd>
+            <dt className="text-slate-400">Top Ores</dt>
+            <dd className="text-amber-300">
+              {(rockInfo?.topOres ?? rockInfo?.ores ?? []).join(', ') || 'none'}
+            </dd>
+            <dt className="text-slate-400">Deep Stone</dt>
+            <dd className="text-slate-100">
+              {deepRockInfo?.name ?? selectedTile.deepRockType ?? selectedTile.rockType}
+            </dd>
+            <dt className="text-slate-400">Deep Ores</dt>
+            <dd className="text-sky-300">
+              {(deepRockInfo?.deepOres ?? deepRockInfo?.ores ?? []).join(', ') || 'none'}
+            </dd>
             <dt className="text-slate-400">Buildable</dt>
             <dd className={selectedTile.buildable ? 'text-emerald-400' : 'text-rose-400'}>
               {selectedTile.buildable ? 'Yes' : 'No'}

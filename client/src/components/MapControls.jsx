@@ -6,7 +6,8 @@ const BASE_DEV_LAYERS = [
   { id: 'elevation', label: 'Elevation' },
   { id: 'temperature', label: 'Temperature' },
   { id: 'moisture', label: 'Moisture' },
-  { id: 'rock', label: 'Stone' },
+  { id: 'rock', label: 'Top Stone' },
+  { id: 'deepRock', label: 'Deep Stone' },
   { id: 'forest', label: 'Forest' },
 ];
 
@@ -80,20 +81,37 @@ export default function MapControls({
   onTriggerClimateEvent,
   onClearClimateEvents,
   activeForcedClimateCount = 0,
+  username = 'User',
+  onChangeUsername = null,
 }) {
   const [draftSeed, setDraftSeed] = useState(seed);
+  const [prevSeed, setPrevSeed] = useState(seed);
+  const [draftUsername, setDraftUsername] = useState(username);
+  const [prevUsername, setPrevUsername] = useState(username);
   const [selectedResourceId, setSelectedResourceId] = useState('sticks');
   const [resourceAmount, setResourceAmount] = useState(50);
   const [selectedClimateId, setSelectedClimateId] = useState('random');
 
-  if (draftSeed !== seed && document.activeElement?.id !== 'world-seed-input') {
+  if (prevSeed !== seed) {
+    setPrevSeed(seed);
     setDraftSeed(seed);
+  }
+  if (prevUsername !== username) {
+    setPrevUsername(username);
+    setDraftUsername(username);
   }
 
   const handleSubmit = (e) => {
     e.preventDefault();
     const cleaned = draftSeed.trim();
     if (cleaned) onApplySeed(cleaned);
+  };
+
+  const handleUsernameSubmit = (e) => {
+    e.preventDefault();
+    if (!onChangeUsername) return;
+    const cleaned = draftUsername.trim();
+    if (cleaned) onChangeUsername(cleaned);
   };
 
   return (
@@ -144,6 +162,28 @@ export default function MapControls({
               />
               Fog of War
             </label>
+          )}
+
+          {onChangeUsername && (
+            <form onSubmit={handleUsernameSubmit} className="inline-flex items-center gap-1.5 border-l border-slate-800 pl-3 text-xs">
+              <label htmlFor="sandbox-username-input" className="text-slate-400">
+                User
+              </label>
+              <input
+                id="sandbox-username-input"
+                type="text"
+                maxLength={24}
+                value={draftUsername}
+                onChange={(e) => setDraftUsername(e.target.value)}
+                className="w-28 rounded-md border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-emerald-300 focus:border-emerald-400 focus:outline-none"
+              />
+              <button
+                type="submit"
+                className="rounded-md border border-emerald-700/70 bg-emerald-950/60 px-2 py-1 font-medium text-emerald-200 hover:bg-emerald-900/70"
+              >
+                Switch
+              </button>
+            </form>
           )}
         </div>
 

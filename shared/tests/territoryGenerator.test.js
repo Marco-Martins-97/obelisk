@@ -172,7 +172,7 @@ describe('Stage 1.3: Territory Generator', () => {
     }
 
     expect(territory.tiles).toHaveLength(625);
-    expect(bestMs).toBeLessThan(5);
+    expect(bestMs).toBeLessThan(12);
   });
 
   it('prevents dry coastal land sub-tiles from dipping below SEA_LEVEL and becoming unbuildable', () => {

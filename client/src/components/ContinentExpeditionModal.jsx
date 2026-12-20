@@ -13,6 +13,8 @@ import {
   calculateSupportPlan,
 } from '@obelisk/shared';
 import CostInline from './CostInline.jsx';
+import QuantitySelector from './QuantitySelector.jsx';
+import UnitCard from './UnitCard.jsx';
 import { formatRealDurationHMS } from '../utils/timeFormat.js';
 
 const EXPEDITION_ROLES = [
@@ -67,14 +69,26 @@ export default function ContinentExpeditionModal({
   otherVillages = [],
   continentSize = 100,
   showFog = true,
+  preselectedCargo = null,
+  onClearPreselectedCargo = null,
   onClose,
 }) {
   const dialogRef = useRef(null);
+  const backdropDownRef = useRef(false);
   const titleId = useId();
   const [unitSelection, setUnitSelection] = useState(INITIAL_SELECTION);
+  const [activeUnitId, setActiveUnitId] = useState('scout');
   const [missionType, setMissionType] = useState('explore');
   const [depthId, setDepthId] = useState('outer_ring');
   const [cargoSelection, setCargoSelection] = useState({});
+  const [appliedCargoNonce, setAppliedCargoNonce] = useState(null);
+
+  if (preselectedCargo && preselectedCargo.nonce !== appliedCargoNonce) {
+    setAppliedCargoNonce(preselectedCargo.nonce);
+    setMissionType('send_resources');
+    setCargoSelection({ [preselectedCargo.resourceId]: preselectedCargo.qty });
+    onClearPreselectedCargo?.();
+  }
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -259,10 +273,22 @@ export default function ContinentExpeditionModal({
   return (
     <dialog
       ref={dialogRef}
-      closedby="any"
       aria-labelledby={titleId}
       onClose={onClose}
-      className="m-auto w-full max-w-lg rounded-xl border border-slate-700 bg-slate-900 p-5 text-xs text-slate-100 shadow-2xl backdrop:bg-slate-950/75"
+      onCancel={(e) => {
+        e.preventDefault();
+        onClose();
+      }}
+      onPointerDown={(e) => {
+        backdropDownRef.current = e.button === 0 && e.target === dialogRef.current;
+      }}
+      onClick={(e) => {
+        if (backdropDownRef.current && e.button === 0 && e.target === dialogRef.current) {
+          onClose();
+        }
+        backdropDownRef.current = false;
+      }}
+      className="m-auto w-full max-w-2xl rounded-xl border border-slate-700 bg-slate-900 p-5 text-xs text-slate-100 shadow-2xl backdrop:bg-slate-950/75"
     >
       <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
         <div>
@@ -341,7 +367,11 @@ export default function ContinentExpeditionModal({
                 : visibleOtherVillageTarget.relation === 'enemy'
                   ? 'Enemy Village'
                   : 'Neutral Village'}
-              {visibleOtherVillageTarget.isCapital ? ' (Capital)' : ''}:
+              {visibleOtherVillageTarget.isCapital ? ' (Capital)' : ''}
+              {visibleOtherVillageTarget.ownerUsername
+                ? ` · @${visibleOtherVillageTarget.ownerUsername}`
+                : ''}
+              :
             </strong>{' '}
             Occupied territory cannot be colonized. Send scouts or raiders to interact.
           </div>
@@ -458,59 +488,47 @@ export default function ContinentExpeditionModal({
           </div>
         </div>
 
-        <div className="max-h-48 space-y-1.5 overflow-y-auto pr-1">
+        <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-5">
           {EXPEDITION_ROLES.map((role) => {
             const avail = freeUnits[role.id] ?? 0;
             const val = unitSelection[role.id] ?? 0;
             return (
-              <div
+              <UnitCard
                 key={role.id}
-                className="flex items-center justify-between rounded border border-slate-800 bg-slate-950 px-2.5 py-1.5"
-              >
-                <span className="text-slate-200">
-                  {role.label} <span className="text-slate-400">({avail} free)</span>
-                </span>
-                <div className="flex items-center gap-1 font-mono">
-                  <button
-                    type="button"
-                    disabled={val <= 0}
-                    aria-label={`Remove all ${role.id}`}
-                    onClick={() => setUnitSelection((p) => ({ ...p, [role.id]: 0 }))}
-                    className="rounded border border-slate-700 px-1.5 py-0.5 text-[10px] hover:bg-slate-800 disabled:opacity-40"
-                  >
-                    0
-                  </button>
-                  <button
-                    type="button"
-                    disabled={val <= 0}
-                    onClick={() => setUnitSelection((p) => ({ ...p, [role.id]: Math.max(0, p[role.id] - 1) }))}
-                    className="rounded border border-slate-700 px-1.5 py-0.5 hover:bg-slate-800 disabled:opacity-40"
-                  >
-                    -
-                  </button>
-                  <span className="w-6 text-center">{val}</span>
-                  <button
-                    type="button"
-                    disabled={val >= avail}
-                    onClick={() => setUnitSelection((p) => ({ ...p, [role.id]: Math.min(avail, p[role.id] + 1) }))}
-                    className="rounded border border-slate-700 px-1.5 py-0.5 hover:bg-slate-800 disabled:opacity-40"
-                  >
-                    +
-                  </button>
-                  <button
-                    type="button"
-                    disabled={val >= avail}
-                    aria-label={`Add all ${role.id}`}
-                    onClick={() => setUnitSelection((p) => ({ ...p, [role.id]: avail }))}
-                    className="rounded border border-emerald-700/60 bg-emerald-950/50 px-1.5 py-0.5 text-[10px] text-emerald-200 hover:bg-emerald-900/60 disabled:opacity-40"
-                  >
-                    All
-                  </button>
-                </div>
-              </div>
+                unitId={role.id}
+                count={avail}
+                selectedCount={val}
+                tier={state.unitTiers?.[role.id] ?? 1}
+                mythicSteel={unitMythicSteels[role.id] ?? null}
+                active={activeUnitId === role.id}
+                compact
+                onClick={() => setActiveUnitId(role.id)}
+              />
             );
           })}
         </div>
+
+        {activeUnitId && (
+          <div className="rounded border border-slate-800 bg-slate-950/90 p-2">
+            <div className="mb-1 flex items-center justify-between text-[11px]">
+              <span className="font-semibold text-amber-300">
+                {EXPEDITION_ROLES.find((r) => r.id === activeUnitId)?.label ?? activeUnitId}
+              </span>
+              <span className="font-mono text-slate-400">
+                {unitSelection[activeUnitId] ?? 0}/{freeUnits[activeUnitId] ?? 0} selected
+              </span>
+            </div>
+            <QuantitySelector
+              label={activeUnitId}
+              value={unitSelection[activeUnitId] ?? 0}
+              max={freeUnits[activeUnitId] ?? 0}
+              onChange={(nextVal) =>
+                setUnitSelection((p) => ({ ...p, [activeUnitId]: nextVal }))
+              }
+              compact
+            />
+          </div>
+        )}
 
         {activeMission === 'send_resources' && (
           <div className="space-y-1.5 rounded border border-emerald-800/60 bg-emerald-950/20 p-2 text-[11px]">
@@ -561,39 +579,25 @@ export default function ContinentExpeditionModal({
                   return (
                     <div
                       key={resId}
-                      className="flex items-center justify-between gap-2 rounded border border-slate-800 bg-slate-950 px-2 py-1"
+                      className="space-y-1 rounded border border-slate-800 bg-slate-950 px-2 py-1.5"
                     >
-                      <span className="truncate text-slate-200">
-                        {res?.name ?? resId} <span className="text-slate-400">(have {maxQty}, bulk {res?.sizeClass ?? 1})</span>
-                      </span>
-                      <div className="flex items-center gap-1 font-mono">
-                        <input
-                          type="number"
-                          min={0}
-                          max={maxQty}
-                          aria-label={`Cargo amount for ${res?.name ?? resId}`}
-                          value={chosen}
-                          onChange={(e) =>
-                            setCargoSelection((p) => ({
-                              ...p,
-                              [resId]: Math.max(0, Math.min(maxQty, Math.floor(Number(e.target.value) || 0))),
-                            }))
-                          }
-                          className="w-16 rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-center text-slate-100"
-                        />
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setCargoSelection((p) => ({
-                              ...p,
-                              [resId]: maxQty,
-                            }))
-                          }
-                          className="rounded border border-emerald-700/60 bg-emerald-950/50 px-1.5 py-0.5 text-[10px] text-emerald-200 hover:bg-emerald-900/60"
-                        >
-                          Max
-                        </button>
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="truncate text-slate-200">
+                          {res?.name ?? resId}{' '}
+                          <span className="text-slate-400">
+                            (have {maxQty}, bulk {res?.sizeClass ?? 1})
+                          </span>
+                        </span>
                       </div>
+                      <QuantitySelector
+                        label={`Cargo amount for ${res?.name ?? resId}`}
+                        value={chosen}
+                        max={maxQty}
+                        onChange={(nextVal) =>
+                          setCargoSelection((p) => ({ ...p, [resId]: nextVal }))
+                        }
+                        compact
+                      />
                     </div>
                   );
                 })}

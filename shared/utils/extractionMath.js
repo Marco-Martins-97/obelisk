@@ -9,9 +9,11 @@
 
 import { BUILDINGS, getBuildingTierConfig } from '../config/buildings.js';
 import { LIVESTOCK, ORCHARD_TREES } from '../config/farming.js';
-import { EXTRACTION_BALANCE, TIMBER_FOREST_DISCOVERY_BALANCE } from '../config/gameBalance.js';
+import { EXTRACTION_BALANCE, PORT_BALANCE, TIMBER_FOREST_DISCOVERY_BALANCE } from '../config/gameBalance.js';
 import { RESOURCES } from '../config/resources.js';
+import { PORT_VESSEL_UNIT_IDS } from '../config/units.js';
 import { REAL_MS_PER_INGAME_DAY } from '../config/worldConstants.js';
+import { ORES } from '../config/worldGeology.js';
 import { createPrng, hashCoords } from '../generators/prng.js';
 import { TERRITORY_FOREST_THRESHOLD } from '../generators/territoryGenerator.js';
 import {
@@ -84,15 +86,20 @@ export function initializeTileDeposit(buildingId, tile, existingDetail = {}) {
 
   const caps = EXTRACTION_BALANCE.depositCaps;
 
-  if (def.depositKey === 'ore' && !next.oreLeft) {
-    const oreLeft = {};
-    for (const [oreId, rawDensity] of Object.entries(tile?.ores ?? {})) {
-      const density = Math.max(0, Math.min(1, Number(rawDensity) || 0));
-      if (density > 0) {
-        oreLeft[oreId] = Math.round((def.baseDepositAmount ?? caps.ore) * density);
+  if (def.depositKey === 'ore') {
+    if (!next.oreLeft) {
+      const oreLeft = {};
+      for (const [oreId, rawDensity] of Object.entries(tile?.ores ?? {})) {
+        const density = Math.max(0, Math.min(1, Number(rawDensity) || 0));
+        if (density > 0) {
+          oreLeft[oreId] = Math.round((def.baseDepositAmount ?? caps.ore) * density);
+        }
       }
+      next.oreLeft = oreLeft;
     }
-    next.oreLeft = oreLeft;
+    if (next.stoneLeft === undefined) {
+      next.stoneLeft = caps.stone;
+    }
   } else if (def.depositKey === 'forest' && next.forestLeft === undefined) {
     next.forestLeft = Math.round((def.baseDepositAmount ?? caps.forest) * Math.max(0, tile?.forestDensity ?? 0));
   } else if (def.depositKey === 'clay' && next.clayLeft === undefined) {
@@ -187,6 +194,50 @@ function getProductionToolMultiplier(buildingId, unlockedTechs, activeMythicStee
 }
 
 /**
+ * Computes combined Port vessel housing cap across all active Ports (counts all boats & ships).
+ *
+ * @param {Array<{ buildingId: string, tier?: number, level?: number, status?: string }>} [buildings=[]]
+ * @returns {number}
+ */
+export function calculatePortVesselCap(buildings = []) {
+  let total = 0;
+  for (const bld of buildings ?? []) {
+    if (bld.buildingId !== 'port' || (bld.status && bld.status !== 'active')) continue;
+    const def = BUILDINGS.port;
+    const tier = bld.tier ?? def.tier;
+    const maxLv = getBuildingTierConfig('port', tier).maxLevel;
+    total += calculateTierLevelValue(
+      def.vesselCapTierBases ?? PORT_BALANCE.vesselCapByTier,
+      tier,
+      bld.level ?? 1,
+      maxLv,
+    );
+  }
+  return total;
+}
+
+/**
+ * Counts owned + queued naval vessels (`fishing_boat`, `transport_ship`, `merchant_ship`)
+ * against the village's combined Port vessel cap.
+ *
+ * @param {Record<string, number>} [units={}]
+ * @param {Array<object>} [tasks=[]]
+ * @returns {number}
+ */
+export function getActivePortVesselCount(units = {}, tasks = []) {
+  let total = 0;
+  for (const id of PORT_VESSEL_UNIT_IDS) {
+    total += Math.max(0, Math.floor(units?.[id] ?? 0));
+  }
+  for (const t of tasks ?? []) {
+    if (t?.kind === 'train_unit' && PORT_VESSEL_UNIT_IDS.includes(t.unitId)) {
+      total += Math.max(1, Math.floor(t.quantity ?? 1));
+    }
+  }
+  return total;
+}
+
+/**
  * Calculates live per-in-game-day production streams for a single active extraction building,
  * pooling deposits across all eligible tiles inside its Tier AoE (`1 -> 5 -> 9 -> 13` tiles).
  *
@@ -203,9 +254,11 @@ export function getBuildingDailyProduction({
   activeMythicSteel = null,
   efficiencyPenalty = 0,
   climateModifiers = {},
+  idleFishingBoats = 0,
 }) {
   const def = building ? BUILDINGS[building.buildingId] : null;
-  if (!def?.productionTierBases || (building.status && building.status !== 'active')) return [];
+  if (!def || (building.status && building.status !== 'active')) return [];
+  if (!def.productionTierBases && def.id !== 'port') return [];
 
   const conditionMult = Math.max(0, Math.min(1, (building.condition ?? 100) / 100));
   if (conditionMult <= 0) return [];
@@ -213,9 +266,28 @@ export function getBuildingDailyProduction({
   const tier = building.tier ?? def.tier;
   const maxLv = getBuildingTierConfig(def.id, tier).maxLevel;
   const level = Math.max(1, Math.min(building.level ?? 1, maxLv));
+  const effMult = Math.max(0.2, 1 - efficiencyPenalty);
+
+  if (def.id === 'port') {
+    const boats = Math.max(0, Math.floor(Number(idleFishingBoats) || 0));
+    if (boats <= 0) return [];
+    const fishPerBoat = calculateTierLevelValue(
+      def.fishPerBoatTierBases ?? PORT_BALANCE.fishPerBoatByTier,
+      tier,
+      level,
+      maxLv,
+    );
+    return [
+      {
+        resourceId: 'fish',
+        ratePerDay: Math.round(boats * fishPerBoat * effMult * conditionMult * 100) / 100,
+        remaining: null,
+      },
+    ];
+  }
+
   const basePerDay = calculateTierLevelValue(def.productionTierBases, tier, level, maxLv);
   const toolMult = getProductionToolMultiplier(def.id, unlockedTechs, activeMythicSteel);
-  const effMult = Math.max(0.2, 1 - efficiencyPenalty);
   const effectiveDaily = basePerDay * toolMult * effMult * conditionMult;
 
   const getDetail = (x, y, t) => {
@@ -236,10 +308,14 @@ export function getBuildingDailyProduction({
       : [];
 
   if (def.id === 'mine') {
+    const canMineDeep = tier >= 4;
     const orePool = new Map();
+    let stoneRemaining = 0;
     for (const entry of aoeEntries) {
       const d = getDetail(entry.x, entry.y, entry.tile);
+      stoneRemaining += Math.max(0, d.stoneLeft ?? 0);
       for (const [oreId, rawDensity] of Object.entries(entry.tile?.ores ?? {})) {
+        if (!canMineDeep && ORES[oreId]?.layer === 'deep') continue;
         const density = Math.max(0, Math.min(1, Number(rawDensity) || 0));
         const rem = d.oreLeft?.[oreId] ?? 0;
         if (density < 0.05 || rem <= 0) continue;
@@ -250,29 +326,41 @@ export function getBuildingDailyProduction({
         orePool.set(oreId, cur);
       }
     }
-    if (orePool.size === 0) return [];
-
-    const oreEntries = Array.from(orePool.entries()).map(([oreId, info]) => ({
-      oreId,
-      meanDensity: info.densitySum / Math.max(1, info.tileCount),
-      remaining: info.remaining,
-    }));
-    const sumMeanDensities = oreEntries.reduce((s, e) => s + e.meanDensity, 0);
-    if (sumMeanDensities <= 0) return [];
-
-    // Weight total mine output by combined vein richness (prevents 5%-vein full-speed exploit),
-    // then split proportionally by density_i / sum(densities).
-    const richnessMult = Math.min(1, sumMeanDensities);
+    const streams = [];
     const climateMult = climateModifiers?.mineOutputMult ?? 1;
-    const totalRate = effectiveDaily * richnessMult * climateMult;
-
-    return oreEntries.map((entry) => ({
-      oreId: entry.oreId,
-      depositKey: 'ore',
-      resourceId: resolveMinedOreResourceId(entry.oreId),
-      ratePerDay: Math.round(totalRate * (entry.meanDensity / sumMeanDensities) * 100) / 100,
-      remaining: entry.remaining,
-    }));
+    if (orePool.size > 0) {
+      const oreEntries = Array.from(orePool.entries()).map(([oreId, info]) => ({
+        oreId,
+        meanDensity: info.densitySum / Math.max(1, info.tileCount),
+        remaining: info.remaining,
+      }));
+      const sumMeanDensities = oreEntries.reduce((s, e) => s + e.meanDensity, 0);
+      if (sumMeanDensities > 0) {
+        // Weight total mine output by combined vein richness (prevents 5%-vein full-speed exploit),
+        // then split proportionally by density_i / sum(densities).
+        const richnessMult = Math.min(1, sumMeanDensities);
+        const totalRate = effectiveDaily * richnessMult * climateMult;
+        for (const entry of oreEntries) {
+          streams.push({
+            oreId: entry.oreId,
+            depositKey: 'ore',
+            resourceId: resolveMinedOreResourceId(entry.oreId),
+            ratePerDay: Math.round(totalRate * (entry.meanDensity / sumMeanDensities) * 100) / 100,
+            remaining: entry.remaining,
+          });
+        }
+      }
+    }
+    if (stoneRemaining > 0 && (orePool.size > 0 || aoeEntries.length > 0)) {
+      const stoneShare = EXTRACTION_BALANCE.mineSmallStonesShare ?? 0.25;
+      streams.push({
+        depositKey: 'stone',
+        resourceId: 'small_stones',
+        ratePerDay: Math.round(effectiveDaily * stoneShare * climateMult * 100) / 100,
+        remaining: stoneRemaining,
+      });
+    }
+    return streams;
   }
 
   if (def.id === 'timber_camp') {
@@ -347,26 +435,19 @@ export function getBuildingDailyProduction({
   }
 
   if (def.id === 'well') {
+    // 90% parent Continent tile moisture + 10% local Territory sub-tile moisture
     const tileMoist = Math.max(0, Math.min(1, Number(tile?.moisture ?? 0.5)));
-    const terrMoist = territory?.tiles?.length
-      ? territory.tiles.reduce((s, t) => s + (t.moisture ?? 0.5), 0) / territory.tiles.length
-      : tileMoist;
-    const moistureMult = 0.5 + 0.7 * terrMoist + 0.3 * tileMoist;
+    const contMoist = Math.max(
+      0,
+      Math.min(1, Number(territory?.continentMoisture ?? tileMoist)),
+    );
+    const effectiveMoist = 0.9 * contMoist + 0.1 * tileMoist;
+    const moistureMult = 0.5 + effectiveMoist;
     const climateMult = climateModifiers?.wellOutputMult ?? 1;
     return [
       {
         resourceId: 'water',
         ratePerDay: Math.round(effectiveDaily * moistureMult * climateMult * 100) / 100,
-        remaining: null,
-      },
-    ];
-  }
-
-  if (def.id === 'port') {
-    return [
-      {
-        resourceId: 'fish',
-        ratePerDay: Math.round(effectiveDaily * 100) / 100,
         remaining: null,
       },
     ];
@@ -452,6 +533,7 @@ export function advanceContinuousProduction({
   efficiencyPenalty = 0,
   climateModifiers = {},
   deltaVirtualMs = 0,
+  idleFishingBoats = 0,
 }) {
   if (deltaVirtualMs <= 0) {
     return { inventory, water, tileDetails, productionCarry };
@@ -467,10 +549,25 @@ export function advanceContinuousProduction({
   let usedStorage = calculateStorageUsed(nextInventory);
   const size = territory?.size ?? 25;
 
+  // Allocate idle Fishing Boats evenly across active Ports so boats are never double-counted.
+  const activePorts = buildings.filter(
+    (b) => b.buildingId === 'port' && (!b.status || b.status === 'active'),
+  );
+  const boatsTotal = Math.max(0, Math.floor(Number(idleFishingBoats) || 0));
+  const portBoatShare = new Map();
+  if (activePorts.length > 0 && boatsTotal > 0) {
+    const baseShare = Math.floor(boatsTotal / activePorts.length);
+    let rem = boatsTotal % activePorts.length;
+    for (const p of activePorts) {
+      portBoatShare.set(p.instanceId, baseShare + (rem > 0 ? 1 : 0));
+      if (rem > 0) rem -= 1;
+    }
+  }
+
   for (const bld of buildings) {
     if (bld.status && bld.status !== 'active') continue;
     const def = BUILDINGS[bld.buildingId];
-    if (!def?.productionTierBases) continue;
+    if (!def?.productionTierBases && def?.id !== 'port') continue;
 
     nextTileDetails = initializeAreaTileDeposits(bld, territory, nextTileDetails);
     const tile = territory?.tiles?.[bld.y * size + bld.x];
@@ -486,6 +583,7 @@ export function advanceContinuousProduction({
       activeMythicSteel,
       efficiencyPenalty,
       climateModifiers,
+      idleFishingBoats: def.id === 'port' ? (portBoatShare.get(bld.instanceId) ?? 0) : 0,
     });
 
     // Track remaining pooled deposit across streams that share the same deposit (e.g. Timber Camp / Quarry).

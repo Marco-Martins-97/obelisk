@@ -6,6 +6,7 @@ import {
   CROPS,
   FARMING_BALANCE,
   FERTILIZER_TO_NUTRIENT,
+  GREENHOUSE_BALANCE,
   LIVESTOCK,
   MILL_ALLOWED_RECIPE_BUILDINGS,
   ORCHARD_TREES,
@@ -15,6 +16,8 @@ import {
   UNITS,
   calculateLevelUpgradeCost,
   calculateLevelUpgradeTimeHours,
+  calculateLocalBarterExchange,
+  calculateMarketTradePlan,
   calculateMarketTransportCap,
   calculateTierLevelValue,
   canStartStablesBreeding,
@@ -31,6 +34,7 @@ import {
   isLiveAnimalResourceId,
 } from '@obelisk/shared';
 import CostInline from './CostInline.jsx';
+import QuantitySelector from './QuantitySelector.jsx';
 import SpriteIcon from './SpriteIcon.jsx';
 import { formatRealDurationHMS, formatRealHoursHMS } from '../utils/timeFormat.js';
 
@@ -56,20 +60,38 @@ export default function CopperAgeBuildingPanels({
   village,
   territory,
   freeUnits,
+  isSandbox = false,
+  marketPreselectedItem = null,
+  onClearMarketPreselect = null,
 }) {
   const [seedAmt, setSeedAmt] = useState(10);
   const [selectedCrop, setSelectedCrop] = useState('grain');
+  const [plantCount, setPlantCount] = useState(1);
   const [selectedTree, setSelectedTree] = useState('apple_tree');
+  const [treePlantCount, setTreePlantCount] = useState(1);
   const [tradeGiveId, setTradeGiveId] = useState('sticks');
   const [tradeReceiveId, setTradeReceiveId] = useState('small_stones');
   const [tradeQty, setTradeQty] = useState(5);
-  const [marketTab, setMarketTab] = useState('local');
+  const [marketTab, setMarketTab] = useState(isSandbox ? 'local' : 'regional');
   const [offerResId, setOfferResId] = useState('wood_logs');
   const [offerResQty, setOfferResQty] = useState(20);
   const [requestResId, setRequestResId] = useState('tin_ore');
   const [requestResQty, setRequestResQty] = useState(10);
   const [confirmClearCrop, setConfirmClearCrop] = useState(false);
   const [confirmClearOrchard, setConfirmClearOrchard] = useState(false);
+  const [appliedPreselectNonce, setAppliedPreselectNonce] = useState(null);
+
+  if (marketPreselectedItem && marketPreselectedItem.nonce !== appliedPreselectNonce) {
+    setAppliedPreselectNonce(marketPreselectedItem.nonce);
+    setMarketTab('regional');
+    setOfferResId(marketPreselectedItem.resourceId);
+    setOfferResQty(Math.max(1, marketPreselectedItem.qty || 1));
+    if (isSandbox && marketPreselectedItem.resourceId !== 'water_barrel') {
+      setTradeGiveId(marketPreselectedItem.resourceId);
+      setTradeQty(Math.max(1, marketPreselectedItem.qty || 1));
+    }
+    onClearMarketPreselect?.();
+  }
 
   if (!building || building.status !== 'active') return null;
 
@@ -196,6 +218,7 @@ export default function CopperAgeBuildingPanels({
       unlockedTechs: state.unlockedTechs,
       activeMythicSteel: state.activeMythicSteel ?? null,
       efficiencyPenalty: state.efficiencyPenalty ?? 0,
+      idleFishingBoats: village.idleFishingBoats ?? 0,
     });
 
     return (
@@ -277,40 +300,69 @@ export default function CopperAgeBuildingPanels({
     );
   };
 
-  // 4. Crop Field (64..256 slots, year-round planting)
+  // 4. Crop Field & Greenhouse (daily auto-production per planted seed, climate pause without death)
   const renderCropFieldSection = () => {
-    if (building.buildingId !== 'crop_field') return null;
-    const maxSlots = BUILDINGS.crop_field.slotsByTier?.[building.tier ?? 2] ?? 64;
+    const isGreenhouse = building.buildingId === 'greenhouse';
+    if (building.buildingId !== 'crop_field' && !isGreenhouse) return null;
+    const maxSlots = BUILDINGS[building.buildingId]?.slotsByTier?.[building.tier ?? 2] ?? 64;
     const plot = tileDetail.cropPlot ?? {
       cropId: null,
       plantedSlots: 0,
       survivingSlots: 0,
-      grownDays: 0,
-      matureDays: 0,
       status: 'empty',
+      pausedByClimate: false,
+      lastDailyYield: 0,
       nutrients: { N: 100, P: 100, K: 100 },
     };
-    const crop = plot.cropId ? CROPS[plot.cropId] : null;
+    const activeCropId = plot.plantedSlots > 0 && plot.cropId ? plot.cropId : selectedCrop;
+    const crop = CROPS[activeCropId] ?? CROPS.grain;
+    const rawAmbientC = getAmbientTemperatureCelsius(tile?.temperature ?? 0.5, village.calendar);
+    const ambientTempC = rawAmbientC + (village.climateModifiers?.tempOffsetC ?? 0);
     const effectiveMoisture = tile
       ? Math.max(0, Math.min(1, (tile.moisture ?? 0.5) + (village.climateModifiers?.moistureOffset ?? 0)))
       : null;
 
     const rawNutrients = plot.nutrients ?? {};
     const nutrients = {
-      N: rawNutrients.N ?? rawNutrients.A ?? 100,
-      P: rawNutrients.P ?? rawNutrients.B ?? 100,
-      K: rawNutrients.K ?? rawNutrients.C ?? 100,
+      N: rawNutrients.N ?? 100,
+      P: rawNutrients.P ?? 100,
+      K: rawNutrients.K ?? 100,
     };
+    const tempBuffer = isGreenhouse ? (GREENHOUSE_BALANCE.tempBufferC ?? 10) : 0;
+    const freeSlots = Math.max(0, maxSlots - (plot.plantedSlots ?? 0));
+    const availSeeds =
+      (state.seedReserve?.[crop.seedItemId] ?? 0) + (state.inventory[crop.seedItemId] ?? 0);
+    const maxPlantable = Math.min(freeSlots, availSeeds);
+    const safePlantCount = Math.max(0, Math.min(maxPlantable, plantCount || maxPlantable));
+    const activeNutrient = nutrients[crop.nutrientType] ?? 100;
+    const isDepleted = activeNutrient <= 0;
+    const estDaily =
+      plot.pausedByClimate
+        ? 0
+        : Math.max(
+            0,
+            Math.round(
+              (plot.plantedSlots ?? 0) *
+                (crop.dailyYieldPerPlant ?? 1) *
+                (isDepleted ? 0.25 : 1),
+            ),
+          );
 
     return (
       <section className="space-y-2 rounded-lg border border-slate-800 bg-slate-950/70 p-3">
-        <div className="flex items-center justify-between">
-          <h3 className="font-semibold text-lime-300">
-            Crop Field ({plot.survivingSlots || plot.plantedSlots}/{maxSlots} Slots)
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className={`font-semibold ${isGreenhouse ? 'text-emerald-300' : 'text-lime-300'}`}>
+            {isGreenhouse ? 'Greenhouse' : 'Crop Field'} ({plot.plantedSlots ?? 0}/{maxSlots} Slots)
+            {isGreenhouse && (
+              <span className="ml-1.5 rounded border border-emerald-600/60 bg-emerald-950/60 px-1.5 py-0.5 font-mono text-[10px] text-emerald-200">
+                ±{tempBuffer}°C Buffer
+              </span>
+            )}
           </h3>
           <span className="font-mono text-[11px] uppercase text-amber-300">
-            {plot.status}
+            {plot.pausedByClimate ? 'PAUSED (CLIMATE)' : plot.plantedSlots > 0 ? 'PRODUCING' : 'EMPTY'}
             {effectiveMoisture !== null ? ` · Moist ${Math.round(effectiveMoisture * 100)}%` : ''}
+            {` · ${ambientTempC}°C`}
           </span>
         </div>
 
@@ -321,86 +373,97 @@ export default function CopperAgeBuildingPanels({
             { key: 'K', title: 'Potassium (K)' },
           ].map(({ key, title }) => (
             <div key={key} className="rounded border border-slate-800 bg-slate-900 px-2 py-1 text-center">
-              {title}: <strong className="text-emerald-300">{Math.round(nutrients[key])}%</strong>
+              {title}:{' '}
+              <strong className={nutrients[key] > 0 ? 'text-emerald-300' : 'text-rose-400'}>
+                {Math.round(nutrients[key])}%
+              </strong>
             </div>
           ))}
         </div>
 
-        {crop && plot.status !== 'empty' && (
+        {plot.plantedSlots > 0 && crop && (
           <div className="rounded border border-slate-800 bg-slate-900 px-2.5 py-1.5 font-mono text-[11px]">
             <div>
-              {crop.name} ({plot.survivingSlots}/{plot.plantedSlots} alive) · Safe: {crop.minTempC}..
-              {crop.maxTempC}°C · Moist {Math.round((crop.minMoisture ?? 0) * 100)}..
+              {crop.name} ({plot.plantedSlots}/{maxSlots} planted) · Safe: {crop.minTempC - tempBuffer}..
+              {crop.maxTempC + tempBuffer}°C · Moist {Math.round((crop.minMoisture ?? 0) * 100)}..
               {Math.round((crop.maxMoisture ?? 1) * 100)}%
             </div>
-            <div className="text-slate-400">
-              Growth: {plot.grownDays}/{crop.growthDays}d
-              {plot.pausedByNutrient ? ' · PAUSED (0 Nutrient — Fertilize!)' : ''}
-              {plot.status === 'ready' ? ` · Spoil Window: ${plot.matureDays}/${crop.harvestWindowDays}d` : ''}
+            <div className="text-slate-300">
+              Auto-Output:{' '}
+              <strong className={estDaily > 0 ? 'text-emerald-300' : 'text-amber-300'}>
+                +{estDaily}/day
+              </strong>{' '}
+              (deposited automatically at day change)
+              {isDepleted && (
+                <span className="ml-1 text-rose-400">· 0% Nutrient (25% output — Fertilize!)</span>
+              )}
+              {plot.pausedByClimate && (
+                <span className="ml-1 text-amber-300">· Paused outside temp/moisture (no death)</span>
+              )}
             </div>
           </div>
         )}
 
-        <div className="flex flex-wrap items-center gap-2">
-          {plot.status === 'empty' && (
-            <>
-              <select
-                value={selectedCrop}
-                onChange={(e) => setSelectedCrop(e.target.value)}
-                className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-100"
-              >
-                {Object.values(CROPS).map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name} ({c.nutrientType}, {c.minTempC}..{c.maxTempC}°C, Moist{' '}
-                    {Math.round((c.minMoisture ?? 0) * 100)}–{Math.round((c.maxMoisture ?? 1) * 100)}%)
-                  </option>
-                ))}
-              </select>
-              <button
-                type="button"
-                disabled={isAbandoned}
-                onClick={() =>
-                  village.plantCropPlotAction({ x: building.x, y: building.y, cropId: selectedCrop })
-                }
-                className="rounded bg-lime-600 px-2.5 py-1 font-semibold text-slate-950 hover:bg-lime-500 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500"
-              >
-                Plant Field (up to {maxSlots})
-              </button>
-            </>
+        <div className="space-y-2">
+          {freeSlots > 0 && (
+            <div className="space-y-1.5 rounded border border-slate-800 bg-slate-900/70 p-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                {plot.plantedSlots === 0 ? (
+                  <select
+                    value={selectedCrop}
+                    onChange={(e) => setSelectedCrop(e.target.value)}
+                    className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] text-slate-100"
+                  >
+                    {Object.values(CROPS).map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name} ({c.nutrientType}, {c.minTempC - tempBuffer}..{c.maxTempC + tempBuffer}°C, Moist{' '}
+                        {Math.round((c.minMoisture ?? 0) * 100)}–{Math.round((c.maxMoisture ?? 1) * 100)}%)
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <span className="text-[11px] text-slate-300">
+                    Add more {crop.name} ({availSeeds} seeds avail, {freeSlots} free slots)
+                  </span>
+                )}
+                <button
+                  type="button"
+                  disabled={isAbandoned || maxPlantable <= 0 || safePlantCount <= 0}
+                  onClick={() =>
+                    village.plantCropPlotAction({
+                      x: building.x,
+                      y: building.y,
+                      cropId: activeCropId,
+                      count: safePlantCount,
+                    })
+                  }
+                  className="rounded bg-lime-600 px-2.5 py-1 text-[11px] font-semibold text-slate-950 hover:bg-lime-500 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500"
+                >
+                  Plant {safePlantCount} ({availSeeds} avail)
+                </button>
+              </div>
+              {maxPlantable > 0 && (
+                <QuantitySelector
+                  label="Seeds to plant"
+                  value={safePlantCount}
+                  min={1}
+                  max={maxPlantable}
+                  onChange={setPlantCount}
+                  compact
+                />
+              )}
+            </div>
           )}
 
-          {plot.status === 'ready' && (
-            <button
-              type="button"
-              disabled={isAbandoned}
-              onClick={() => village.harvestCropPlotAction({ x: building.x, y: building.y })}
-              className="rounded bg-amber-500 px-2.5 py-1 font-semibold text-slate-950 hover:bg-amber-400"
-            >
-              Harvest Crop
-            </button>
-          )}
-
-          {plot.status !== 'empty' && village.clearCropPlotAction && (
-            plot.status === 'withered' ? (
-              <button
-                type="button"
-                disabled={isAbandoned}
-                onClick={() => {
-                  village.clearCropPlotAction({ x: building.x, y: building.y });
-                  setConfirmClearCrop(false);
-                }}
-                className="rounded border border-rose-700/70 bg-rose-950/60 px-2.5 py-1 font-semibold text-rose-200 hover:bg-rose-900/70 disabled:opacity-40"
-              >
-                Clear Dead Crop
-              </button>
-            ) : !confirmClearCrop ? (
+          {plot.plantedSlots > 0 && village.clearCropPlotAction && (
+            !confirmClearCrop ? (
               <button
                 type="button"
                 disabled={isAbandoned}
                 onClick={() => setConfirmClearCrop(true)}
-                className="rounded border border-rose-700/70 bg-rose-950/60 px-2.5 py-1 font-semibold text-rose-200 hover:bg-rose-900/70 disabled:opacity-40"
+                className="rounded border border-rose-700/70 bg-rose-950/60 px-2.5 py-1 text-[11px] font-semibold text-rose-200 hover:bg-rose-900/70 disabled:opacity-40"
               >
-                Clear Field
+                Clear {isGreenhouse ? 'Greenhouse' : 'Field'}
               </button>
             ) : (
               <div className="inline-flex items-center gap-1">
@@ -452,68 +515,86 @@ export default function CopperAgeBuildingPanels({
       treeId: null,
       plantedSlots: 0,
       survivingSlots: 0,
-      grownDays: 0,
-      lastHarvestYear: 0,
-      stressedDays: 0,
-      deepFreezeDays: 0,
+      pausedByClimate: false,
     };
-    const effectiveTreeId = plot.survivingSlots > 0 && plot.treeId ? plot.treeId : selectedTree;
+    const plantedCount = plot.plantedSlots ?? plot.survivingSlots ?? 0;
+    const effectiveTreeId = plantedCount > 0 && plot.treeId ? plot.treeId : selectedTree;
     const tree = ORCHARD_TREES[effectiveTreeId] ?? ORCHARD_TREES.apple_tree;
     const saplingsAvail = state.inventory[tree.saplingItemId] ?? 0;
-    const season = village.calendar?.season;
-    const canHarvest =
-      plot.survivingSlots > 0 &&
-      plot.grownDays >= tree.matureDays &&
-      tree.harvestSeasons.includes(season) &&
-      plot.lastHarvestYear < (village.calendar?.year ?? 1) &&
-      !(plot.deepFreezeDays > 0);
+    const freeSlots = Math.max(0, maxSlots - plantedCount);
+    const maxPlantable = Math.min(freeSlots, saplingsAvail);
+    const safeTreeCount = Math.max(0, Math.min(maxPlantable, treePlantCount || maxPlantable));
+    const estDaily =
+      plot.pausedByClimate
+        ? 0
+        : Math.max(0, Math.round(plantedCount * (tree.dailyYieldPerTree ?? 1)));
 
     return (
       <section className="space-y-2 rounded-lg border border-slate-800 bg-slate-950/70 p-3">
-        <h3 className="font-semibold text-emerald-300">Orchard ({maxSlots} Tree Slots)</h3>
-        <div className="font-mono text-[11px] text-slate-300">
-          {tree.name}: {plot.survivingSlots}/{maxSlots} trees · Age: {plot.grownDays}/{tree.matureDays}d (
-          Safe {tree.minTempC}..{tree.maxTempC}°C)
-          {plot.deepFreezeDays > 0 ? (
-            <span className="ml-1 text-rose-400">· Deep-Freeze (0% annual yield)</span>
-          ) : plot.stressedDays > 0 ? (
-            <span className="ml-1 text-amber-300">· Climate Stressed (-50% yield)</span>
-          ) : null}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="font-semibold text-emerald-300">
+            Orchard ({plantedCount}/{maxSlots} Tree Slots)
+          </h3>
+          <span className="font-mono text-[11px] uppercase text-amber-300">
+            {plot.pausedByClimate ? 'PAUSED (CLIMATE)' : plantedCount > 0 ? 'PRODUCING' : 'EMPTY'}
+          </span>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {plot.survivingSlots === 0 && (
-            <select
-              value={selectedTree}
-              onChange={(e) => setSelectedTree(e.target.value)}
-              className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-100"
-            >
-              {Object.values(ORCHARD_TREES).map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name} ({t.minTempC}..{t.maxTempC}°C)
-                </option>
-              ))}
-            </select>
+        <div className="font-mono text-[11px] text-slate-300">
+          {tree.name}: {plantedCount}/{maxSlots} trees (Safe {tree.minTempC}..{tree.maxTempC}°C) ·{' '}
+          Auto-Output:{' '}
+          <strong className={estDaily > 0 ? 'text-emerald-300' : 'text-amber-300'}>
+            +{estDaily} {RESOURCES[tree.fruitItemId]?.name ?? 'Fruit'}/day
+          </strong>
+          {plot.pausedByClimate && (
+            <span className="ml-1 text-amber-300">· Paused by temperature (no death)</span>
           )}
-          <button
-            type="button"
-            disabled={isAbandoned || plot.survivingSlots >= maxSlots || saplingsAvail <= 0}
-            onClick={() =>
-              village.plantOrchardAction({ x: building.x, y: building.y, treeId: effectiveTreeId })
-            }
-            className="rounded bg-emerald-600 px-2.5 py-1 font-semibold text-white hover:bg-emerald-500 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500"
-          >
-            Plant {RESOURCES[tree.saplingItemId]?.name ?? 'Saplings'} ({saplingsAvail} avail
-            {plot.survivingSlots > 0 && plot.grownDays > 0 ? ', resets age' : ''})
-          </button>
-          <button
-            type="button"
-            disabled={isAbandoned || !canHarvest}
-            onClick={() => village.harvestOrchardAction({ x: building.x, y: building.y })}
-            className="rounded bg-amber-500 px-2.5 py-1 font-semibold text-slate-950 hover:bg-amber-400 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500"
-          >
-            Harvest {RESOURCES[tree.fruitItemId]?.name ?? 'Fruit'} ({tree.harvestSeasons.join('/')})
-          </button>
-          {(plot.survivingSlots > 0 || plot.plantedSlots > 0) && village.clearOrchardPlotAction && (
+        </div>
+        <div className="space-y-2">
+          {freeSlots > 0 && (
+            <div className="space-y-1.5 rounded border border-slate-800 bg-slate-900/70 p-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                {plantedCount === 0 && (
+                  <select
+                    value={selectedTree}
+                    onChange={(e) => setSelectedTree(e.target.value)}
+                    className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] text-slate-100"
+                  >
+                    {Object.values(ORCHARD_TREES).map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name} ({t.minTempC}..{t.maxTempC}°C)
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <button
+                  type="button"
+                  disabled={isAbandoned || maxPlantable <= 0 || safeTreeCount <= 0}
+                  onClick={() =>
+                    village.plantOrchardAction({
+                      x: building.x,
+                      y: building.y,
+                      treeId: effectiveTreeId,
+                      count: safeTreeCount,
+                    })
+                  }
+                  className="rounded bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-500 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500"
+                >
+                  Plant {safeTreeCount} {RESOURCES[tree.saplingItemId]?.name ?? 'Saplings'} ({saplingsAvail} avail)
+                </button>
+              </div>
+              {maxPlantable > 0 && (
+                <QuantitySelector
+                  label="Saplings to plant"
+                  value={safeTreeCount}
+                  min={1}
+                  max={maxPlantable}
+                  onChange={setTreePlantCount}
+                  compact
+                />
+              )}
+            </div>
+          )}
+          {plantedCount > 0 && village.clearOrchardPlotAction && (
             !confirmClearOrchard ? (
               <button
                 type="button"
@@ -770,19 +851,32 @@ export default function CopperAgeBuildingPanels({
     );
   };
 
-  // 7. Market (1 Building, 2 Tabs: Local Barter 1:1 + Regional Caravan Trade in Sandbox)
+  // 7. Market (Offline: Regional Caravan Trade only; Sandbox: sizeClass Local Barter + Regional Trade)
   const renderMarketSection = () => {
     if (building.buildingId !== 'market') return null;
+    const activeTab = isSandbox ? marketTab : 'regional';
     const availGive = state.inventory[tradeGiveId] ?? 0;
+    const barterPreview = calculateLocalBarterExchange({
+      giveId: tradeGiveId,
+      giveQty: Math.min(availGive, tradeQty),
+      receiveId: tradeReceiveId,
+    });
     const validTrade =
+      isSandbox &&
       !isAbandoned &&
       tradeGiveId !== tradeReceiveId &&
-      tradeQty > 0 &&
-      availGive >= tradeQty;
+      barterPreview.receiveQty > 0 &&
+      availGive >= barterPreview.usedGiveQty;
 
     const regionalEnabled = Boolean(village.createMarketOffer);
     const activeSpeed = village.effectiveSpeedFactor ?? state.speedFactor ?? 6;
-    const offers = village.marketOffers ?? [];
+    const offers = (village.marketOffers ?? []).filter((o) => o.status !== 'completed');
+    const isOwnOffer = (offer) =>
+      `${offer.sellerCoords?.x},${offer.sellerCoords?.y}` === state.spawnKey &&
+      (!offer.sellerUsername || !village.username || offer.sellerUsername === village.username);
+    const myOffers = offers.filter(isOwnOffer);
+    const worldOffers = offers.filter((o) => !isOwnOffer(o));
+
     const offerUnitBulk = RESOURCES[offerResId]?.sizeClass ?? 2;
     const caravansNeeded = Math.max(
       1,
@@ -811,6 +905,93 @@ export default function CopperAgeBuildingPanels({
       hasSellerAnimalSpace &&
       freeCaravans >= caravansNeeded;
 
+    const [myX, myY] = (state.spawnKey ?? '0,0').split(',').map(Number);
+    const renderOfferCard = (offer, isOwn) => {
+      const postPayAnimals = isLiveAnimalResourceId(offer.requestId)
+        ? {
+            ...(state.animals ?? {}),
+            [offer.requestId]: Math.max(
+              0,
+              (state.animals?.[offer.requestId] ?? 0) - offer.requestQty,
+            ),
+          }
+        : (state.animals ?? {});
+      const hasBuyerAnimalSpace =
+        !isLiveAnimalResourceId(offer.offerId) ||
+        getAnimalHousingRemainingForSpecies(
+          offer.offerId,
+          postPayAnimals,
+          state.buildings,
+        ) >= offer.offerQty;
+      const canAccept =
+        !isOwn &&
+        offer.status === 'open' &&
+        !isAbandoned &&
+        getOwnedAssetQty(offer.requestId) >= offer.requestQty &&
+        hasBuyerAnimalSpace;
+      const offerName = RESOURCES[offer.offerId]?.name ?? offer.offerId;
+      const reqName = RESOURCES[offer.requestId]?.name ?? offer.requestId;
+      const distPlan = calculateMarketTradePlan({
+        from: offer.sellerCoords,
+        to: { x: myX || 0, y: myY || 0 },
+        offerId: offer.offerId,
+        offerQty: offer.offerQty,
+        nowMs: state.virtualTimeMs,
+        efficiencyPenalty: state.efficiencyPenalty ?? 0,
+        travelSpeedMult: village.climateModifiers?.travelSpeedMult ?? 1,
+      });
+      const phaseLabel =
+        offer.status === 'open'
+          ? isOwn
+            ? `Open Escrow (${offer.caravansNeeded ?? 1} Caravan locked)`
+            : `Open · ${distPlan.distanceTiles.toFixed(1)} tiles · 1-way ${formatRealDurationHMS(distPlan.oneWayTravelMs, activeSpeed)} · RT ${formatRealDurationHMS(distPlan.returnsAtMs - state.virtualTimeMs, activeSpeed)}`
+          : offer.buyerDelivered
+            ? `Caravan returning to (${offer.sellerCoords.x},${offer.sellerCoords.y}): ${formatRealDurationHMS(offer.returnsAtMs - state.virtualTimeMs, activeSpeed)}`
+            : `Caravan en route to (${offer.buyerCoords?.x},${offer.buyerCoords?.y}): ${formatRealDurationHMS(offer.arrivesAtMs - state.virtualTimeMs, activeSpeed)}`;
+
+      return (
+        <div
+          key={offer.id}
+          className="flex flex-wrap items-center justify-between gap-2 rounded border border-slate-800 bg-slate-900 px-2.5 py-2"
+        >
+          <div className="min-w-0 flex-1">
+            <div className="font-medium text-slate-100">
+              <span className="font-mono text-[10px] text-emerald-300">
+                @{offer.sellerUsername ?? 'User'}
+              </span>{' '}
+              ({offer.sellerCoords.x},{offer.sellerCoords.y}): {offer.offerQty} {offerName} →{' '}
+              {offer.requestQty} {reqName}
+            </div>
+            <div className="font-mono text-[10px] text-amber-300">{phaseLabel}</div>
+          </div>
+          {offer.status === 'open' && isOwn && (
+            <button
+              type="button"
+              onClick={() => village.cancelMarketOffer(offer.id)}
+              className="rounded border border-rose-700/70 bg-rose-950/60 px-2 py-1 text-rose-200 hover:bg-rose-900/70"
+            >
+              Cancel
+            </button>
+          )}
+          {offer.status === 'open' && !isOwn && (
+            <div className="flex flex-col items-end gap-0.5">
+              <button
+                type="button"
+                disabled={!canAccept}
+                onClick={() => village.acceptMarketOffer(offer.id)}
+                className="rounded bg-emerald-600 px-2.5 py-1 font-semibold text-white hover:bg-emerald-500 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500"
+              >
+                Accept Offer
+              </button>
+              {!hasBuyerAnimalSpace && (
+                <span className="text-[10px] text-rose-400">Needs Pen/Stables space</span>
+              )}
+            </div>
+          )}
+        </div>
+      );
+    };
+
     return (
       <section className="space-y-3 rounded-lg border border-slate-800 bg-slate-950/70 p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -819,103 +1000,103 @@ export default function CopperAgeBuildingPanels({
             {village.activeTransportCount ?? getActiveTransportUnitCount(state.units, state.tasks)}/
             {village.marketTransportCap ?? calculateMarketTransportCap(state.buildings)}
           </h3>
-          <div className="inline-flex rounded border border-slate-700 bg-slate-900 p-0.5 text-[11px]">
-            <button
-              type="button"
-              onClick={() => setMarketTab('local')}
-              className={`rounded px-2 py-0.5 font-medium ${
-                marketTab === 'local'
-                  ? 'bg-violet-500 text-white'
-                  : 'text-slate-300 hover:text-white'
-              }`}
-            >
-              Local Barter (1:1)
-            </button>
-            <button
-              type="button"
-              onClick={() => setMarketTab('regional')}
-              className={`rounded px-2 py-0.5 font-medium ${
-                marketTab === 'regional'
-                  ? 'bg-amber-500 text-slate-950'
-                  : 'text-slate-300 hover:text-white'
-              }`}
-            >
-              Regional Caravan Trade
-            </button>
-          </div>
+          {isSandbox && (
+            <div className="inline-flex rounded border border-slate-700 bg-slate-900 p-0.5 text-[11px]">
+              <button
+                type="button"
+                onClick={() => setMarketTab('local')}
+                className={`rounded px-2 py-0.5 font-medium ${
+                  activeTab === 'local'
+                    ? 'bg-violet-500 text-white'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                Local Barter (Sandbox)
+              </button>
+              <button
+                type="button"
+                onClick={() => setMarketTab('regional')}
+                className={`rounded px-2 py-0.5 font-medium ${
+                  activeTab === 'regional'
+                    ? 'bg-amber-500 text-slate-950'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                Regional Caravan Trade
+              </button>
+            </div>
+          )}
         </div>
 
-        {marketTab === 'local' ? (
-          <div className="flex flex-wrap items-center gap-2 text-[11px]">
-            <input
-              type="number"
+        {activeTab === 'local' && isSandbox ? (
+          <div className="space-y-2 text-[11px]">
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={tradeGiveId}
+                onChange={(e) => setTradeGiveId(e.target.value)}
+                className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-slate-100"
+              >
+                {localBarterIds.map((id) => (
+                  <option key={id} value={id}>
+                    Give {RESOURCES[id].name} (S{RESOURCES[id].sizeClass ?? 1}, {state.inventory[id] ?? 0})
+                  </option>
+                ))}
+              </select>
+              <span className="text-slate-400">→</span>
+              <select
+                value={tradeReceiveId}
+                onChange={(e) => setTradeReceiveId(e.target.value)}
+                className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-slate-100"
+              >
+                {localBarterIds.map((id) => (
+                  <option key={id} value={id}>
+                    Get {RESOURCES[id].name} (S{RESOURCES[id].sizeClass ?? 1})
+                  </option>
+                ))}
+              </select>
+              <span className="font-mono text-[10px] text-amber-300">
+                Ratio {barterPreview.giveSize}:{barterPreview.receiveSize} → Give{' '}
+                {barterPreview.usedGiveQty} get {barterPreview.receiveQty}
+              </span>
+            </div>
+            <QuantitySelector
+              label="Local barter quantity"
+              value={Math.min(Math.max(1, availGive), tradeQty)}
               min={1}
               max={Math.max(1, availGive)}
-              value={tradeQty}
-              onChange={(e) => setTradeQty(Math.max(1, Number(e.target.value) || 1))}
-              className="w-16 rounded border border-slate-700 bg-slate-900 px-1.5 py-1 text-slate-100"
+              disabled={availGive <= 0}
+              onChange={setTradeQty}
+              compact
             />
-            <select
-              value={tradeGiveId}
-              onChange={(e) => setTradeGiveId(e.target.value)}
-              className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-slate-100"
-            >
-              {localBarterIds.map((id) => (
-                <option key={id} value={id}>
-                  Give {RESOURCES[id].name} ({state.inventory[id] ?? 0})
-                </option>
-              ))}
-            </select>
-            <span className="text-slate-400">→</span>
-            <select
-              value={tradeReceiveId}
-              onChange={(e) => setTradeReceiveId(e.target.value)}
-              className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-slate-100"
-            >
-              {localBarterIds.map((id) => (
-                <option key={id} value={id}>
-                  Get {RESOURCES[id].name}
-                </option>
-              ))}
-            </select>
             <button
               type="button"
               disabled={!validTrade}
               onClick={() =>
                 village.tradeMarketResources({
                   giveId: tradeGiveId,
-                  giveQty: tradeQty,
+                  giveQty: Math.min(availGive, tradeQty),
                   receiveId: tradeReceiveId,
                 })
               }
               className="rounded bg-violet-500 px-2.5 py-1 font-semibold text-white hover:bg-violet-400 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500"
             >
-              Trade 1:1
+              Barter ({barterPreview.usedGiveQty} → {barterPreview.receiveQty})
             </button>
           </div>
         ) : !regionalEnabled ? (
           <p className="text-[11px] text-slate-400">
-            Regional Caravan Trade requires multiple active territories (available in Sandbox mode or
-            after multiplayer API launch).
+            Regional Caravan Trade requires an active market board.
           </p>
         ) : (
           <div className="space-y-3 text-[11px]">
             <div className="space-y-2 rounded border border-slate-800 bg-slate-900/90 p-2.5">
               <div className="flex items-center justify-between text-amber-200">
-                <span className="font-semibold">Post Inter-Territory Trade Offer</span>
+                <span className="font-semibold">Create Offer</span>
                 <span className="font-mono text-slate-300">
                   Free Caravans: {freeCaravans} (Needs {caravansNeeded})
                 </span>
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
-                <input
-                  type="number"
-                  min={1}
-                  aria-label="Offer quantity"
-                  value={offerResQty}
-                  onChange={(e) => setOfferResQty(Math.max(1, Number(e.target.value) || 1))}
-                  className="w-16 rounded border border-slate-700 bg-slate-950 px-1.5 py-1 text-slate-100"
-                />
                 <select
                   aria-label="Offer resource"
                   value={offerResId}
@@ -965,6 +1146,15 @@ export default function CopperAgeBuildingPanels({
                   Create Offer
                 </button>
               </div>
+              <QuantitySelector
+                label="Offer quantity"
+                value={Math.min(Math.max(1, ownedOfferQty), offerResQty)}
+                min={1}
+                max={Math.max(1, ownedOfferQty)}
+                disabled={ownedOfferQty <= 0}
+                onChange={setOfferResQty}
+                compact
+              />
               {!hasSellerAnimalSpace && (
                 <p className="text-[10px] text-rose-400">
                   Needs free Pen/Stables housing slots to receive {requestResQty}{' '}
@@ -974,84 +1164,24 @@ export default function CopperAgeBuildingPanels({
             </div>
 
             <div className="space-y-1.5">
-              <div className="font-semibold text-slate-300">Open &amp; Active Trade Caravans</div>
-              {offers.filter((o) => o.status !== 'completed').length === 0 ? (
-                <p className="text-slate-500">No active regional offers yet.</p>
+              <div className="font-semibold text-amber-300">
+                My Active Offers &amp; Caravans ({myOffers.length})
+              </div>
+              {myOffers.length === 0 ? (
+                <p className="text-slate-500">You have no active trade offers.</p>
               ) : (
-                offers
-                  .filter((o) => o.status !== 'completed')
-                  .map((offer) => {
-                    const isOwn = `${offer.sellerCoords.x},${offer.sellerCoords.y}` === state.spawnKey;
-                    const postPayAnimals = isLiveAnimalResourceId(offer.requestId)
-                      ? {
-                          ...(state.animals ?? {}),
-                          [offer.requestId]: Math.max(
-                            0,
-                            (state.animals?.[offer.requestId] ?? 0) - offer.requestQty,
-                          ),
-                        }
-                      : (state.animals ?? {});
-                    const hasBuyerAnimalSpace =
-                      !isLiveAnimalResourceId(offer.offerId) ||
-                      getAnimalHousingRemainingForSpecies(
-                        offer.offerId,
-                        postPayAnimals,
-                        state.buildings,
-                      ) >= offer.offerQty;
-                    const canAccept =
-                      !isOwn &&
-                      offer.status === 'open' &&
-                      !isAbandoned &&
-                      getOwnedAssetQty(offer.requestId) >= offer.requestQty &&
-                      hasBuyerAnimalSpace;
-                    const offerName = RESOURCES[offer.offerId]?.name ?? offer.offerId;
-                    const reqName = RESOURCES[offer.requestId]?.name ?? offer.requestId;
-                    const phaseLabel =
-                      offer.status === 'open'
-                        ? 'Open Escrow'
-                        : offer.buyerDelivered
-                          ? `Returning to (${offer.sellerCoords.x},${offer.sellerCoords.y}): ${formatRealDurationHMS(offer.returnsAtMs - state.virtualTimeMs, activeSpeed)}`
-                          : `Traveling to (${offer.buyerCoords.x},${offer.buyerCoords.y}): ${formatRealDurationHMS(offer.arrivesAtMs - state.virtualTimeMs, activeSpeed)}`;
+                myOffers.map((offer) => renderOfferCard(offer, true))
+              )}
+            </div>
 
-                    return (
-                      <div
-                        key={offer.id}
-                        className="flex flex-wrap items-center justify-between gap-2 rounded border border-slate-800 bg-slate-900 px-2.5 py-2"
-                      >
-                        <div>
-                          <div className="font-medium text-slate-100">
-                            ({offer.sellerCoords.x},{offer.sellerCoords.y}): {offer.offerQty}{' '}
-                            {offerName} → {offer.requestQty} {reqName}
-                          </div>
-                          <div className="font-mono text-[10px] text-amber-300">{phaseLabel}</div>
-                        </div>
-                        {offer.status === 'open' && isOwn && (
-                          <button
-                            type="button"
-                            onClick={() => village.cancelMarketOffer(offer.id)}
-                            className="rounded border border-rose-700/70 bg-rose-950/60 px-2 py-1 text-rose-200 hover:bg-rose-900/70"
-                          >
-                            Cancel
-                          </button>
-                        )}
-                        {offer.status === 'open' && !isOwn && (
-                          <div className="flex flex-col items-end gap-0.5">
-                            <button
-                              type="button"
-                              disabled={!canAccept}
-                              onClick={() => village.acceptMarketOffer(offer.id)}
-                              className="rounded bg-emerald-600 px-2.5 py-1 font-semibold text-white hover:bg-emerald-500 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500"
-                            >
-                              Accept Offer
-                            </button>
-                            {!hasBuyerAnimalSpace && (
-                              <span className="text-[10px] text-rose-400">Needs Pen/Stables space</span>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })
+            <div className="space-y-1.5">
+              <div className="font-semibold text-sky-300">
+                World Offers ({worldOffers.length})
+              </div>
+              {worldOffers.length === 0 ? (
+                <p className="text-slate-500">No offers from other villages yet.</p>
+              ) : (
+                worldOffers.map((offer) => renderOfferCard(offer, false))
               )}
             </div>
           </div>

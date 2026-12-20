@@ -6,8 +6,8 @@
  * requires editing this file.
  */
 
-/** Active localStorage save version suffix (v2 resets incompatible pre-Stage 8 saves). */
-export const SAVE_STORAGE_VERSION = 'v2';
+/** Active localStorage save version suffix (v3 adds Island Continent, deepRockType & daily farms). */
+export const SAVE_STORAGE_VERSION = 'v3';
 
 /** Multiplicative speed & Capital bonus parameters. */
 export const SPEED_BALANCE = Object.freeze({
@@ -136,20 +136,55 @@ export const CAPITAL_PROMOTION_BALANCE = Object.freeze({
 /** Territory deposit caps and multi-output extraction split ratios. */
 export const EXTRACTION_BALANCE = Object.freeze({
   depositCaps: Object.freeze({
-    ore: 100000,
-    stone: 50000,
-    forest: 25000,
-    clay: 20000,
+    ore: 12000,
+    stone: 8000,
+    forest: 5000,
+    clay: 5000,
   }),
+  mineSmallStonesShare: 0.25,
   timberOutputRatios: Object.freeze({
     2: Object.freeze({ wood_logs: 0.7, sticks: 0.3 }),
     3: Object.freeze({ wood_logs: 0.55, sticks: 0.2, tree_bark: 0.15, resin: 0.1 }),
   }),
   quarryOutputRatios: Object.freeze({
-    2: Object.freeze({ stone_blocks: 0.6, small_stones: 0.4 }),
-    3: Object.freeze({ stone_blocks: 0.45, small_stones: 0.2, sand: 0.2, gravel: 0.15 }),
-    4: Object.freeze({ stone_blocks: 0.43, small_stones: 0.18, sand: 0.2, gravel: 0.15, gems: 0.04 }),
+    2: Object.freeze({ stone_blocks: 0.75, gravel: 0.25 }),
+    3: Object.freeze({ stone_blocks: 0.55, sand: 0.25, gravel: 0.2 }),
+    4: Object.freeze({ stone_blocks: 0.52, sand: 0.24, gravel: 0.2, gems: 0.04 }),
   }),
+});
+
+/** Port vessel housing caps & passive daily fish output per idle Fishing Boat by Port Tier. */
+export const PORT_BALANCE = Object.freeze({
+  fishPerBoatByTier: Object.freeze({
+    3: 10,
+    4: 16,
+    5: 24,
+    6: 36,
+  }),
+  vesselCapByTier: Object.freeze({
+    3: 6,
+    4: 12,
+    5: 20,
+    6: 30,
+  }),
+});
+
+/** Rat infestation growth/decay & daily food consumption rules tied to overall village condition. */
+export const RATS_BALANCE = Object.freeze({
+  conditionThreshold: 80,
+  growthPerDeficitPoint: 0.5,
+  decayRateWhenClean: 0.25,
+  minCleanDecay: 5,
+  ratsPerFood: 10,
+  maxRats: 500,
+});
+
+/** Greenhouse climate buffer parameters (Iron Age T4–T5 Farmstead attachment). */
+export const GREENHOUSE_BALANCE = Object.freeze({
+  tempBufferC: 10,
+  minMoisture: 0.15,
+  maxMoisture: 0.95,
+  maxCount: 3,
 });
 
 /** Seasonal Gather & Hunt yield and empty-roll modifiers. */
@@ -161,13 +196,14 @@ export const SEASONS_GATHER_BALANCE = Object.freeze({
   winterExemptItems: Object.freeze(['sticks', 'small_stones']),
 });
 
-/** Biome farming, orchard climate, and Apiary parameters. */
+/** Biome farming, daily crop/orchard production, and Apiary parameters. */
 export const FARMING_BALANCE = Object.freeze({
-  cropDailyClimateLossRate: 0.15,
-  cropGrowthLevelStep: 0.1,
+  cropDailyBaseYieldPerSeed: 1,
+  orchardDailyBaseYieldPerTree: 1,
+  cropDailyNutrientDrain: 3,
+  zeroNutrientYieldMult: 0.25,
+  cropYieldLevelStep: 0.1,
   orchardYieldLevelStep: 0.1,
-  orchardStressYieldMult: 0.5,
-  orchardDeepFreezeOffsetC: 6,
   apiaryMinTempC: 5,
   apiaryYieldLevelStep: 0.15,
   queenBeeCaptureChance: 0.12,

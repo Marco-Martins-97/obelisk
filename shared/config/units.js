@@ -150,8 +150,8 @@ export const UNITS = Object.freeze({
     trainingTimeHours: 0.5,
     attack: 2,
     defense: 2,
-    allowedActions: ['prospect', 'expedition'],
-    allowedBiomes: ['fields', 'forest'],
+    allowedActions: ['prospect', 'expedition', 'collect_water'],
+    allowedBiomes: ['fields', 'forest', 'water'],
     description: 'Surveys Territory ore veins & density samples and scouts distant Continent tiles.',
   }),
   scout: createUnit({
@@ -168,8 +168,8 @@ export const UNITS = Object.freeze({
     trainingTimeHours: 0.75,
     attack: 2,
     defense: 2,
-    allowedActions: ['expedition'],
-    allowedBiomes: ['fields', 'forest'],
+    allowedActions: ['expedition', 'collect_water'],
+    allowedBiomes: ['fields', 'forest', 'water'],
     description: 'Fast mounted explorer (1 Horse + 1 Pop) revealing 3x3 Continent fog.',
   }),
   caravan: createUnit({
@@ -228,9 +228,9 @@ export const UNITS = Object.freeze({
     speedKmPerHour: 5,
     workDurationHours: 1,
     trainingTimeHours: 0.5,
-    allowedActions: ['expedition', 'escort'],
-    allowedBiomes: ['fields', 'forest'],
-    description: 'Polearm garrison & escort specialist; scales from Stone Spear through Steel/Mythic.',
+    allowedActions: ['expedition', 'escort', 'gather', 'hunt', 'collect_water'],
+    allowedBiomes: ['fields', 'forest', 'water'],
+    description: 'Polearm garrison & escort specialist; can also gather, hunt & haul water.',
   }),
   swordsman: createUnit({
     id: 'swordsman',
@@ -269,9 +269,9 @@ export const UNITS = Object.freeze({
     speedKmPerHour: 5,
     workDurationHours: 1,
     trainingTimeHours: 0.6,
-    allowedActions: ['expedition', 'escort'],
-    allowedBiomes: ['fields', 'forest'],
-    description: 'Shielded frontline infantry scaling from Copper Sword through Steel/Mythic.',
+    allowedActions: ['expedition', 'escort', 'gather', 'hunt', 'collect_water'],
+    allowedBiomes: ['fields', 'forest', 'water'],
+    description: 'Shielded frontline infantry; can also gather, hunt & haul water.',
   }),
   archer: createUnit({
     id: 'archer',
@@ -310,9 +310,9 @@ export const UNITS = Object.freeze({
     speedKmPerHour: 6,
     workDurationHours: 1,
     trainingTimeHours: 0.5,
-    allowedActions: ['expedition', 'escort'],
-    allowedBiomes: ['fields', 'forest'],
-    description: 'Mobile ranged marksman upgrading from Bow -> Composite -> Longbow -> Crossbow.',
+    allowedActions: ['expedition', 'escort', 'gather', 'hunt', 'collect_water'],
+    allowedBiomes: ['fields', 'forest', 'water'],
+    description: 'Mobile ranged marksman; can also gather, hunt & haul water.',
   }),
   cavalry: createUnit({
     id: 'cavalry',
@@ -352,9 +352,9 @@ export const UNITS = Object.freeze({
     speedKmPerHour: 10,
     workDurationHours: 1,
     trainingTimeHours: 1.0,
-    allowedActions: ['expedition', 'escort'],
-    allowedBiomes: ['fields', 'forest'],
-    description: 'Fast saddled shock rider (1 Horse + 2 Pop) scaling through Steel & Mythic Steel.',
+    allowedActions: ['expedition', 'escort', 'gather', 'hunt', 'collect_water'],
+    allowedBiomes: ['fields', 'forest', 'water'],
+    description: 'Fast saddled shock rider (1 Horse + 2 Pop); can also gather, hunt & haul water.',
   }),
   knight: createUnit({
     id: 'knight',
@@ -384,9 +384,9 @@ export const UNITS = Object.freeze({
     speedKmPerHour: 10,
     workDurationHours: 1,
     trainingTimeHours: 2.5,
-    allowedActions: ['expedition', 'escort', 'conquer'],
-    allowedBiomes: ['fields', 'forest'],
-    description: 'Heavy armored lord (1 Horse + 2 Pop) able to conquer Bandit-held Abandoned Villages.',
+    allowedActions: ['expedition', 'escort', 'conquer', 'gather', 'hunt', 'collect_water'],
+    allowedBiomes: ['fields', 'forest', 'water'],
+    description: 'Heavy armored lord (1 Horse + 2 Pop); conquers Abandoned Villages and can gather/hunt/haul water.',
   }),
   wagon: createUnit({
     id: 'wagon',
@@ -469,3 +469,23 @@ export const UNITS = Object.freeze({
 
 /** Ordered array of all defined units. */
 export const UNIT_LIST = Object.freeze(Object.values(UNITS));
+
+/** Land units eligible to join Territory action Teams (excludes water, trade, and builders). */
+export const TEAM_ELIGIBLE_UNIT_IDS = Object.freeze([
+  'gatherer',
+  'hunter',
+  'prospector',
+  'scout',
+  'spearman',
+  'swordsman',
+  'archer',
+  'cavalry',
+  'knight',
+]);
+
+/** Naval vessels counted toward the combined Port vessel cap. */
+export const PORT_VESSEL_UNIT_IDS = Object.freeze([
+  'fishing_boat',
+  'transport_ship',
+  'merchant_ship',
+]);

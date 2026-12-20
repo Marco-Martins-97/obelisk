@@ -85,3 +85,14 @@ Tools are **permanent, player-persistent technologies** rather than physical sto
   - `4` (**Big**): Cut stone blocks, timber beams, barrels.
   - `5` (**Large**): Heavy machinery parts, monolith blocks.
 - **Future Ages (Copper → Bronze → Iron → Steel):** Add `geologyTags` underground mining, `Tribal Wars`-style marketplace caravans, and Obelisk expedition supplies.
+
+---
+
+## Stage 9 Economy, Food, Rats & Flux Updates
+- **Strict Daily Survival Order:** `Crop/Greenhouse/Orchard/Apiary/Livestock auto-deposit → Villager FEFO consumption → Rat growth & consumption → Overnight Spoilage on remainder`.
+- **Rats Infestation:** When overall average active building condition drops below **`80%`**, rats multiply and consume **`1 food / 10 rats/day`** via FEFO. Keeping average condition `>= 80%` decays rats back to `0`.
+- **Rich Meals (High Nutrition / Fast Spoilage):** Added `hunters_stew` (`12` food), `meat_pie` (`20`), `seafood_platter` (`32`), and `royal_banquet` (`50`), lasting ~2–3 days with high spoilage (`35%–45%/day`).
+- **Reduced Finite Deposit Caps:** `ore: 12,000`, `stone: 8,000`, `clay: 5,000`, `forest: 5,000` (1:1 deduction across all output streams including `small_stones` from Mines).
+- **Increased Flux Sinks:** `mix_mortar` (`2 flux -> 3 mortar`), Glass (`+2 flux`), Bronze (`+2 flux`), Iron (`2 flux`), Steel (`3 flux`), and Mythic alloys (`+5 flux`). Stone Age `smelt_copper_ingot` stays flux-free.
+- **Combat Unit Labor & Teams:** `Spearman`, `Swordsman`, `Archer`, `Cavalry`, and `Knight` can gather, hunt, collect water (`1×`), and join Teams.
+- **Market Rules (Offline vs. Sandbox):** Local Barter uses `sizeClass` bulk ratios and is **Sandbox-only** (removed from Offline `/`). Regional Caravan Trade supports player-scoped offers (`@username`), distance/ETA preview, `My Active Offers & Caravans` (`Cancel`), and `World Offers`.

@@ -76,18 +76,22 @@ import {
   plantOrchardPlot,
   pickStarterSpawnTile,
   resolveAcademyBlueprintUnlock,
-  resolveCropHarvest,
-  resolveOrchardHarvest,
   rollDailyTimberForestDiscoveries,
   rollQueenBeeCapture,
   unpackWaterBarrels,
   validateBuildingPlacement,
+  advanceDailyRats,
+  calculateLocalBarterExchange,
+  calculatePortVesselCap,
+  getActivePortVesselCount,
+  buildProspectionReport,
+  resolveTeamActionYield,
 } from '../index.js';
 
 describe('Stage 8 Economy, Balance Registry, Tile Masks & Zero Soft-Locks', () => {
-  it('exposes central GAME_BALANCE registry, v2 save version, and 5-building starter cross', () => {
-    expect(SAVE_STORAGE_VERSION).toBe('v2');
-    expect(GAME_BALANCE.SAVE_STORAGE_VERSION).toBe('v2');
+  it('exposes central GAME_BALANCE registry, v3 save version, and 5-building starter cross', () => {
+    expect(SAVE_STORAGE_VERSION).toBe('v3');
+    expect(GAME_BALANCE.SAVE_STORAGE_VERSION).toBe('v3');
     expect(GAME_BALANCE.STARTER_LAYOUT).toEqual(STARTER_LAYOUT);
     expect(STARTER_LAYOUT.map((s) => s.buildingId)).toEqual([
       'main',
@@ -253,8 +257,8 @@ describe('Stage 8 Economy, Balance Registry, Tile Masks & Zero Soft-Locks', () =
 });
 
 describe('Stage 8 Extraction AoE, Farming, Apiary, Stables Breeding, Academy & Climate', () => {
-  it('pools extraction across AoE tiles until 0, respects 20k clay cap, and weights Mines by richness', () => {
-    expect(EXTRACTION_BALANCE.depositCaps.clay).toBe(20000);
+  it('pools extraction across AoE tiles until 0, respects 5k clay cap, and weights Mines by richness', () => {
+    expect(EXTRACTION_BALANCE.depositCaps.clay).toBe(5000);
 
     const tiles = Array.from({ length: 25 * 25 }, () => ({
       isWater: false,
@@ -264,11 +268,16 @@ describe('Stage 8 Extraction AoE, Farming, Apiary, Stables Breeding, Academy & C
     }));
     const territory = { size: 25, tiles };
 
-    // Richness weighting: sumMean = 0.25 + 0.25 = 0.50 -> 50% of T3 base rate (120 -> 60/day split 30 + 30)
+    // Richness weighting: sumMean = 0.25 + 0.25 = 0.50 -> at T3 Mine only Top-Layer ores (`iron`) extract; at T4 both Top (`iron`) & Deep (`coal`) extract.
     const mineT3 = { instanceId: 'mn-3', buildingId: 'mine', x: 10, y: 10, tier: 3, level: 1, status: 'active' };
-    const prod = getBuildingDailyProduction({ building: mineT3, tile: tiles[10 * 25 + 10], territory });
-    expect(prod.find((p) => p.oreId === 'iron').ratePerDay).toBeCloseTo(30, 2);
-    expect(prod.find((p) => p.oreId === 'coal').ratePerDay).toBeCloseTo(30, 2);
+    const prodT3 = getBuildingDailyProduction({ building: mineT3, tile: tiles[10 * 25 + 10], territory });
+    expect(prodT3.find((p) => p.oreId === 'iron')?.ratePerDay).toBeGreaterThan(0);
+    expect(prodT3.find((p) => p.oreId === 'coal')).toBeUndefined();
+
+    const mineT4 = { instanceId: 'mn-4', buildingId: 'mine', x: 10, y: 10, tier: 4, level: 1, status: 'active' };
+    const prodT4 = getBuildingDailyProduction({ building: mineT4, tile: tiles[10 * 25 + 10], territory });
+    expect(prodT4.find((p) => p.oreId === 'iron')?.ratePerDay).toBeGreaterThan(0);
+    expect(prodT4.find((p) => p.oreId === 'coal')?.ratePerDay).toBeGreaterThan(0);
 
     // Timber T3 covers 5 tiles; depleting center tile to 0 still pulls from remaining 4 AoE tiles!
     const timberT3 = { instanceId: 'tc-3', buildingId: 'timber_camp', x: 10, y: 10, tier: 3, level: 1, status: 'active' };
@@ -312,19 +321,22 @@ describe('Stage 8 Extraction AoE, Farming, Apiary, Stables Breeding, Academy & C
       })),
     };
 
-    // Nutrient N = 0 pauses growth without destroying slots.
-    const pausedDetails = advanceCropFieldsAndOrchards({
-      buildings: [{ buildingId: 'crop_field', x: 10, y: 10, tier: 3, level: 1, status: 'active' }],
+    // Nutrient N = 0 drops output to 25% without destroying slots.
+    const pausedTick = advanceCropFieldsAndOrchards({
+      buildings: [
+        { buildingId: 'warehouse', x: 9, y: 10, tier: 3, level: 1, status: 'active' },
+        { buildingId: 'crop_field', x: 10, y: 10, tier: 3, level: 1, status: 'active' },
+      ],
       territory,
       tileDetails: { '10,10': { cropPlot: planted.plot } },
+      inventory: {},
       ambientTempC: 18,
-      elapsedDays: 5,
+      elapsedDays: 1,
     });
-    expect(pausedDetails['10,10'].cropPlot.grownDays).toBe(0);
-    expect(pausedDetails['10,10'].cropPlot.survivingSlots).toBe(100);
-    expect(pausedDetails['10,10'].cropPlot.pausedByNutrient).toBe(true);
+    expect(pausedTick.tileDetails['10,10'].cropPlot.plantedSlots).toBe(100);
+    expect(pausedTick.inventory.grain).toBe(25);
 
-    // Dry moisture (0.05) damages Rice (requires minMoisture 0.65).
+    // Dry moisture (0.05) pauses Rice (requires minMoisture 0.65) without killing slots.
     const ricePlanted = plantCropPlot({
       plot: createEmptyCropPlot(),
       cropId: 'rice',
@@ -335,61 +347,56 @@ describe('Stage 8 Extraction AoE, Farming, Apiary, Stables Breeding, Academy & C
       size: 25,
       tiles: Array.from({ length: 625 }, () => ({ isWater: false, buildable: true, moisture: 0.05 })),
     };
-    const riceDamaged = advanceCropFieldsAndOrchards({
-      buildings: [{ buildingId: 'crop_field', x: 10, y: 10, tier: 2, level: 1, status: 'active' }],
+    const ricePaused = advanceCropFieldsAndOrchards({
+      buildings: [
+        { buildingId: 'warehouse', x: 9, y: 10, tier: 2, level: 1, status: 'active' },
+        { buildingId: 'crop_field', x: 10, y: 10, tier: 2, level: 1, status: 'active' },
+      ],
       territory: dryTerritory,
       tileDetails: { '10,10': { cropPlot: ricePlanted.plot } },
+      inventory: {},
       ambientTempC: 24,
       elapsedDays: 2,
     });
-    expect(riceDamaged['10,10'].cropPlot.survivingSlots).toBeLessThan(50);
+    expect(ricePaused.tileDetails['10,10'].cropPlot.plantedSlots).toBe(50);
+    expect(ricePaused.tileDetails['10,10'].cropPlot.pausedByClimate).toBe(true);
+    expect(ricePaused.inventory.rice ?? 0).toBe(0);
 
-    // Orchard stress (-50%) vs deep-freeze (< minTempC - 6°C -> 0%), never dies.
+    // Orchard produces daily in safe temp and pauses outside temp without killing trees.
     const olivePlanted = plantOrchardPlot({
       plot: createEmptyOrchardPlot(),
       treeId: 'olive_tree',
       availableSaplings: 9,
       buildingTier: 2,
     });
-    olivePlanted.plot.grownDays = ORCHARD_TREES.olive_tree.matureDays;
 
-    const healthyHarvest = resolveOrchardHarvest({
-      plot: { ...olivePlanted.plot },
-      season: 'autumn',
-      year: 2,
-    });
-    expect(healthyHarvest.harvestedQty).toBeGreaterThan(0);
-
-    const stressed = advanceCropFieldsAndOrchards({
-      buildings: [{ buildingId: 'orchard', x: 11, y: 11, tier: 2, level: 1, status: 'active' }],
+    const healthyTick = advanceCropFieldsAndOrchards({
+      buildings: [
+        { buildingId: 'warehouse', x: 9, y: 11, tier: 2, level: 1, status: 'active' },
+        { buildingId: 'orchard', x: 11, y: 11, tier: 2, level: 1, status: 'active' },
+      ],
       territory,
       tileDetails: { '11,11': { orchardPlot: { ...olivePlanted.plot } } },
-      ambientTempC: ORCHARD_TREES.olive_tree.minTempC - 2,
-      elapsedDays: 20,
+      inventory: {},
+      ambientTempC: 20,
+      elapsedDays: 1,
     });
-    expect(stressed['11,11'].orchardPlot.survivingSlots).toBe(9);
-    const stressedHarvest = resolveOrchardHarvest({
-      plot: stressed['11,11'].orchardPlot,
-      season: 'autumn',
-      year: 2,
-    });
-    expect(stressedHarvest.harvestedQty).toBe(Math.round(healthyHarvest.harvestedQty * 0.5));
+    expect(healthyTick.inventory.olives).toBe(9);
 
-    const frozen = advanceCropFieldsAndOrchards({
-      buildings: [{ buildingId: 'orchard', x: 11, y: 11, tier: 2, level: 1, status: 'active' }],
+    const coldPaused = advanceCropFieldsAndOrchards({
+      buildings: [
+        { buildingId: 'warehouse', x: 9, y: 11, tier: 2, level: 1, status: 'active' },
+        { buildingId: 'orchard', x: 11, y: 11, tier: 2, level: 1, status: 'active' },
+      ],
       territory,
       tileDetails: { '11,11': { orchardPlot: { ...olivePlanted.plot } } },
-      ambientTempC: ORCHARD_TREES.olive_tree.minTempC - 8,
-      elapsedDays: 12,
+      inventory: {},
+      ambientTempC: ORCHARD_TREES.olive_tree.minTempC - 5,
+      elapsedDays: 5,
     });
-    expect(frozen['11,11'].orchardPlot.survivingSlots).toBe(9);
-    expect(frozen['11,11'].orchardPlot.deepFreezeDays).toBe(12);
-    const frozenHarvest = resolveOrchardHarvest({
-      plot: frozen['11,11'].orchardPlot,
-      season: 'autumn',
-      year: 2,
-    });
-    expect(frozenHarvest.harvestedQty).toBe(0);
+    expect(coldPaused.tileDetails['11,11'].orchardPlot.plantedSlots).toBe(9);
+    expect(coldPaused.tileDetails['11,11'].orchardPlot.pausedByClimate).toBe(true);
+    expect(coldPaused.inventory.olives ?? 0).toBe(0);
   });
 
   it('pauses Apiaries below 5°C and isolates Stables (mounts + breeding) vs Animal Pen', () => {
@@ -780,13 +787,12 @@ describe('Stage 8 Extraction AoE, Farming, Apiary, Stables Breeding, Academy & C
       buildingTier: 2,
     });
     expect(addedSaplings.planted).toBe(3);
-    expect(addedSaplings.plot.survivingSlots).toBe(5);
-    expect(addedSaplings.plot.grownDays).toBe(0);
-    expect(addedSaplings.plot.lastHarvestYear).toBe(0);
+    expect(addedSaplings.plot.plantedSlots).toBe(5);
+    expect(addedSaplings.plot.status).toBe('producing');
 
     const emptiedOrchard = clearOrchardPlot();
+    expect(emptiedOrchard.plantedSlots).toBe(0);
     expect(emptiedOrchard.survivingSlots).toBe(0);
-    expect(emptiedOrchard.grownDays).toBe(0);
 
     // 3. Water Barrel recipe & unpacking into capped Cistern
     expect(RESOURCES.water_barrel.waterValue).toBe(WATER_BARREL_BALANCE.waterPerBarrel);
@@ -910,25 +916,9 @@ describe('Stage 8 Extraction AoE, Farming, Apiary, Stables Breeding, Academy & C
       );
     expect(aridWellDaily).toBeGreaterThan(maxPop);
 
-    // 1-year food simulation (8x T5 Lv5 Crop Fields as Bread + 2x Port Smoked Fish + 3x Royal Orchard) exceeds maxPop * 336
-    const millet = CROPS.millet;
-    const effGrowth = Math.ceil(millet.growthDays / (1 + 4 * FARMING_BALANCE.cropGrowthLevelStep));
-    const harvestsPerYear = Math.floor(DAYS_PER_YEAR / effGrowth);
-    const cropHarv = resolveCropHarvest({
-      plot: {
-        cropId: 'millet',
-        plantedSlots: 512,
-        survivingSlots: 512,
-        grownDays: millet.growthDays,
-        matureDays: 0,
-        status: 'ready',
-        nutrients: { N: 100, P: 100, K: 100 },
-      },
-      unlockedTechs: ['steel_hoe', 'steel_sickle'],
-      buildingLevel: 5,
-    });
-    const netGrainYear = (cropHarv.harvestedQty - 512) * harvestsPerYear * BUILDINGS.crop_field.maxCount;
-    const breadFoodYear = netGrainYear * 2.25 * RESOURCES.bread.foodValue;
+    // 1-year daily food simulation (8x T5 Crop Fields + 3x Greenhouse + idle Fishing Boats) exceeds maxPop * 336
+    const dailyGrain = 512 * BUILDINGS.crop_field.maxCount;
+    const breadFoodYear = dailyGrain * DAYS_PER_YEAR * 2.25 * RESOURCES.bread.foodValue;
     const portFishDaily = maxBuildings
       .filter((b) => b.buildingId === 'port')
       .reduce(
@@ -937,6 +927,7 @@ describe('Stage 8 Extraction AoE, Farming, Apiary, Stables Breeding, Academy & C
           (getBuildingDailyProduction({
             building: p,
             tile: { isWater: false, buildable: true },
+            idleFishingBoats: 2,
           })[0]?.ratePerDay ?? 0),
         0,
       );
@@ -1167,5 +1158,88 @@ describe('Stage 8 Extraction AoE, Farming, Apiary, Stables Breeding, Academy & C
       ],
     };
     expect(() => pickStarterSpawnTile(onlyPois, 'only-pois')).toThrow();
+  });
+
+  it('Stage 9 mechanics: Rats, Greenhouse ±10°C, Port cap, Flux sinks, Local Barter ratio, Deep Stone gating & Combat gathering', () => {
+    const infested = advanceDailyRats({
+      rats: 20,
+      buildings: [{ buildingId: 'main', status: 'active', condition: 50 }],
+      inventory: { bread: 20 },
+      foodCarry: 0,
+    });
+    expect(infested.rats).toBeGreaterThan(20);
+    expect(infested.foodConsumed).toBeGreaterThan(0);
+    const recovering = advanceDailyRats({
+      rats: infested.rats,
+      buildings: [{ buildingId: 'main', status: 'active', condition: 100 }],
+      inventory: { bread: 20 },
+      foodCarry: 0,
+    });
+    expect(recovering.rats).toBeLessThan(infested.rats);
+
+    const planted = plantCropPlot({
+      plot: createEmptyCropPlot(),
+      cropId: 'grain',
+      count: 10,
+      availableSeedQty: 20,
+      buildingTier: 4,
+      buildingId: 'greenhouse',
+    });
+    const coldCheck = advanceCropFieldsAndOrchards({
+      buildings: [
+        { buildingId: 'warehouse', x: 9, y: 10, tier: 4, level: 1, status: 'active' },
+        { buildingId: 'greenhouse', x: 10, y: 10, tier: 4, level: 1, status: 'active' },
+      ],
+      tileDetails: { '10,10': { cropPlot: planted.plot } },
+      inventory: {},
+      ambientTempC: -6,
+      elapsedDays: 1,
+    });
+    expect(coldCheck.inventory.grain).toBe(10);
+
+    const portCapT3 = calculatePortVesselCap([{ buildingId: 'port', tier: 3, level: 1, status: 'active' }]);
+    const portCapT4 = calculatePortVesselCap([{ buildingId: 'port', tier: 4, level: 1, status: 'active' }]);
+    expect(portCapT3).toBe(6);
+    expect(portCapT4).toBe(12);
+    expect(
+      getActivePortVesselCount(
+        { fishing_boat: 3, transport_ship: 2, merchant_ship: 1 },
+        [{ kind: 'train_unit', unitId: 'fishing_boat', quantity: 2 }],
+      ),
+    ).toBe(8);
+
+    const ratio = calculateLocalBarterExchange({ giveId: 'stone_blocks', giveQty: 2, receiveId: 'sticks' });
+    expect(ratio.giveSize).toBeGreaterThan(ratio.receiveSize);
+    expect(ratio.receiveQty).toBeGreaterThan(2);
+
+    const testTile = {
+      isWater: false,
+      buildable: true,
+      ores: { copper: 0.5, gold: 0.4 },
+    };
+    const stoneReport = buildProspectionReport(
+      testTile,
+      { rockType: 'limestone', deepRockType: 'granite', topOres: ['copper'], deepOres: ['gold'] },
+      ['bone_pickaxe'],
+    );
+    expect(stoneReport.deepLayerUnlocked).toBe(false);
+    expect(stoneReport.ores.some((o) => o.oreId === 'copper')).toBe(true);
+    expect(stoneReport.ores.some((o) => o.oreId === 'gold')).toBe(false);
+
+    const ironReport = buildProspectionReport(
+      testTile,
+      { rockType: 'limestone', deepRockType: 'granite', topOres: ['copper'], deepOres: ['gold'] },
+      ['iron_pickaxe'],
+    );
+    expect(ironReport.deepLayerUnlocked).toBe(true);
+    expect(ironReport.ores.some((o) => o.oreId === 'gold')).toBe(true);
+
+    const waterOut = resolveTeamActionYield({
+      units: { swordsman: 2 },
+      action: 'collect_water',
+      tile: { isWater: true, waterType: 'river' },
+      rng: createPrng(42),
+    });
+    expect(waterOut.waterBowls).toBe(20);
   });
 });

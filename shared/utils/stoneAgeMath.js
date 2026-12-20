@@ -10,12 +10,13 @@ import {
   BUILDING_SCALING_BALANCE,
   CAPITAL_PROMOTION_BALANCE,
   CRAFT_LINES_BY_TIER,
+  RATS_BALANCE,
   SEASONS_GATHER_BALANCE,
   SPEED_BALANCE,
 } from '../config/gameBalance.js';
 import { MYTHIC_STEEL_SPECS, PANNABLE_ORE_IDS, RESOURCES } from '../config/resources.js';
 import { AGES, AGE_TIERS, STARTER_UNLOCKED_TECHS, TECHNOLOGIES } from '../config/technologies.js';
-import { UNITS } from '../config/units.js';
+import { TEAM_ELIGIBLE_UNIT_IDS, UNITS } from '../config/units.js';
 import {
   DAYS_PER_MONTH,
   DEFAULT_CONTINENT_SIZE,
@@ -529,6 +530,78 @@ export function applyDailySpoilage({
   }
 
   return { inventory: nextInventory, spoilageCarry: nextCarry, spoiled };
+}
+
+/**
+ * Advances daily rat infestation based on overall average active building condition.
+ * Below `RATS_BALANCE.conditionThreshold` (80%), rats grow and consume `1 food` per `10 rats/day`
+ * via FEFO before overnight spoilage; above 80%, rat count decays back down to `0`.
+ *
+ * @param {object} params
+ * @param {number} [params.rats=0]
+ * @param {Array<object>} [params.buildings=[]]
+ * @param {Record<string, number>} [params.inventory={}]
+ * @param {number} [params.foodCarry=0]
+ * @returns {{
+ *   rats: number,
+ *   avgCondition: number,
+ *   foodNeeded: number,
+ *   foodConsumed: number,
+ *   inventory: Record<string, number>,
+ *   foodCarry: number,
+ * }}
+ */
+export function advanceDailyRats({
+  rats = 0,
+  buildings = [],
+  inventory = {},
+  foodCarry = 0,
+} = {}) {
+  const active = (buildings ?? []).filter((b) => !b.status || b.status === 'active');
+  const avgCondition =
+    active.length > 0
+      ? active.reduce((sum, b) => sum + Math.max(0, Math.min(100, b.condition ?? 100)), 0) /
+        active.length
+      : 100;
+
+  let nextRats = Math.max(0, Math.floor(Number(rats) || 0));
+  if (avgCondition < RATS_BALANCE.conditionThreshold) {
+    const deficit = RATS_BALANCE.conditionThreshold - avgCondition;
+    const growth = Math.max(1, Math.ceil(deficit * RATS_BALANCE.growthPerDeficitPoint));
+    nextRats = Math.min(RATS_BALANCE.maxRats, nextRats + growth);
+  } else if (nextRats > 0) {
+    const decay = Math.max(
+      RATS_BALANCE.minCleanDecay,
+      Math.ceil(nextRats * RATS_BALANCE.decayRateWhenClean),
+    );
+    nextRats = Math.max(0, nextRats - decay);
+  }
+
+  const foodNeeded = Math.floor(nextRats / RATS_BALANCE.ratsPerFood);
+  if (foodNeeded <= 0) {
+    return {
+      rats: nextRats,
+      avgCondition,
+      foodNeeded: 0,
+      foodConsumed: 0,
+      inventory,
+      foodCarry,
+    };
+  }
+
+  const feed = consumeStoredFoodFEFO({
+    inventory,
+    foodCarry,
+    foodNeeded,
+  });
+  return {
+    rats: nextRats,
+    avgCondition,
+    foodNeeded,
+    foodConsumed: Math.max(0, foodNeeded - feed.foodDeficit),
+    inventory: feed.inventory,
+    foodCarry: feed.foodCarry,
+  };
 }
 
 /** 5-stage starvation & dehydration debuff progression table (Day 1..5+). */
@@ -2106,14 +2179,25 @@ export function resolveTeamActionYield({
   const gatherers = Math.max(0, Math.floor(units.gatherer ?? 0));
   const hunters = Math.max(0, Math.floor(units.hunter ?? 0));
   const waterCollectors = Math.max(0, Math.floor(units.water ?? 0));
+  const combatEscorts =
+    Math.max(0, Math.floor(units.spearman ?? 0)) +
+    Math.max(0, Math.floor(units.swordsman ?? 0)) +
+    Math.max(0, Math.floor(units.archer ?? 0)) +
+    Math.max(0, Math.floor(units.cavalry ?? 0)) +
+    Math.max(0, Math.floor(units.knight ?? 0));
+  const otherEligible = TEAM_ELIGIBLE_UNIT_IDS.reduce((sum, id) => {
+    if (id === 'gatherer' || id === 'hunter') return sum;
+    return sum + Math.max(0, Math.floor(units[id] ?? 0));
+  }, 0);
+  const totalAssignedUnits = gatherers + hunters + otherEligible;
   const terrain = classifyTerritoryTile(tile);
   const efficiencyMult = Math.max(0.2, 1 - efficiencyPenalty);
   const bowlsPerJar = Math.max(1, Math.round(WATER_BOWLS_PER_JAR * efficiencyMult));
 
   if (action === 'collect_water') {
-    const totalCollectors = waterCollectors > 0 ? waterCollectors : gatherers + hunters;
+    const totalCollectors = waterCollectors > 0 ? waterCollectors : totalAssignedUnits;
     if (totalCollectors < 1) {
-      throw new Error('Collect Water requires at least 1 Gatherer or Hunter.');
+      throw new Error('Collect Water requires at least 1 unit.');
     }
     if (terrain !== 'water') {
       throw new RangeError('Action "collect_water" can only target a water tile.');
@@ -2174,19 +2258,21 @@ export function resolveTeamActionYield({
   };
 
   if (action === 'team') {
-    if (gatherers + hunters + waterCollectors < 1) {
+    const totalUnits = totalAssignedUnits + waterCollectors;
+    if (totalUnits < 1) {
       throw new Error('Team action requires at least 1 assigned unit.');
     }
     if (waterCollectors > 0 && terrain !== 'water') {
       throw new RangeError('Water collection inside a team can only target a water tile.');
     }
-    if (gatherers > 0) runRolls('gatherer', 'gather', gatherers);
+    const gatherRolls = gatherers + otherEligible;
+    if (gatherRolls > 0) runRolls('gatherer', 'gather', gatherRolls);
     if (hunters > 0) runRolls('hunter', 'hunt', hunters);
     if (waterCollectors > 0) {
       waterBowls = waterCollectors * bowlsPerJar;
       rollsExecuted += waterCollectors;
     }
-    applyForestEncounter({ gatherer: gatherers, hunter: hunters });
+    applyForestEncounter({ ...units, gatherer: gatherers, hunter: hunters });
     return { terrain, items, waterBowls, rollsExecuted, emptyRolls, encounter };
   }
 
@@ -2195,15 +2281,19 @@ export function resolveTeamActionYield({
     throw new Error(`Unsupported team action "${action}".`);
   }
 
-  const actingCount = actingUnitId === 'gatherer' ? gatherers : hunters;
+  const actingCount =
+    actingUnitId === 'gatherer'
+      ? gatherers + combatEscorts + (units.prospector ?? 0) + (units.scout ?? 0)
+      : hunters + combatEscorts;
   if (actingCount < 1) {
-    throw new Error(`Action "${action}" requires at least 1 ${UNITS[actingUnitId].name}.`);
+    throw new Error(`Action "${action}" requires at least 1 ${UNITS[actingUnitId].name} or combat unit.`);
   }
 
   runRolls(actingUnitId, action, actingCount);
   applyForestEncounter({
-    gatherer: actingUnitId === 'gatherer' ? actingCount : 0,
-    hunter: actingUnitId === 'hunter' ? actingCount : 0,
+    ...units,
+    gatherer: actingUnitId === 'gatherer' ? gatherers : 0,
+    hunter: actingUnitId === 'hunter' ? hunters : 0,
   });
 
   return {

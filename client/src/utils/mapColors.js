@@ -117,6 +117,10 @@ export function getDevTileColor(tile, layer, contrast = {}) {
     return ROCK_COLOR_MAP[tile.rockType] ?? '#64748b';
   }
 
+  if (layer === 'deepRock') {
+    return ROCK_COLOR_MAP[tile.deepRockType ?? tile.rockType] ?? '#475569';
+  }
+
   if (tile.isWater) {
     return tile.waterType === 'lake' ? '#1d4ed8' : '#38bdf8';
   }
@@ -145,6 +149,7 @@ export function formatDevTileValue(tile, layer) {
   if (layer === 'temperature') return tile.temperature.toFixed(2);
   if (layer === 'moisture') return tile.moisture.toFixed(2);
   if (layer === 'rock') return (tile.rockType ?? '').slice(0, 3).toUpperCase();
+  if (layer === 'deepRock') return (tile.deepRockType ?? tile.rockType ?? '').slice(0, 3).toUpperCase();
   if (tile.isWater) return 'WTR';
   return (tile.biome ?? '').slice(0, 3).toUpperCase();
 }
@@ -168,6 +173,7 @@ export const BUILDING_COLORS = Object.freeze({
   well: { fill: '#0ea5e9', badge: 'WL' },
   farm: { fill: '#84cc16', badge: 'FM' },
   crop_field: { fill: '#65a30d', badge: 'CF' },
+  greenhouse: { fill: '#10b981', badge: 'GH' },
   animal_pen: { fill: '#ca8a04', badge: 'AP' },
   stables: { fill: '#92400e', badge: 'ST' },
   orchard: { fill: '#22c55e', badge: 'OR' },

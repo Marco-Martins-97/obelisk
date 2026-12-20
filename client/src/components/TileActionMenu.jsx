@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   BUILDINGS,
-  ORCHARD_TREES,
+  TEAM_ELIGIBLE_UNIT_IDS,
+  UNITS,
   calculateBuildingRepairCost,
   calculateLevelUpgradeCost,
   calculateRepairAllCost,
@@ -12,6 +13,7 @@ import {
   groupBuildingRecipesByOutput,
 } from '@obelisk/shared';
 import CostInline from './CostInline.jsx';
+import QuantitySelector from './QuantitySelector.jsx';
 import SpriteIcon from './SpriteIcon.jsx';
 import { formatRealHoursHMS } from '../utils/timeFormat.js';
 
@@ -28,6 +30,7 @@ const BUILDING_FILTER_GROUPS = Object.freeze({
   firepit: 'food',
   farm: 'food',
   crop_field: 'food',
+  greenhouse: 'food',
   animal_pen: 'food',
   orchard: 'food',
   apiary: 'food',
@@ -88,74 +91,41 @@ function UnitQuantityRow({
   onChange,
   onExecute,
   executeDisabled = false,
-  clearLabel,
-  decLabel,
-  incLabel,
-  allLabel,
 }) {
   return (
-    <div className="flex items-center justify-between gap-1 rounded border border-slate-800 bg-slate-950/75 px-2 py-1">
-      {onExecute ? (
-        <button
-          type="button"
-          role="menuitem"
-          disabled={executeDisabled}
-          onClick={onExecute}
-          className={`flex flex-1 items-center gap-1.5 truncate text-left font-semibold transition ${
-            executeDisabled
-              ? 'cursor-not-allowed text-slate-500'
-              : `${accentClass} hover:underline`
-          }`}
-        >
-          {icon && <SpriteIcon sheet="overlays" name={icon} size={14} />}
-          <span>{label}</span>
-        </button>
-      ) : (
-        <span className={`inline-flex items-center gap-1.5 truncate font-medium ${accentClass}`}>
-          {icon && <SpriteIcon sheet="overlays" name={icon} size={14} />}
-          <span>{label}</span>
-        </span>
-      )}
-
-      <div className="flex shrink-0 items-center gap-0.5 font-mono text-[10px]">
-        <button
-          type="button"
-          aria-label={clearLabel}
-          disabled={value <= min}
-          onClick={() => onChange(min)}
-          className="rounded border border-slate-700 px-1 py-0.5 text-slate-300 hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40"
-        >
-          0
-        </button>
-        <button
-          type="button"
-          aria-label={decLabel}
-          disabled={value <= min}
-          onClick={() => onChange(Math.max(min, value - 1))}
-          className="rounded border border-slate-700 px-1.5 py-0.5 text-slate-200 hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40"
-        >
-          -
-        </button>
-        <span className="w-4 text-center text-slate-100">{value}</span>
-        <button
-          type="button"
-          aria-label={incLabel}
-          disabled={value >= max}
-          onClick={() => onChange(Math.min(max, value + 1))}
-          className="rounded border border-slate-700 px-1.5 py-0.5 text-slate-200 hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40"
-        >
-          +
-        </button>
-        <button
-          type="button"
-          aria-label={allLabel}
-          disabled={value >= max}
-          onClick={() => onChange(max)}
-          className="rounded border border-slate-700 px-1 py-0.5 text-amber-300 hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40"
-        >
-          All
-        </button>
+    <div className="space-y-1 rounded border border-slate-800 bg-slate-950/75 px-2 py-1.5">
+      <div className="flex items-center justify-between gap-2">
+        {onExecute ? (
+          <button
+            type="button"
+            role="menuitem"
+            disabled={executeDisabled}
+            onClick={onExecute}
+            className={`flex flex-1 items-center gap-1.5 truncate text-left font-semibold transition ${
+              executeDisabled
+                ? 'cursor-not-allowed text-slate-500'
+                : `${accentClass} hover:underline`
+            }`}
+          >
+            {icon && <SpriteIcon sheet="overlays" name={icon} size={14} />}
+            <span>{label}</span>
+          </button>
+        ) : (
+          <span className={`inline-flex items-center gap-1.5 truncate font-medium ${accentClass}`}>
+            {icon && <SpriteIcon sheet="overlays" name={icon} size={14} />}
+            <span>{label}</span>
+          </span>
+        )}
       </div>
+      <QuantitySelector
+        label={label}
+        value={value}
+        min={min}
+        max={max}
+        onChange={onChange}
+        disabled={max <= min}
+        compact
+      />
     </div>
   );
 }
@@ -206,7 +176,7 @@ export default function TileActionMenu({
   onUpgradeBuildingTier,
   onDemolishBuilding,
   onQuickCraft,
-  onQuickHarvest,
+  onOpenStockpile = null,
 }) {
   const activeSpeed = speedFactor ?? villageState?.speedFactor ?? 6;
   const effPenalty = villageState?.efficiencyPenalty ?? 0;
@@ -231,15 +201,18 @@ export default function TileActionMenu({
     setConfirmDestroy(false);
   }
 
-  const [quickG, setQuickG] = useState(() => (freeUnits.gatherer > 0 ? 1 : 0));
-  const [quickH, setQuickH] = useState(() => (freeUnits.hunter > 0 ? 1 : 0));
-  const [quickW, setQuickW] = useState(() =>
-    freeUnits.gatherer + freeUnits.hunter > 0 ? 1 : 0,
+  const totalEligibleFree = TEAM_ELIGIBLE_UNIT_IDS.reduce(
+    (sum, uid) => sum + Math.max(0, freeUnits[uid] ?? 0),
+    0,
   );
+  const [quickG, setQuickG] = useState(() => (totalEligibleFree > 0 ? 1 : 0));
+  const [quickH, setQuickH] = useState(() => (totalEligibleFree > 0 ? 1 : 0));
+  const [quickW, setQuickW] = useState(() => (totalEligibleFree > 0 ? 1 : 0));
 
   const [teamG, setTeamG] = useState(() => (freeUnits.gatherer > 0 ? 1 : 0));
   const [teamH, setTeamH] = useState(() => (freeUnits.hunter > 0 ? 1 : 0));
   const [teamW, setTeamW] = useState(0);
+  const [teamExtras, setTeamExtras] = useState({});
 
   useEffect(() => {
     const handlePointerDown = (event) => {
@@ -307,18 +280,43 @@ export default function TileActionMenu({
   );
 
   const isWaterTile = Boolean(menuState.tile?.isWater);
-  const totalFreeWaterPool = freeUnits.gatherer + freeUnits.hunter;
+  const totalFreeWaterPool = totalEligibleFree;
+  const pickEligibleUnits = (totalNeeded, preferredOrder) => {
+    const out = {};
+    let rem = totalNeeded;
+    for (const uid of preferredOrder) {
+      if (rem <= 0) break;
+      const take = Math.min(freeUnits[uid] ?? 0, rem);
+      if (take > 0) {
+        out[uid] = take;
+        rem -= take;
+      }
+    }
+    return out;
+  };
+  const extraEligibleIds = TEAM_ELIGIBLE_UNIT_IDS.filter(
+    (uid) => uid !== 'gatherer' && uid !== 'hunter',
+  );
+  const safeTeamExtras = {};
+  let teamExtrasTotal = 0;
+  for (const uid of extraEligibleIds) {
+    const q = Math.max(0, Math.min(freeUnits[uid] ?? 0, teamExtras[uid] ?? 0));
+    if (q > 0) {
+      safeTeamExtras[uid] = q;
+      teamExtrasTotal += q;
+    }
+  }
 
-  const safeQuickG = Math.max(0, Math.min(freeUnits.gatherer, quickG));
-  const safeQuickH = Math.max(0, Math.min(freeUnits.hunter, quickH));
+  const safeQuickG = Math.max(0, Math.min(totalEligibleFree, quickG));
+  const safeQuickH = Math.max(0, Math.min(totalEligibleFree, quickH));
   const safeQuickW = Math.max(0, Math.min(totalFreeWaterPool, quickW));
 
-  const safeTeamG = Math.max(0, Math.min(freeUnits.gatherer, teamG));
-  const safeTeamH = Math.max(0, Math.min(freeUnits.hunter, teamH));
-  const maxTeamWater = Math.max(0, totalFreeWaterPool - safeTeamG - safeTeamH);
+  const safeTeamG = Math.max(0, Math.min(freeUnits.gatherer ?? 0, teamG));
+  const safeTeamH = Math.max(0, Math.min(freeUnits.hunter ?? 0, teamH));
+  const maxTeamWater = Math.max(0, totalFreeWaterPool - safeTeamG - safeTeamH - teamExtrasTotal);
   const safeTeamW = isWaterTile ? Math.max(0, Math.min(maxTeamWater, teamW)) : 0;
-  const totalTeam = safeTeamG + safeTeamH + safeTeamW;
-  const teamSpeed = safeTeamG > 0 || safeTeamW > 0 ? 5 : safeTeamH > 0 ? 6 : 0;
+  const totalTeam = safeTeamG + safeTeamH + teamExtrasTotal + safeTeamW;
+  const teamSpeed = safeTeamG > 0 || safeTeamW > 0 ? 5 : safeTeamH > 0 ? 6 : teamExtrasTotal > 0 ? 6 : 0;
 
   const mainBuilding = villageState?.buildings?.find((b) => b.buildingId === 'main') ?? null;
   const currentMainTier = mainBuilding?.tier ?? 1;
@@ -472,19 +470,6 @@ export default function TileActionMenu({
       ? (recipeGroupsForQuick[0] ?? null)
       : (recipeGroupsForQuick.find((g) => g.hasAnyCraftable) ?? null);
 
-    const detail = villageState?.tileDetails?.[`${buildingOnTile.x},${buildingOnTile.y}`];
-    const cropReady =
-      buildingOnTile.buildingId === 'crop_field' && detail?.cropPlot?.status === 'ready';
-    const orchardPlot = detail?.orchardPlot;
-    const orchardTree = orchardPlot
-      ? (ORCHARD_TREES[orchardPlot.treeId] ?? ORCHARD_TREES.apple_tree)
-      : null;
-    const orchardReady =
-      buildingOnTile.buildingId === 'orchard' &&
-      Boolean(orchardPlot) &&
-      orchardPlot.survivingSlots > 0 &&
-      orchardPlot.grownDays >= (orchardTree?.matureDays ?? 336);
-
     const demolishCheck =
       buildingOnTile.buildingId !== 'main'
         ? canDemolishBuilding({
@@ -572,23 +557,20 @@ export default function TileActionMenu({
           </button>
         )}
 
-        {(cropReady || orchardReady) && onQuickHarvest && (
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              onQuickHarvest({
-                x: buildingOnTile.x,
-                y: buildingOnTile.y,
-                isOrchard: orchardReady,
-              });
-              onClose();
-            }}
-            className="rounded border border-emerald-600/60 bg-emerald-950/60 px-2 py-1 text-left font-semibold text-emerald-200 hover:bg-emerald-900/70"
-          >
-            Quick Harvest
-          </button>
-        )}
+        {(buildingOnTile.buildingId === 'warehouse' || buildingOnTile.buildingId === 'granary') &&
+          onOpenStockpile && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                onOpenStockpile();
+                onClose();
+              }}
+              className="rounded border border-amber-500/70 bg-amber-950/60 px-2 py-1 text-left font-semibold text-amber-200 hover:bg-amber-900/70"
+            >
+              Open Stockpile
+            </button>
+          )}
 
         {craftableGroup && onQuickCraft && (
           <button
@@ -726,17 +708,16 @@ export default function TileActionMenu({
         accentClass="text-sky-300"
         value={safeQuickG}
         min={0}
-        max={freeUnits.gatherer}
+        max={totalEligibleFree}
         onChange={setQuickG}
         executeDisabled={safeQuickG < 1}
         onExecute={() => {
-          onDispatchAction('gather', { gatherer: safeQuickG, hunter: 0 });
+          onDispatchAction(
+            'gather',
+            pickEligibleUnits(safeQuickG, ['gatherer', ...extraEligibleIds, 'hunter']),
+          );
           onClose();
         }}
-        clearLabel="Clear quick gather count"
-        decLabel="Decrease quick gather count"
-        incLabel="Increase quick gather count"
-        allLabel="Select all gatherers"
       />
 
       <UnitQuantityRow
@@ -745,17 +726,16 @@ export default function TileActionMenu({
         accentClass="text-red-400"
         value={safeQuickH}
         min={0}
-        max={freeUnits.hunter}
+        max={totalEligibleFree}
         onChange={setQuickH}
         executeDisabled={safeQuickH < 1}
         onExecute={() => {
-          onDispatchAction('hunt', { gatherer: 0, hunter: safeQuickH });
+          onDispatchAction(
+            'hunt',
+            pickEligibleUnits(safeQuickH, ['hunter', ...extraEligibleIds, 'gatherer']),
+          );
           onClose();
         }}
-        clearLabel="Clear quick hunt count"
-        decLabel="Decrease quick hunt count"
-        incLabel="Increase quick hunt count"
-        allLabel="Select all hunters"
       />
 
       {isWaterTile && (
@@ -1007,29 +987,34 @@ export default function TileActionMenu({
       </div>
 
       <UnitQuantityRow
-        label={`Gather (${freeUnits.gatherer})`}
+        label={`Gather (${freeUnits.gatherer ?? 0})`}
         accentClass="text-sky-300"
         value={safeTeamG}
         min={0}
-        max={freeUnits.gatherer}
+        max={freeUnits.gatherer ?? 0}
         onChange={setTeamG}
-        clearLabel="Clear team gatherers"
-        decLabel="Decrease team gatherers"
-        incLabel="Increase team gatherers"
-        allLabel="Select all team gatherers"
       />
       <UnitQuantityRow
-        label={`Hunt (${freeUnits.hunter})`}
+        label={`Hunt (${freeUnits.hunter ?? 0})`}
         accentClass="text-red-400"
         value={safeTeamH}
         min={0}
-        max={freeUnits.hunter}
+        max={freeUnits.hunter ?? 0}
         onChange={setTeamH}
-        clearLabel="Clear team hunters"
-        decLabel="Decrease team hunters"
-        incLabel="Increase team hunters"
-        allLabel="Select all team hunters"
       />
+      {extraEligibleIds
+        .filter((uid) => (freeUnits[uid] ?? 0) > 0)
+        .map((uid) => (
+          <UnitQuantityRow
+            key={uid}
+            label={`${UNITS[uid]?.name ?? uid} (${freeUnits[uid] ?? 0})`}
+            accentClass="text-amber-200"
+            value={safeTeamExtras[uid] ?? 0}
+            min={0}
+            max={freeUnits[uid] ?? 0}
+            onChange={(nextVal) => setTeamExtras((p) => ({ ...p, [uid]: nextVal }))}
+          />
+        ))}
       {isWaterTile && (
         <UnitQuantityRow
           label={`Water (${maxTeamWater})`}
@@ -1038,10 +1023,6 @@ export default function TileActionMenu({
           min={0}
           max={maxTeamWater}
           onChange={setTeamW}
-          clearLabel="Clear team water haulers"
-          decLabel="Decrease team water haulers"
-          incLabel="Increase team water haulers"
-          allLabel="Select all team water haulers"
         />
       )}
 
@@ -1053,6 +1034,7 @@ export default function TileActionMenu({
             gatherer: safeTeamG,
             hunter: safeTeamH,
             water: safeTeamW,
+            ...safeTeamExtras,
           });
           onClose();
         }}

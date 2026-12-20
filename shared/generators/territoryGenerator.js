@@ -47,6 +47,7 @@ export function getWorldTileContext(continent, x, y) {
       temperature: t.temperature,
       moisture: t.moisture,
       rockType: t.rockType,
+      deepRockType: t.deepRockType ?? t.rockType,
       biome: t.biome,
       buildable: t.buildable,
       isObelisk: t.isObelisk,
@@ -204,7 +205,11 @@ export function generateTerritory(
   const rng = createPrng(hashCoords(tileSeed, 0, 0, 13));
 
   const rockInfo = ROCK_TYPES.find((r) => r.id === center.rockType) ?? ROCK_TYPES[0];
-  const availableOres = rockInfo.ores;
+  const deepRockInfo =
+    ROCK_TYPES.find((r) => r.id === (center.deepRockType ?? center.rockType)) ?? ROCK_TYPES[0];
+  const topOres = rockInfo.topOres ?? rockInfo.ores;
+  const deepOres = deepRockInfo.deepOres ?? [];
+  const availableOres = [...new Set([...topOres, ...deepOres])];
 
   // Build independent hotspot veins + noise sampler for each ore in this rock type.
   const oreConfigs = availableOres.map((oreId, idx) => {
@@ -489,7 +494,11 @@ export function generateTerritory(
   return {
     tileSeed,
     size,
+    continentMoisture: Math.max(0, Math.min(1, Number(center.moisture ?? 0.5))),
     rockType: rockInfo.id,
+    deepRockType: deepRockInfo.id,
+    topOres: [...topOres],
+    deepOres: [...deepOres],
     availableOres,
     biome: center.biome,
     waterCount,

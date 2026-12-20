@@ -5,7 +5,13 @@
  * instances rather than duplicating static metadata.
  */
 
-import { BUILDING_SCALING_BALANCE, FARM_AOE_TILES } from './gameBalance.js';
+import {
+  BUILDING_SCALING_BALANCE,
+  EXTRACTION_BALANCE,
+  FARM_AOE_TILES,
+  GREENHOUSE_BALANCE,
+  PORT_BALANCE,
+} from './gameBalance.js';
 
 /**
  * Normalizes a building template definition with strict default values.
@@ -137,6 +143,12 @@ export function createBuilding(config) {
     producesResource: config.producesResource ?? null,
     depositKey: config.depositKey ?? null,
     baseDepositAmount: config.baseDepositAmount ?? null,
+    vesselCapTierBases: config.vesselCapTierBases
+      ? Object.freeze({ ...config.vesselCapTierBases })
+      : null,
+    fishPerBoatTierBases: config.fishPerBoatTierBases
+      ? Object.freeze({ ...config.fishPerBoatTierBases })
+      : null,
     trainsUnits: Object.freeze([...(config.trainsUnits ?? [])]),
     craftsRecipes: Object.freeze([...(config.craftsRecipes ?? [])]),
     levelEffect: config.levelEffect ?? '',
@@ -232,6 +244,7 @@ export function getBuildingWorkersRequired(buildingId, tier, level = 1) {
     }
     if (
       def.workersFormulaKey === 'crop_field' ||
+      def.workersFormulaKey === 'greenhouse' ||
       def.workersFormulaKey === 'orchard' ||
       def.workersFormulaKey === 'apiary'
     ) {
@@ -452,6 +465,11 @@ export const BUILDINGS = Object.freeze({
       'bake_honey_bread',
       'smoke_meat',
       'smoke_fish',
+      'cook_hunters_stew',
+      'cook_hunters_stew_veg',
+      'bake_meat_pie',
+      'cook_seafood_platter',
+      'prepare_royal_banquet',
     ],
     levelEffect: 'T1 has maxLevel 1. From T2+, each level reduces food crafting duration by 10%.',
     tierEffect: 'Reduces food processing duration and unlocks drying/salting (T2), smoking/baking/oils (T3–T4), and gourmet rations (T5).',
@@ -656,7 +674,7 @@ export const BUILDINGS = Object.freeze({
       5: ['sticks', 'wood_logs', 'tree_bark', 'resin'],
     },
     depositKey: 'forest',
-    baseDepositAmount: 25000,
+    baseDepositAmount: EXTRACTION_BALANCE.depositCaps.forest,
     productionTierBases: { 2: 30, 3: 90, 4: 220, 5: 450, 6: 900 },
     cost: { sticks: 10, small_stones: 6, pelts: 2 },
     buildTimeHours: 1.5,
@@ -687,7 +705,7 @@ export const BUILDINGS = Object.freeze({
     aoeByTier: { 2: 1, 3: 5, 4: 9, 5: 13 },
     producesResource: 'multi_ore_proportional',
     depositKey: 'ore',
-    baseDepositAmount: 100000,
+    baseDepositAmount: EXTRACTION_BALANCE.depositCaps.ore,
     productionTierBases: { 2: 40, 3: 120, 4: 300, 5: 600, 6: 1200 },
     cost: { sticks: 12, small_stones: 8, pelts: 4 },
     buildTimeHours: 3.0,
@@ -724,7 +742,7 @@ export const BUILDINGS = Object.freeze({
       5: ['small_stones', 'stone_blocks', 'sand', 'gravel', 'gems'],
     },
     depositKey: 'stone',
-    baseDepositAmount: 50000,
+    baseDepositAmount: EXTRACTION_BALANCE.depositCaps.stone,
     productionTierBases: { 2: 25, 3: 75, 4: 180, 5: 360, 6: 720 },
     cost: { sticks: 10, small_stones: 8, pelts: 3 },
     buildTimeHours: 2.25,
@@ -755,7 +773,7 @@ export const BUILDINGS = Object.freeze({
     aoeByTier: { 2: 1, 3: 5, 4: 9, 5: 13 },
     producesResource: 'clay',
     depositKey: 'clay',
-    baseDepositAmount: 20000,
+    baseDepositAmount: EXTRACTION_BALANCE.depositCaps.clay,
     productionTierBases: { 2: 24, 3: 72, 4: 170, 5: 340, 6: 680 },
     cost: { sticks: 8, reeds: 4, straw: 4 },
     buildTimeHours: 1.5,
@@ -847,7 +865,7 @@ export const BUILDINGS = Object.freeze({
     slotsByTier: { 2: 64, 3: 128, 4: 256, 5: 512 },
     cost: { sticks: 6, straw: 6 },
     buildTimeHours: 1.0,
-    levelEffect: 'Each level reduces crop growth duration by 10% (Lv1: 1.0x -> Lv5: 0.60x).',
+    levelEffect: 'Each level boosts daily Crop Field output by +10% (Lv1: 1.0x -> Lv5: 1.4x).',
     tierEffect: 'Expands field grid size: 64 -> 128 -> 256 -> 512 slots.',
     tiers: {
       2: { name: 'Crop Plot (8×8)', maxLevel: 5, buildTimeHours: 1.0, cost: { sticks: 6, straw: 6 } },
@@ -855,7 +873,7 @@ export const BUILDINGS = Object.freeze({
       4: { name: 'Terraced Field (256)', maxLevel: 5, buildTimeHours: 4.0, cost: { stone_blocks: 24, planks: 16, mortar: 12 } },
       5: { name: 'Estate Field (512)', maxLevel: 5, buildTimeHours: 8.0, cost: { bricks: 64, planks: 48, mortar: 40 } },
     },
-    description: 'Inside Farmstead zone; all-year N/P/K crop cultivation (pauses at 0 nutrients; climate stress outside temp/moisture range).',
+    description: 'Inside Farmstead zone; plant any time for immediate daily auto-harvest (pauses outside temp/moisture range; 25% output at 0 N/P/K).',
   }),
 
   // 16. ANIMAL PEN
@@ -903,7 +921,7 @@ export const BUILDINGS = Object.freeze({
     slotsByTier: { 2: 9, 3: 25, 4: 49, 5: 81 },
     cost: { sticks: 8, straw: 4 },
     buildTimeHours: 1.0,
-    levelEffect: 'Each level boosts annual Orchard fruit yield by +10% (Lv1: 1.0x -> Lv5: 1.4x).',
+    levelEffect: 'Each level boosts daily Orchard fruit output by +10% (Lv1: 1.0x -> Lv5: 1.4x).',
     tierEffect: 'Expands tree slots: 9 -> 25 -> 49 -> 81.',
     tiers: {
       2: { name: 'Sapling Grove (9)', maxLevel: 5, buildTimeHours: 1.0, cost: { sticks: 8, straw: 4 } },
@@ -911,7 +929,33 @@ export const BUILDINGS = Object.freeze({
       4: { name: 'Grafted Orchard (49)', maxLevel: 5, buildTimeHours: 4.0, cost: { stone_blocks: 26, planks: 18, mortar: 14 } },
       5: { name: 'Royal Orchard (81)', maxLevel: 5, buildTimeHours: 8.0, cost: { bricks: 70, planks: 50, mortar: 40 } },
     },
-    description: 'Inside Farmstead zone; 9/25/49/81 tree slots for annual harvests across 5 climate tree species.',
+    description: 'Inside Farmstead zone; plant any time for immediate daily fruit output (pauses outside temp/moisture range).',
+  }),
+
+  // 17B. GREENHOUSE (Iron Age T4–T5 climate-controlled crop attachment)
+  greenhouse: createBuilding({
+    id: 'greenhouse',
+    name: 'Glasshouse (128)',
+    age: 'iron',
+    tier: 4,
+    maxTier: 5,
+    maxLevel: 5,
+    maxCount: GREENHOUSE_BALANCE.maxCount,
+    workersRequired: 1,
+    workersFormulaKey: 'greenhouse',
+    buildersRequired: 1,
+    requiredTechs: ['iron_hoe'],
+    placementRule: 'adjacent_to_farm',
+    slotsByTier: { 4: 128, 5: 256 },
+    cost: { glass: 16, planks: 36, mortar: 24, iron_ingot: 4 },
+    buildTimeHours: 6.0,
+    levelEffect: 'Each level boosts daily Greenhouse crop output by +10% (Lv1: 1.0x -> Lv5: 1.4x).',
+    tierEffect: 'Expands glasshouse plot size: 128 -> 256 slots.',
+    tiers: {
+      4: { name: 'Glasshouse (128)', maxLevel: 5, buildTimeHours: 6.0, cost: { glass: 16, planks: 36, mortar: 24, iron_ingot: 4 } },
+      5: { name: 'Steel Conservatory (256)', maxLevel: 5, buildTimeHours: 12.0, cost: { glass: 40, planks: 80, bricks: 64, mortar: 48, steel_ingot: 6 } },
+    },
+    description: 'Inside Farmstead zone; expands crop temperature tolerance by ±10°C and buffers moisture for year-round daily farming.',
   }),
 
   // 18. APIARY
@@ -1185,18 +1229,19 @@ export const BUILDINGS = Object.freeze({
     requiredTechs: ['bronze_saw'],
     placementRule: 'near_water',
     producesResource: 'fish',
-    productionTierBases: { 3: 30, 4: 120, 5: 350, 6: 700 },
+    vesselCapTierBases: PORT_BALANCE.vesselCapByTier,
+    fishPerBoatTierBases: PORT_BALANCE.fishPerBoatByTier,
     trainsUnits: ['fishing_boat', 'transport_ship', 'merchant_ship'],
     cost: { planks: 16, rope: 6, stone_blocks: 12, resin: 4, tar: 4 },
     buildTimeHours: 4.5,
-    levelEffect: 'Each level increases passive daily Fish catch and reduces ship construction time by 10%.',
-    tierEffect: 'Boosts Fish catch, speeds shipyards, and unlocks Merchant Ships (T4).',
+    levelEffect: 'Each level raises Fish/day per idle Fishing Boat and total Port vessel cap (all ships).',
+    tierEffect: 'Boosts vessel cap (6 -> 12 -> 20), Fish/day per idle Fishing Boat (10 -> 16 -> 24), and unlocks Merchant Ships (T4).',
     tiers: {
       3: { name: 'Wooden Dock', maxLevel: 3, buildTimeHours: 4.5, cost: { planks: 16, rope: 6, stone_blocks: 12, resin: 4, tar: 4 } },
       4: { name: 'Stone Harbor', maxLevel: 3, buildTimeHours: 9.0, cost: { planks: 44, stone_blocks: 48, mortar: 32, tar: 12 } },
       5: { name: 'Naval Shipyard', maxLevel: 3, buildTimeHours: 18.0, cost: { planks: 130, bricks: 140, mortar: 96, tar: 32, steel_ingot: 6 } },
     },
-    description: 'Near water; fishes continuously and builds Fishing Boats, Transport Ships & Merchant Ships.',
+    description: 'Near water; idle Fishing Boats catch Fish/day (Port produces 0 without boats). Enforces total vessel housing cap.',
   }),
 
   // 28. WINDMILL

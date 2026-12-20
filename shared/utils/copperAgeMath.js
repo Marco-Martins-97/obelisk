@@ -70,8 +70,6 @@ import {
   getTotalStablesBreedingSlots,
   plantCropPlot,
   plantOrchardPlot,
-  resolveCropHarvest,
-  resolveOrchardHarvest,
 } from './farmingAndBreedingMath.js';
 import {
   calculateMaxPopulation,
@@ -110,9 +108,7 @@ export {
   initializeTileDeposit,
   plantCropPlot,
   plantOrchardPlot,
-  resolveCropHarvest,
   resolveMinedOreResourceId,
-  resolveOrchardHarvest,
 };
 
 /**
@@ -503,6 +499,7 @@ export function validateBuildingPlacement({ buildingId, x, y, territory, buildin
     const attachmentCount = buildings.filter(
       (b) =>
         b.buildingId === 'crop_field' ||
+        b.buildingId === 'greenhouse' ||
         b.buildingId === 'animal_pen' ||
         b.buildingId === 'orchard' ||
         b.buildingId === 'apiary',
@@ -523,32 +520,50 @@ export function validateBuildingPlacement({ buildingId, x, y, territory, buildin
 /**
  * Analyzes a Territory tile's mineral layers and builds a Prospector survey report.
  *
+ * Analyzes a Territory tile's mineral layers and builds a Prospector survey report.
+ * Deep-layer ores (`coal`, `nickel`, `silver`, `gold`, `gems`) remain hidden until the player
+ * unlocks `iron_pickaxe` or `steel_pickaxe`.
+ *
  * @param {object} tile - Territory sub-tile with `ores` dictionary.
- * @param {string} [rockType='rock'] - Territory stone layer name.
+ * @param {string | object} [rockTypeOrTerritory='rock'] - Territory stone layer name or full Territory object.
+ * @param {string[] | Set<string>} [unlockedTechs=[]] - Player unlocked techs gating Deep Stone visibility.
  * @returns {{
  *   rockType: string,
+ *   deepRockType: string | null,
+ *   deepLayerUnlocked: boolean,
  *   forestDensity: number,
- *   ores: Array<{ oreId: string, name: string, density: number, sampleLabel: string, estimatedDeposit: number }>,
+ *   ores: Array<{ oreId: string, name: string, layer: 'top' | 'deep', density: number, sampleLabel: string, estimatedDeposit: number }>,
  * }} Prospection survey report.
  */
-export function buildProspectionReport(tile, rockType = 'rock') {
-  const oreEntries = Object.entries(tile?.ores ?? {}).map(([oreId, density]) => {
-    const cleanDensity = Math.max(0, Math.min(1, Number(density) || 0));
-    const sampleLabel = classifyOreDensitySample(cleanDensity);
-    const estimatedDeposit =
-      cleanDensity >= 0.05 ? Math.round(BUILDINGS.mine.baseDepositAmount * cleanDensity) : 0;
+export function buildProspectionReport(tile, rockTypeOrTerritory = 'rock', unlockedTechs = []) {
+  const isTerritoryObj = rockTypeOrTerritory && typeof rockTypeOrTerritory === 'object';
+  const rockType = isTerritoryObj ? (rockTypeOrTerritory.rockType ?? 'rock') : String(rockTypeOrTerritory ?? 'rock');
+  const rawDeepRock = isTerritoryObj ? (rockTypeOrTerritory.deepRockType ?? null) : null;
+  const techSet = unlockedTechs instanceof Set ? unlockedTechs : new Set(unlockedTechs ?? []);
+  const deepLayerUnlocked = techSet.has('iron_pickaxe') || techSet.has('steel_pickaxe');
 
-    return {
-      oreId,
-      name: ORES[oreId]?.name ?? oreId,
-      density: cleanDensity,
-      sampleLabel,
-      estimatedDeposit,
-    };
-  });
+  const oreEntries = Object.entries(tile?.ores ?? {})
+    .filter(([oreId]) => deepLayerUnlocked || ORES[oreId]?.layer !== 'deep')
+    .map(([oreId, density]) => {
+      const cleanDensity = Math.max(0, Math.min(1, Number(density) || 0));
+      const sampleLabel = classifyOreDensitySample(cleanDensity);
+      const estimatedDeposit =
+        cleanDensity >= 0.05 ? Math.round(BUILDINGS.mine.baseDepositAmount * cleanDensity) : 0;
+
+      return {
+        oreId,
+        name: ORES[oreId]?.name ?? oreId,
+        layer: ORES[oreId]?.layer ?? 'top',
+        density: cleanDensity,
+        sampleLabel,
+        estimatedDeposit,
+      };
+    });
 
   return {
     rockType,
+    deepRockType: deepLayerUnlocked ? rawDeepRock : null,
+    deepLayerUnlocked,
     forestDensity: Math.max(0, Math.min(1, Number(tile?.forestDensity) || 0)),
     ores: oreEntries,
   };
@@ -1076,6 +1091,7 @@ export function getVillageDailyProductionSummary({
   animals = {},
   ambientTempC = 15,
   climateModifiers = {},
+  idleFishingBoats = 0,
 }) {
   const map = new Map();
   const addEntry = (resourceId, name, ratePerDay, sourceLabel, remaining = null) => {
@@ -1098,6 +1114,19 @@ export function getVillageDailyProductionSummary({
   };
 
   const size = territory?.size ?? 25;
+  const activePorts = (buildings ?? []).filter(
+    (b) => b.buildingId === 'port' && (!b.status || b.status === 'active'),
+  );
+  const boatsTotal = Math.max(0, Math.floor(Number(idleFishingBoats) || 0));
+  const portBoatShare = new Map();
+  if (activePorts.length > 0 && boatsTotal > 0) {
+    const baseShare = Math.floor(boatsTotal / activePorts.length);
+    let rem = boatsTotal % activePorts.length;
+    for (const p of activePorts) {
+      portBoatShare.set(p.instanceId, baseShare + (rem > 0 ? 1 : 0));
+      if (rem > 0) rem -= 1;
+    }
+  }
   for (const building of buildings ?? []) {
     if (building.status && building.status !== 'active') continue;
     const def = BUILDINGS[building.buildingId];
@@ -1116,7 +1145,8 @@ export function getVillageDailyProductionSummary({
       continue;
     }
 
-    if (!def.productionTierBases || !tile) continue;
+    if (!def.productionTierBases && def.id !== 'port') continue;
+    if (!tile) continue;
     const streams = getBuildingDailyProduction({
       building,
       tile,
@@ -1127,6 +1157,7 @@ export function getVillageDailyProductionSummary({
       activeMythicSteel,
       efficiencyPenalty,
       climateModifiers,
+      idleFishingBoats: def.id === 'port' ? (portBoatShare.get(building.instanceId) ?? 0) : 0,
     });
     for (const s of streams) {
       const displayName = s.resourceId === 'water' ? 'Water (Well)' : (RESOURCES[s.resourceId]?.name ?? s.resourceId);
@@ -1575,6 +1606,32 @@ export function getUnitRefitRule({
             ? 'Insufficient resources for refit.'
             : null,
   };
+}
+
+/**
+ * Computes Sandbox Local Barter exchange quantities based on resource `sizeClass` bulk ratio
+ * (e.g. `1 large [5]` trades for `5 tiny [1]`, or `5 tiny [1]` trades for `1 large [5]`).
+ *
+ * @param {object} params
+ * @param {string} params.giveId
+ * @param {number} params.giveQty
+ * @param {string} params.receiveId
+ * @returns {{
+ *   giveSize: number,
+ *   receiveSize: number,
+ *   giveBulk: number,
+ *   receiveQty: number,
+ *   usedGiveQty: number,
+ * }}
+ */
+export function calculateLocalBarterExchange({ giveId, giveQty = 0, receiveId }) {
+  const safeGive = Math.max(0, Math.floor(Number(giveQty) || 0));
+  const giveSize = Math.max(1, Number(RESOURCES[giveId]?.sizeClass ?? 1));
+  const receiveSize = Math.max(1, Number(RESOURCES[receiveId]?.sizeClass ?? 1));
+  const giveBulk = safeGive * giveSize;
+  const receiveQty = Math.floor(giveBulk / receiveSize);
+  const usedGiveQty = receiveQty > 0 ? Math.ceil((receiveQty * receiveSize) / giveSize) : 0;
+  return { giveSize, receiveSize, giveBulk, receiveQty, usedGiveQty };
 }
 
 /**
