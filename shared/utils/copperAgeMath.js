@@ -1096,7 +1096,6 @@ const PREVIEW_METRIC_SPECS = [
   { key: 'aoeTiles', label: 'AoE Tiles', unit: '' },
   { key: 'millSlots', label: 'Auto Slots', unit: '' },
   { key: 'wallDefensePercent', label: 'Protection', unit: '%' },
-  { key: 'workers', label: 'Workers', unit: '' },
 ];
 
 function diffBuildingStatSnapshots(currentStats, targetStats, buildingId = '') {
@@ -1134,8 +1133,8 @@ function diffBuildingStatSnapshots(currentStats, targetStats, buildingId = '') {
  * @returns {{
  *   current: Record<string, number>,
  *   speedLabel: string,
- *   nextLevel: { targetLevel: number, metrics: Array<object>, summary: string } | null,
- *   nextTier: { targetTier: number, resetLevel: number, metrics: Array<object>, summary: string, unlocks: string[] } | null,
+ *   nextLevel: { targetLevel: number, metrics: Array<object>, summary: string, workerDelta: number } | null,
+ *   nextTier: { targetTier: number, resetLevel: number, metrics: Array<object>, summary: string, unlocks: string[], workerDelta: number } | null,
  * }} Upgrade preview summary.
  */
 export function getBuildingUpgradePreview({ building }) {
@@ -1156,6 +1155,7 @@ export function getBuildingUpgradePreview({ building }) {
     const nextStats = computeBuildingStatsSnapshot(def, currentTier, targetLevel);
     nextLevel = {
       targetLevel,
+      workerDelta: (nextStats.workers ?? 0) - (current.workers ?? 0),
       ...diffBuildingStatSnapshots(current, nextStats, def.id),
     };
   }
@@ -1169,6 +1169,7 @@ export function getBuildingUpgradePreview({ building }) {
     nextTier = {
       targetTier,
       resetLevel,
+      workerDelta: (nextStats.workers ?? 0) - (current.workers ?? 0),
       ...diffBuildingStatSnapshots(current, nextStats, def.id),
       unlocks: computeTierUnlocks(def, targetTier),
     };

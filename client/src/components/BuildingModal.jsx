@@ -1549,6 +1549,25 @@ export default function BuildingModal({
                       {tierResetRule.buildTimeHours > 0
                         ? ` · ${formatRealHoursHMS(tierResetRule.buildTimeHours, activeSpeed, effPenalty)}`
                         : ''}
+                      {(() => {
+                        const wDelta = upgradePreview?.nextTier?.workerDelta ?? 0;
+                        if (wDelta === 0) return null;
+                        const cannotCover = wDelta > 0 && !isTestMode && popUsed + wDelta > maxPop;
+                        return (
+                          <span
+                            className={
+                              wDelta < 0
+                                ? ' text-emerald-300'
+                                : cannotCover
+                                  ? ' text-rose-400'
+                                  : ' text-amber-300'
+                            }
+                          >
+                            {' '}
+                            · {wDelta > 0 ? `+${wDelta}` : wDelta} Worker Pop
+                          </span>
+                        );
+                      })()}
                     </div>
                     {!tierResetRule.allowed && (
                       <div className="text-[11px] text-rose-400">{tierResetRule.reason}</div>
@@ -1713,6 +1732,18 @@ export default function BuildingModal({
                             <>
                               Cost: <CostInline cost={tierUpRule.cost} inventory={state.inventory} />{' '}
                               · {formatRealHoursHMS(tierUpRule.buildTimeHours, activeSpeed, effPenalty)}
+                              {(upgradePreview?.nextTier?.workerDelta ?? 0) > 0 && (
+                                <span
+                                  className={
+                                    !isTestMode && popUsed + upgradePreview.nextTier.workerDelta > maxPop
+                                      ? ' text-rose-400'
+                                      : ' text-amber-300'
+                                  }
+                                >
+                                  {' '}
+                                  · +{upgradePreview.nextTier.workerDelta} Worker Pop
+                                </span>
+                              )}
                             </>
                           ) : (
                             tierUpRule.reason

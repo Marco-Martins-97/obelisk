@@ -218,6 +218,10 @@ describe('Stage 9 Fixes — Per-User Persistence, Wipe Seed, Balance & UI', () =
       building: { buildingId: 'mine', tier: 3, level: 1 },
     });
     expect(mineT3.nextTier.unlocks).toContain('Deep Stone Ores');
+    expect(mineT3.nextLevel.metrics.some((m) => m.key === 'workers')).toBe(false);
+    expect(mineT3.nextTier.metrics.some((m) => m.key === 'workers')).toBe(false);
+    expect(typeof mineT3.nextLevel.workerDelta).toBe('number');
+    expect(typeof mineT3.nextTier.workerDelta).toBe('number');
   });
 
   it('renders up to 3 stacked TechAchievementToasts with manual dismiss and 5s auto-dismiss', () => {

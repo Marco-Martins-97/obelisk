@@ -10,6 +10,7 @@ import {
   canDemolishBuilding,
   getBuildingTierConfig,
   getBuildingTierUpgradeRule,
+  getBuildingWorkersRequired,
   getUnitCarryCapacity,
   groupBuildingRecipesByOutput,
 } from '@obelisk/shared';
@@ -891,6 +892,18 @@ export default function TileActionMenu({
             </div>
             <div className="mt-1 text-slate-300">
               <CostInline cost={inspectedOption.building.cost} inventory={inventory} layout="chips" />
+              {(() => {
+                const reqWorkers = getBuildingWorkersRequired(
+                  inspectedOption.building.id,
+                  inspectedOption.building.selectedTier ?? 1,
+                  1,
+                );
+                return reqWorkers > 0 ? (
+                  <span className="mt-1 block font-mono text-[10px] text-amber-300">
+                    Pop Cost: {reqWorkers} Worker{reqWorkers === 1 ? '' : 's'}
+                  </span>
+                ) : null;
+              })()}
             </div>
             {inspectedOption.reason &&
               inspectedOption.reason !== 'Insufficient resources.' && (
