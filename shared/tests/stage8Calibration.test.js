@@ -692,7 +692,7 @@ describe('Stage 8 Extraction AoE, Farming, Apiary, Stables Breeding, Academy & C
     const territory = { size: 25, biome: 'temperate_forest', tiles };
     const camp = { instanceId: 'tc-d1', buildingId: 'timber_camp', x: 10, y: 10, tier: 4, level: 1, status: 'active' };
     const pen = { instanceId: 'pen-1', buildingId: 'animal_pen', x: 12, y: 12, tier: 2, level: 2, status: 'active' };
-    const unlocked = ['stone_hoe'];
+    const unlocked = ['copper_age'];
 
     let sawSapling = false;
     let sawPredatorLoot = false;

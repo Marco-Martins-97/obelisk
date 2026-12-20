@@ -40,7 +40,7 @@ export default function UnitCard({
   const gearMult = tier >= 5 ? 2.1 : tier >= 4 ? 1.65 : tier >= 3 ? 1.3 : tier >= 2 ? 1.15 : 1;
   const atk = Math.round((def.attack ?? 0) * gearMult + (mythicSpec?.attackBonus ?? 0));
   const defStat = Math.round((def.defense ?? 0) * gearMult + (mythicSpec?.defenseBonus ?? 0));
-  const speed = def.speedTilesPerHour ?? def.speed ?? 0;
+  const speed = def.speedKmPerHour ?? def.speedTilesPerHour ?? def.speed ?? 0;
   const carry = def.carryCapacity ?? 0;
   const gearLabel =
     def.weapon || def.armor
@@ -89,9 +89,9 @@ export default function UnitCard({
           <span className="text-slate-400">Def</span>
           <span className="text-right text-sky-300">{defStat}</span>
           <span className="text-slate-400">Speed</span>
-          <span className="text-right text-emerald-300">{speed}/h</span>
+          <span className="text-right text-emerald-300">{speed} km/h</span>
           <span className="text-slate-400">Carry</span>
-          <span className="text-right text-amber-200">{carry}</span>
+          <span className="text-right text-amber-200">{carry} bulk</span>
           <span className="text-slate-400">Pop</span>
           <span className="text-right text-slate-200">{def.popCost ?? 1}</span>
         </div>

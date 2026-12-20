@@ -2,7 +2,7 @@
 
 > **An asynchronous, browser-based MMORTS** combining *Tribal Wars*-style world exploration and marketplace trading with *TerraFirmaCraft*-inspired geological scarcity, prospecting, and seasonal survival.
 
-**Current Version:** `v0.9.0 (Stage 9 — Pre-Backend Overhaul)` *(Stages 0–9 Complete — Stone through Steel Age Vertical Slices, Organic Island Continent & 2-Layer Deep Stone, Daily Auto-Producing Farms + Greenhouse, Rats & Rich Meals, Port Fishing Boats & Vessel Cap, Reusable `<QuantitySelector />` & `<UnitCard />`, Username-Scoped Saves, 110 Unique Item Sprites & Synchronous Regional Trade)*  
+**Current Version:** `v0.9.0 (Stage 9 — Pre-Backend Overhaul + Fixes)` *(Stages 0–9 Complete — Stone through Steel Age Vertical Slices, Organic Island Continent & 2-Layer Deep Stone, Continuous Auto-Producing Farms + Greenhouse, Rats `<70%` / `5k`, Per-User/Per-Tile Saves & Shared Fog, Copper-Split Sequential Techs, 3×3 Radial Action Menu + Option T1 Auto-Role Teams, Option E1 Overlays, Stockpile Option S1 & Top/Left Controls Layout)*  
 **Platform Note:** Built for **Desktop web browsers** (left/right-click context menus, tile hover tooltips, and scroll-wheel map zoom); some interactions do not work on phones or small touch screens yet.  
 **Tech Stack:** React 19 · React Router 8 · Vite 8 · Tailwind CSS v4 · Pure ES6+ ESM Workspaces · Vitest · ESLint *(Backend Stage 10+: Node.js, Express, MongoDB, Socket.io, BullMQ)*
 

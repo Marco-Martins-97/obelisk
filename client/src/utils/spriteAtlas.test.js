@@ -542,5 +542,24 @@ describe('Sprite Atlases, PNG Integrity & Stackable Tile Overlays', () => {
         oreLeft: { native_copper: Math.round(totalOreMax * 0.5) },
       }),
     ).toBe('mine_tile_med');
+
+    // Option E1: extractor-specific AoE overlays show ONLY the selected extractor's layer
+    expect(resolveExcavationSpriteKey(oreLandTile, null, 'quarry')).toBe('quarry_tile_full');
+    expect(resolveExcavationSpriteKey(oreLandTile, null, 'clay_pit')).toBe('clay_tile_full');
+    expect(resolveExcavationSpriteKey(oreLandTile, null, 'mine')).toBe('mine_tile_full');
+    expect(
+      resolveExcavationSpriteKey(
+        oreLandTile,
+        { stoneLeft: Math.round(stoneMax * 0.2), clayLeft: clayMax },
+        'clay_pit',
+      ),
+    ).toBe('clay_tile_full');
+    expect(
+      resolveExcavationSpriteKey(
+        { buildable: true, isWater: false, forestDensity: 0.1, ores: {} },
+        null,
+        'mine',
+      ),
+    ).toBeNull();
   });
 });

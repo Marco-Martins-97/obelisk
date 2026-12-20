@@ -221,14 +221,6 @@ export default function BuildingModal({
           hasExistingCapital: Boolean(village?.hasExistingCapital),
         })
       : null;
-  const tierDownRule =
-    building?.buildingId === 'main' && building.tier > 1
-      ? getMainTierChangeRule({
-          currentMainTier: building.tier,
-          targetMainTier: building.tier - 1,
-          unlockedTechs: state.unlockedTechs,
-        })
-      : null;
 
   const isUpgrading = Boolean(activeBuildTask) && building?.status === 'active';
   const upgradePreview = building ? getBuildingUpgradePreview({ building }) : null;
@@ -268,12 +260,14 @@ export default function BuildingModal({
         })
       : null;
 
+  // Sequential tech visibility: only surface the next tech upgrade once all prerequisites complete.
   const pendingTechs = def
-    ? def.researchesTechs.filter(
-        (id) =>
-          !state.unlockedTechs.includes(id) &&
-          (AGE_TIERS[TECHNOLOGIES[id]?.age] ?? 1) <= activeTier,
-      )
+    ? def.researchesTechs.filter((id) => {
+        const t = TECHNOLOGIES[id];
+        if (!t || state.unlockedTechs.includes(id)) return false;
+        if ((AGE_TIERS[t.age] ?? 1) > activeTier) return false;
+        return (t.prerequisites ?? []).every((p) => state.unlockedTechs.includes(p));
+      })
     : [];
   const researchedTechs = def
     ? def.researchesTechs.filter(
@@ -539,8 +533,7 @@ export default function BuildingModal({
                           ([animalId, q]) => (state.animals?.[animalId] ?? 0) < q,
                         );
                         const hasAnimals = isTestMode || missingAnimals.length === 0;
-                        const prosOk =
-                          unitId !== 'prospector' || state.unlockedTechs.includes('bone_pickaxe');
+                        const prosOk = true;
                         const missingTechs = (u.requiredTechs ?? []).filter(
                           (t) => !state.unlockedTechs.includes(t),
                         );
@@ -929,6 +922,44 @@ export default function BuildingModal({
                             <div className="flex flex-wrap items-center gap-1.5 font-medium text-amber-200">
                               <SpriteIcon sheet="overlays" name={`tech_${techId}`} size={16} />
                               <span>{tech.name}</span>
+                              {(() => {
+                                const branchMatch = /^(copper|bronze|iron|steel)_(.+)$/.exec(techId);
+                                if (!branchMatch) return null;
+                                const suffix = branchMatch[2];
+                                const tiers = [
+                                  { id: `copper_${suffix}`, label: 'Cu' },
+                                  { id: `bronze_${suffix}`, label: 'Br' },
+                                  { id: `iron_${suffix}`, label: 'Ir' },
+                                  { id: `steel_${suffix}`, label: 'St' },
+                                ];
+                                if (!tiers.some((t) => TECHNOLOGIES[t.id])) return null;
+                                return (
+                                  <span
+                                    aria-label="Tool tier branch progress"
+                                    className="inline-flex items-center gap-0.5 rounded bg-slate-950/80 px-1 py-0.5 font-mono text-[9px]"
+                                  >
+                                    {tiers.map((t) => {
+                                      if (!TECHNOLOGIES[t.id]) return null;
+                                      const done = state.unlockedTechs.includes(t.id);
+                                      const current = t.id === techId;
+                                      return (
+                                        <span
+                                          key={t.id}
+                                          className={`rounded px-1 ${
+                                            done
+                                              ? 'bg-emerald-500/30 text-emerald-300'
+                                              : current
+                                                ? 'bg-amber-500/30 text-amber-200 ring-1 ring-amber-400/70'
+                                                : 'text-slate-600'
+                                          }`}
+                                        >
+                                          {t.label}
+                                        </span>
+                                      );
+                                    })}
+                                  </span>
+                                );
+                              })()}
                               {tech.unlocksRecipe && (
                                 <span className="rounded bg-sky-500/20 px-1.5 py-0.5 text-[10px] text-sky-300">
                                   → Craft
@@ -1597,22 +1628,6 @@ export default function BuildingModal({
                         }`}
                       >
                         Advance Age
-                      </button>
-                    </div>
-                  )}
-
-                  {tierDownRule?.allowed && (
-                    <div className="flex items-center justify-between border-t border-slate-800 pt-2">
-                      <div className="text-[11px] text-slate-400">
-                        Downgrade Main to Tier {building.tier - 1} (Free)
-                      </div>
-                      <button
-                        type="button"
-                        disabled={isAbandoned || isUpgrading}
-                        onClick={() => onChangeMainTier(building.tier - 1)}
-                        className="rounded border border-slate-700 px-2.5 py-1 text-slate-200 hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40"
-                      >
-                        Downgrade (Free)
                       </button>
                     </div>
                   )}

@@ -134,7 +134,7 @@ export default function CopperAgeBuildingPanels({
       nextLv === 1
         ? (nextWallTierCfg.buildTimeHours ?? wallDef.buildTimeHours)
         : calculateLevelUpgradeTimeHours('wall', nextTier, nextLv);
-    const hasSpear = state.unlockedTechs.includes('stone_spear');
+    const hasSpear = state.unlockedTechs.includes('copper_age');
     const isTestMode = Boolean(state.testMode);
     const canAfford =
       isTestMode || Object.entries(wallCost).every(([id, q]) => (state.inventory[id] ?? 0) >= q);

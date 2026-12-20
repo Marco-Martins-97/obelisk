@@ -242,25 +242,20 @@ describe('Stage 3B: Continent Full Page Toggle, Top-Right Sidebar & Team Action 
       vi.advanceTimersByTime(1000);
     });
 
-    // Right-clicking placed Main building (12, 12) opens the Building Quick Action Menu.
+    // Right-clicking placed Main building (12, 12) opens the 3x3 Radial Building Action Menu.
     fireEvent.contextMenu(territoryCanvas, { clientX: 336, clientY: 336 });
-    expect(screen.getByRole('menuitem', { name: /Open Chieftain’s Longhouse/i })).toBeInTheDocument();
+    expect(screen.getByLabelText('Radial building actions')).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: /^Open Chieftain’s Longhouse/i })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Close action menu' }));
 
-    // Right-click explored empty adjacent tile (14, 12) -> verify 0/All buttons, Build statuses & [Team >].
+    // Right-click explored empty adjacent tile (14, 12) -> verify 3x3 radial menu, Build statuses & Send Team.
     fireEvent.contextMenu(territoryCanvas, { clientX: 480, clientY: 336 });
     expect(screen.getByRole('menu', { name: 'Actions for tile (14, 12)' })).toBeInTheDocument();
-
-    const quickGatherBtn = screen.getByRole('menuitem', { name: 'Gather' });
-    const gatherGroup = quickGatherBtn.closest('div').parentElement;
-    expect(quickGatherBtn).toBeEnabled();
-    fireEvent.click(gatherGroup.querySelectorAll('button')[3]); // 0%
-    expect(quickGatherBtn).toBeDisabled();
-    fireEvent.click(gatherGroup.querySelectorAll('button')[7]); // 100%
-    expect(quickGatherBtn).toBeEnabled();
-
-    expect(screen.getByRole('menuitem', { name: 'Hunt' })).toBeInTheDocument();
-    expect(screen.getByRole('menuitem', { name: /Prospect Tile/i })).toBeDisabled();
+    expect(screen.getByLabelText('Radial tile actions')).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: 'Gather' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: 'Hunt' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: 'Collect Water' })).not.toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: /Prospect/i })).toBeDisabled();
 
     fireEvent.click(screen.getByRole('menuitem', { name: /Build/i }));
     const firepitBtn = screen.getByRole('button', { name: /^Firepit/i });
@@ -276,10 +271,12 @@ describe('Stage 3B: Continent Full Page Toggle, Top-Right Sidebar & Team Action 
     fireEvent.mouseEnter(houseBtn);
     expect(screen.getByText('0/4 Straw')).toHaveClass('text-rose-400');
 
-    // Open [Team >], click 100% on gatherers -> 2G + 1H, Send Team -> h:m:s + Traveling phase.
+    // Open [Team >], click 100% on Gatherers & Hunters -> 2G + 1H, Send Team -> h:m:s + Traveling phase.
     fireEvent.click(screen.getByRole('menuitem', { name: /Team/i }));
-    const gatherTeamGroup = screen.getByText('Gather (2)').closest('div').parentElement;
+    const gatherTeamGroup = screen.getByText(/Gatherer \(2\)/).closest('div').parentElement;
     fireEvent.click(Array.from(gatherTeamGroup.querySelectorAll('button')).find((b) => b.textContent === '100%'));
+    const hunterTeamGroup = screen.getByText(/Hunter \(1\)/).closest('div').parentElement;
+    fireEvent.click(Array.from(hunterTeamGroup.querySelectorAll('button')).find((b) => b.textContent === '100%'));
 
     fireEvent.click(screen.getByRole('button', { name: /Send Team \(3 units · 5 km\/h\)/i }));
     expect(screen.getByText('(14, 12)')).toBeInTheDocument();
@@ -1036,7 +1033,7 @@ describe('Stage 3B: Continent Full Page Toggle, Top-Right Sidebar & Team Action 
     );
 
     const quickTierBtn = screen.getByRole('menuitem', {
-      name: /Advance to Tier 2 \(Hearth & Drying Rack\)/i,
+      name: /Tier Up.*→ T2/i,
     });
     expect(quickTierBtn).toBeEnabled();
     fireEvent.click(quickTierBtn);
@@ -1129,7 +1126,7 @@ describe('Stage 3B: Continent Full Page Toggle, Top-Right Sidebar & Team Action 
     expect(onCancelTask).toHaveBeenCalledWith('craft-b1');
   });
 
-  it('opens Tier 5 Steel Age Main Hall without RangeError and supports free downgrade to Tier 4', () => {
+  it('opens Tier 5 Steel Age Main Hall without RangeError and hides Main tier downgrade', () => {
     const onChangeMainTier = vi.fn();
     const steelMain = {
       instanceId: 'main-0',
@@ -1173,9 +1170,7 @@ describe('Stage 3B: Continent Full Page Toggle, Top-Right Sidebar & Team Action 
 
     expect(screen.getByText(/Grand Citadel/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Promote to Capital' })).toBeInTheDocument();
-    const downgradeBtn = screen.getByRole('button', { name: 'Downgrade (Free)' });
-    fireEvent.click(downgradeBtn);
-    expect(onChangeMainTier).toHaveBeenCalledWith(4);
+    expect(screen.queryByRole('button', { name: /Downgrade/i })).not.toBeInTheDocument();
   });
 });
 
@@ -1711,7 +1706,7 @@ describe('Stage 7 Steel Age UI: Smithy Mythic Infusion, Barracks Mythic Refits, 
       />,
     );
 
-    expect(screen.getByText('+2 Atk +4 Def')).toBeInTheDocument();
+    expect(screen.getByText('+4 Atk +6 Def')).toBeInTheDocument();
   });
 
   it('supports Sandbox Test Mode (free & instant crafts/units/buildings) and keeps tile deposits when demolishing', () => {

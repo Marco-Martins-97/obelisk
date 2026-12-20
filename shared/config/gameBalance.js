@@ -171,12 +171,12 @@ export const PORT_BALANCE = Object.freeze({
 
 /** Rat infestation growth/decay & daily food consumption rules tied to overall village condition. */
 export const RATS_BALANCE = Object.freeze({
-  conditionThreshold: 80,
-  growthPerDeficitPoint: 0.5,
+  conditionThreshold: 70,
+  growthPerDeficitPoint: 2.5,
   decayRateWhenClean: 0.25,
   minCleanDecay: 5,
   ratsPerFood: 10,
-  maxRats: 500,
+  maxRats: 5000,
 });
 
 /** Greenhouse climate buffer parameters (Iron Age T4–T5 Farmstead attachment). */

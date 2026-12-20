@@ -28,6 +28,7 @@ export default function TopNavbar({
   onResetVillage,
 }) {
   const [guideOpen, setGuideOpen] = useState(false);
+  const [confirmReset, setConfirmReset] = useState(false);
 
   const navLinkClass = ({ isActive }) =>
     `inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-400 ${
@@ -119,13 +120,37 @@ export default function TopNavbar({
             </span>
           )}
 
-          <button
-            type="button"
-            onClick={onResetVillage}
-            className="rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1 text-slate-300 hover:border-rose-500/70 hover:text-rose-200"
-          >
-            Reset Save
-          </button>
+          {confirmReset ? (
+            <div className="inline-flex items-center gap-1.5" role="group" aria-label="Confirm seed reset">
+              <button
+                type="button"
+                title="Wipes all users, villages, colonies, and saves for this seed"
+                onClick={() => {
+                  setConfirmReset(false);
+                  onResetVillage();
+                }}
+                className="rounded-md border border-rose-500 bg-rose-600 px-2.5 py-1 font-semibold text-white hover:bg-rose-500"
+              >
+                Confirm Wipe
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmReset(false)}
+                className="rounded-md border border-slate-700 bg-slate-950 px-2 py-1 text-slate-300 hover:bg-slate-800"
+              >
+                Cancel
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              title="Wipes all users, villages, colonies, and saves for this seed"
+              onClick={() => setConfirmReset(true)}
+              className="rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1 text-slate-300 hover:border-rose-500/70 hover:text-rose-200"
+            >
+              Reset Save
+            </button>
+          )}
         </div>
       </div>
 

@@ -10,6 +10,7 @@ import {
   TECHNOLOGIES,
   UNITS,
   canCancelTask,
+  getAmbientTemperatureCelsius,
   getBuildingTierConfig,
   getTaskCancelInfo,
   getTaskPhase,
@@ -110,6 +111,8 @@ function useNativeDialogSync(dialogRef, isOpen, onClose) {
 export function VillageHeaderBar({
   village,
   spawnTile,
+  selectedTile = null,
+  territory = null,
   ownedTerritories = [],
   onSelectTerritory = null,
   onOpenBuilding,
@@ -153,6 +156,32 @@ export function VillageHeaderBar({
       : avgCondition >= 25
         ? 'border-amber-600/80 bg-amber-950/70 text-amber-200'
         : 'border-rose-600/80 bg-rose-950/80 text-rose-200';
+  const meanAmbientTempC =
+    getAmbientTemperatureCelsius(selectedTile?.temperature ?? spawnTile?.temperature ?? 0.5, {
+      season: village.calendar?.season,
+    }) + (village.climateModifiers?.tempOffsetC ?? 0);
+  const dailyProdForFood = getVillageDailyProductionSummary({
+    buildings: state.buildings,
+    territory,
+    tileDetails: state.tileDetails,
+    unlockedTechs: state.unlockedTechs,
+    activeMythicSteel: state.activeMythicSteel ?? null,
+    efficiencyPenalty: state.efficiencyPenalty ?? 0,
+    animals: state.animals,
+    ambientTempC: meanAmbientTempC,
+    climateModifiers: village.climateModifiers ?? {},
+    idleFishingBoats: village.idleFishingBoats ?? 0,
+  });
+  const dailyFoodProduced = dailyProdForFood.reduce((sum, entry) => {
+    const res = RESOURCES[entry.resourceId];
+    if (res?.category !== 'food') return sum;
+    return sum + entry.ratePerDay * (res.foodValue ?? 1);
+  }, 0);
+  const dailyPopFoodNeed = popUsed;
+  const dailyRatFoodLoss = Math.floor((state.rats ?? 0) / RATS_BALANCE.ratsPerFood);
+  const netDailyFood = Math.round((dailyFoodProduced - dailyPopFoodNeed - dailyRatFoodLoss) * 10) / 10;
+  const netFoodLabel = `${netDailyFood >= 0 ? '+' : ''}${netDailyFood}/d`;
+  const netFoodTitle = `Produced: +${Math.round(dailyFoodProduced * 10) / 10}/d · Pop: -${dailyPopFoodNeed}/d · Rats: -${dailyRatFoodLoss}/d`;
 
   return (
     <section
@@ -291,11 +320,22 @@ export function VillageHeaderBar({
               {storageUsed}/{storageCapacity}
             </strong>
           </span>
-          <span className="text-slate-200">
+          <span className="inline-flex items-center gap-1 text-slate-200">
             Food:{' '}
             <strong className={getReserveLowColorClass(storedFood, popUsed, 'text-emerald-300')}>
               {formattedFood}
             </strong>
+            <span
+              aria-label="Net daily food balance"
+              title={netFoodTitle}
+              className={`rounded px-1 py-0.5 text-[10px] font-semibold ${
+                netDailyFood >= 0
+                  ? 'bg-emerald-500/15 text-emerald-300'
+                  : 'bg-rose-500/20 text-rose-300'
+              }`}
+            >
+              {netFoodLabel}
+            </span>
           </span>
           <span className="inline-flex items-center gap-1 text-slate-200">
             <SpriteIcon sheet="items" name="water" size={14} />
@@ -359,9 +399,13 @@ export function VillageHeaderBar({
  * @param {object | null} [props.territory]
  * @returns {import('react').JSX.Element}
  */
-export function VillageSidebarPanels({ village, territory = null }) {
+export function VillageSidebarPanels({ village, territory = null, selectedTile = null }) {
   const { state, freeUnits, effectiveSpeedFactor } = village;
   const activeSpeed = effectiveSpeedFactor ?? state.speedFactor ?? 6;
+  const meanAmbientTempC =
+    getAmbientTemperatureCelsius(selectedTile?.temperature ?? 0.5, {
+      season: village.calendar?.season,
+    }) + (village.climateModifiers?.tempOffsetC ?? 0);
 
   const dailyProduction = getVillageDailyProductionSummary({
     buildings: state.buildings,
@@ -371,6 +415,8 @@ export function VillageSidebarPanels({ village, territory = null }) {
     activeMythicSteel: state.activeMythicSteel ?? null,
     efficiencyPenalty: state.efficiencyPenalty ?? 0,
     animals: state.animals,
+    ambientTempC: meanAmbientTempC,
+    climateModifiers: village.climateModifiers ?? {},
     idleFishingBoats: village.idleFishingBoats ?? 0,
   });
 
@@ -719,12 +765,14 @@ export function StockpileModal({
   const titleId = useId();
   const [activeCategory, setActiveCategory] = useState('all');
   const [sortBy, setSortBy] = useState('name_asc');
+  const [hoveredItemId, setHoveredItemId] = useState(null);
   const [contextItemId, setContextItemId] = useState(null);
   const [selectedQty, setSelectedQty] = useState(1);
   const [showColonyPicker, setShowColonyPicker] = useState(false);
 
   const handleClose = () => {
     setActiveCategory('all');
+    setHoveredItemId(null);
     setContextItemId(null);
     setShowColonyPicker(false);
     onClose();
@@ -866,7 +914,64 @@ export function StockpileModal({
             </label>
           </div>
 
-          <div className="mt-3 max-h-96 overflow-y-auto pr-1 pt-1">
+          {/* Option S1: Fixed-height Pinned Item Details Bar directly above card grid */}
+          {(() => {
+            const inspectedId = hoveredItemId ?? contextItemId ?? filteredItems[0]?.[0] ?? null;
+            const inspectedQty = inspectedId ? (state.inventory?.[inspectedId] ?? 0) : 0;
+            const inspectedRes = inspectedId ? RESOURCES[inspectedId] : null;
+            const iSize = inspectedRes?.sizeClass ?? 1;
+            const iBulk = inspectedQty * iSize;
+            const iSpoilPct = inspectedRes?.spoilageRate
+              ? Math.round(inspectedRes.spoilageRate * 100)
+              : 0;
+            return (
+              <div
+                aria-label="Pinned item details"
+                className="mt-3 flex h-[72px] items-center gap-3 rounded-lg border border-slate-700/80 bg-slate-950/90 px-3 py-2 text-xs"
+              >
+                {inspectedId && inspectedQty > 0 ? (
+                  <>
+                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md border border-slate-700 bg-slate-900">
+                      <SpriteIcon sheet="items" name={inspectedId} size={32} />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="truncate font-semibold text-amber-300">
+                          {inspectedRes?.name ?? inspectedId}
+                        </span>
+                        <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
+                          {inspectedRes?.category ?? 'material'}
+                        </span>
+                        <span className="font-mono text-[11px] font-bold text-emerald-300">
+                          ×{inspectedQty.toLocaleString()}
+                        </span>
+                      </div>
+                      <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 font-mono text-[10px] text-slate-300">
+                        <span>
+                          Size: <strong className="text-slate-100">{iSize}</strong> (Bulk:{' '}
+                          <strong className="text-slate-100">{iBulk.toLocaleString()}</strong>)
+                        </span>
+                        {inspectedRes?.foodValue > 0 && (
+                          <span className="text-emerald-300">
+                            Nutrition: {inspectedRes.foodValue} food
+                          </span>
+                        )}
+                        {iSpoilPct > 0 && (
+                          <span className="text-rose-300">Spoils: {iSpoilPct}%/d</span>
+                        )}
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <p className="text-[11px] text-slate-500">
+                    Hover or select any stockpile card to inspect size, bulk, nutrition, and spoilage.
+                  </p>
+                )}
+              </div>
+            );
+          })()}
+
+          <div className="mt-2.5 max-h-[42vh] overflow-x-hidden overflow-y-auto pr-1">
             {inventoryItems.length === 0 ? (
               <p className="text-xs text-slate-500">Storage empty.</p>
             ) : filteredItems.length === 0 ? (
@@ -876,15 +981,15 @@ export function StockpileModal({
                 {filteredItems.map(([id, qty]) => {
                   const res = RESOURCES[id];
                   const isSelected = contextItemId === id;
-                  const sizeClass = res?.sizeClass ?? 1;
-                  const totalBulk = qty * sizeClass;
-                  const spoilPct = res?.spoilageRate ? Math.round(res.spoilageRate * 100) : 0;
 
                   return (
                     <button
                       key={id}
                       type="button"
                       aria-label={`${res?.name ?? id} item card`}
+                      onMouseEnter={() => setHoveredItemId(id)}
+                      onMouseLeave={() => setHoveredItemId(null)}
+                      onFocus={() => setHoveredItemId(id)}
                       onClick={() => {
                         if (isSelected) {
                           setContextItemId(null);
@@ -897,7 +1002,7 @@ export function StockpileModal({
                         e.preventDefault();
                         selectItem(id, qty);
                       }}
-                      className={`group relative flex flex-col items-center gap-1 rounded-lg border p-2.5 text-center transition hover:z-30 focus-visible:z-30 ${
+                      className={`flex flex-col items-center gap-1 rounded-lg border p-2.5 text-center transition ${
                         isSelected
                           ? 'border-amber-400 bg-amber-500/15'
                           : 'border-slate-800 bg-slate-950/80 hover:border-slate-600'
@@ -914,29 +1019,6 @@ export function StockpileModal({
                       </span>
                       <span className="font-mono text-xs font-bold text-emerald-300">
                         {qty.toLocaleString()}
-                      </span>
-
-                      <span
-                        role="tooltip"
-                        className="pointer-events-none invisible absolute bottom-full left-1/2 z-40 mb-1.5 w-44 -translate-x-1/2 rounded-lg border border-slate-700 bg-slate-950/95 p-2 text-left font-mono text-[10px] text-slate-200 opacity-0 shadow-xl backdrop-blur-sm transition-opacity group-hover:visible group-hover:opacity-100 group-focus-visible:visible group-focus-visible:opacity-100"
-                      >
-                        <span className="block border-b border-slate-800 pb-0.5 font-sans text-[11px] font-semibold text-amber-300">
-                          {res?.name ?? id}
-                        </span>
-                        <span className="mt-1 block text-slate-300">
-                          Cat: {res?.category ?? 'material'}
-                        </span>
-                        <span className="block text-slate-300">
-                          Size: {sizeClass} (Bulk: {totalBulk.toLocaleString()})
-                        </span>
-                        {res?.foodValue > 0 && (
-                          <span className="block text-emerald-300">
-                            Nutrition: {res.foodValue} food
-                          </span>
-                        )}
-                        {spoilPct > 0 && (
-                          <span className="block text-rose-300">Spoils: {spoilPct}% / day</span>
-                        )}
                       </span>
                     </button>
                   );

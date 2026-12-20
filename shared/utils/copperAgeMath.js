@@ -54,6 +54,7 @@ import {
   ANIMAL_PEN_SPECIES,
   FERTILIZER_TO_NUTRIENT,
   STABLES_SPECIES,
+  advanceContinuousFarming,
   advanceCropFieldsAndOrchards,
   advanceDailyApiaries,
   advanceDailyBreedingJobs,
@@ -66,6 +67,7 @@ import {
   createEmptyOrchardPlot,
   fertilizeCropPlot,
   getAnimalHousingStatus,
+  getFarmingDailyProductionStreams,
   getLockedBreedingParents,
   getTotalStablesBreedingSlots,
   plantCropPlot,
@@ -86,6 +88,7 @@ export {
   ANIMAL_PEN_SPECIES,
   FERTILIZER_TO_NUTRIENT,
   STABLES_SPECIES,
+  advanceContinuousFarming,
   advanceContinuousProduction,
   advanceCropFieldsAndOrchards,
   advanceDailyApiaries,
@@ -101,6 +104,7 @@ export {
   getAnimalHousingStatus,
   getBuildingDailyProduction,
   getExtractionAoeTiles,
+  getFarmingDailyProductionStreams,
   getLockedBreedingParents,
   getTileRemainingResources,
   getTotalStablesBreedingSlots,
@@ -592,9 +596,7 @@ export function rollWildAnimalCapture({ unlockedTechs = [], eligibleSpecies = nu
         ? 0.45
         : unlocked.has('copper_spear')
           ? 0.35
-          : unlocked.has('stone_spear')
-            ? 0.25
-            : 0;
+          : 0;
   if (captureChance <= 0 || typeof rng !== 'function' || rng() >= captureChance) {
     return { captured: false, animalId: null };
   }
@@ -625,7 +627,7 @@ export function rollWildAnimalCapture({ unlockedTechs = [], eligibleSpecies = nu
  */
 export function rollQueenBeeCapture({ unlockedTechs = [], rng }) {
   const unlocked = new Set(unlockedTechs);
-  if (!unlocked.has('stone_hoe') || typeof rng !== 'function') return false;
+  if (!unlocked.has('copper_age') || typeof rng !== 'function') return false;
   return rng() < FARMING_BALANCE.queenBeeCaptureChance;
 }
 
@@ -1127,23 +1129,26 @@ export function getVillageDailyProductionSummary({
       if (rem > 0) rem -= 1;
     }
   }
+  const farmingStreams = getFarmingDailyProductionStreams({
+    buildings,
+    territory,
+    tileDetails,
+    ambientTempC,
+    moistureOffset: climateModifiers?.moistureOffset ?? 0,
+    cropGrowthMult: climateModifiers?.cropGrowthMult ?? 1,
+  });
+  for (const fs of farmingStreams) {
+    if (fs.ratePerDay > 0) {
+      addEntry(fs.resourceId, fs.name, fs.ratePerDay, fs.buildingName);
+    }
+  }
+
   for (const building of buildings ?? []) {
     if (building.status && building.status !== 'active') continue;
     const def = BUILDINGS[building.buildingId];
     if (!def) continue;
     const tile = territory?.tiles?.[building.y * size + building.x];
     const detail = tileDetails?.[`${building.x},${building.y}`] ?? {};
-
-    if (def.buildingId === 'apiary' || def.id === 'apiary') {
-      if (ambientTempC >= FARMING_BALANCE.apiaryMinTempC) {
-        const activeHives = Math.max(0, Math.floor(detail.apiaryHives ?? 0));
-        if (activeHives > 0) {
-          const lvMult = 1 + Math.max(0, (building.level ?? 1) - 1) * FARMING_BALANCE.apiaryYieldLevelStep;
-          addEntry('honeycomb', RESOURCES.honeycomb?.name ?? 'Honeycomb', activeHives * lvMult, def.name);
-        }
-      }
-      continue;
-    }
 
     if (!def.productionTierBases && def.id !== 'port') continue;
     if (!tile) continue;

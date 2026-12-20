@@ -277,7 +277,11 @@ export default function TerritoryCanvas({
           }
 
           if (!building && excavationOverlayKeys?.has(`${x},${y}`)) {
-            const excavationKey = resolveExcavationSpriteKey(subTile, tileDetail);
+            const excavationKey = resolveExcavationSpriteKey(
+              subTile,
+              tileDetail,
+              activeAoe?.buildingId ?? null,
+            );
             if (excavationKey) {
               drawAtlasSprite(ctx, 'terrain', excavationKey, dx, dy, w, h);
             }

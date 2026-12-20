@@ -29,9 +29,8 @@ import {
   TEAM_ELIGIBLE_UNIT_IDS,
   TECHNOLOGIES,
   UNITS,
+  advanceContinuousFarming,
   advanceContinuousProduction,
-  advanceCropFieldsAndOrchards,
-  advanceDailyApiaries,
   advanceDailyBreedingJobs,
   advanceDailyBuildingDegradation,
   advanceDailyLivestock,
@@ -597,12 +596,20 @@ export function createInitialVillageState({
   ownerUsername = 'User',
   globalUnlockedTechs = null,
   globalUnlockedBlueprints = null,
+  globalContinentFogIndices = null,
   startAsCopperColony = false,
 }) {
   const center = Math.floor(territorySize / 2);
   const territoryFog = createInitialTerritoryFog(territorySize);
   const continentFog = new Uint8Array(continentSize * continentSize);
   continentFog[spawnTile.y * continentSize + spawnTile.x] = 1;
+  if (Array.isArray(globalContinentFogIndices)) {
+    for (const idx of globalContinentFogIndices) {
+      if (Number.isInteger(idx) && idx >= 0 && idx < continentFog.length) {
+        continentFog[idx] = 1;
+      }
+    }
+  }
   const mergedTechs = [...new Set([...STARTER_UNLOCKED_TECHS, ...(globalUnlockedTechs ?? [])])];
   const mergedBlueprints = [...new Set([...(globalUnlockedBlueprints ?? [])])];
   const mainTier = startAsCopperColony ? COLONY_STARTER_POOLS.mainTier : STARTER_VILLAGE_POOLS.mainTier;
@@ -1263,12 +1270,10 @@ function advanceVillageSimulation(
       });
 
       const committed = task.units ?? { [task.unitId]: 1 };
-      const teamLabel =
-        (committed.gatherer ?? 0) > 0 && (committed.hunter ?? 0) > 0
-          ? `${committed.gatherer}G + ${committed.hunter}H`
-          : (committed.hunter ?? 0) > 0
-            ? `${committed.hunter} Hunter(s)`
-            : `${committed.gatherer ?? 1} Gatherer(s)`;
+      const teamLabel = Object.entries(committed)
+        .filter(([, q]) => q > 0)
+        .map(([id, q]) => `${q} ${UNITS[id]?.name ?? id}`)
+        .join(', ');
 
       const logParts = [];
       if (outcome.waterBowls > 0) {
@@ -1445,6 +1450,25 @@ function advanceVillageSimulation(
     tileDetails = prod.tileDetails;
     productionCarry = prod.productionCarry;
 
+    const meanAmbientTempC =
+      getAmbientTemperatureCelsius(spawnTile.temperature ?? 0.5, { season: currentCal.season }) +
+      (currentClimate.tempOffsetC ?? 0);
+    const farmProd = advanceContinuousFarming({
+      buildings,
+      territory,
+      tileDetails,
+      inventory,
+      productionCarry,
+      ambientTempC: meanAmbientTempC,
+      moistureOffset: currentClimate.moistureOffset ?? 0,
+      cropGrowthMult: currentClimate.cropGrowthMult ?? 1,
+      dailyPotassiumBonus: currentClimate.dailyPotassiumBonus ?? 0,
+      deltaVirtualMs,
+    });
+    inventory = farmProd.inventory;
+    tileDetails = farmProd.tileDetails;
+    productionCarry = farmProd.productionCarry;
+
     const millRes = advanceMillAutoCrafting({
       buildings,
       territory,
@@ -1495,38 +1519,6 @@ function advanceVillageSimulation(
         continentSize: prev.continentSize,
         forcedEvents: activeForcedClimateEvents,
       });
-      const ambientTempC =
-        getAmbientTemperatureCelsius(spawnTile.temperature ?? 0.5, dayCal) +
-        (dayClimate.tempOffsetC ?? 0);
-      const cropTick = advanceCropFieldsAndOrchards({
-        buildings,
-        territory,
-        tileDetails,
-        inventory,
-        ambientTempC,
-        moistureOffset: dayClimate.moistureOffset ?? 0,
-        cropGrowthMult: dayClimate.cropGrowthMult ?? 1,
-        dailyPotassiumBonus: dayClimate.dailyPotassiumBonus ?? 0,
-        elapsedDays: 1,
-      });
-      tileDetails = cropTick.tileDetails;
-      inventory = cropTick.inventory;
-
-      const apiaryTick = advanceDailyApiaries({
-        buildings,
-        tileDetails,
-        ambientTempC,
-        elapsedDays: 1,
-      });
-      tileDetails = apiaryTick.tileDetails;
-      if (apiaryTick.honeycombProduced > 0) {
-        const maxStorage = calculateStorageCapacity(buildings, inventory).totalCapacity;
-        inventory = addItemsWithinCapacity(
-          inventory,
-          { honeycomb: apiaryTick.honeycombProduced },
-          maxStorage,
-        ).inventory;
-      }
 
       // Auto-unpack Water Barrels in emergencies before livestock/villager water consumption runs dry
       const popUsedBeforeFeed = calculatePopUsed({ units, buildings, tasks: nextTasks });
@@ -1790,8 +1782,22 @@ function loadSavedOrFreshState(storageKey, worldParams) {
         Array.isArray(parsed.territoryFog) &&
         parsed.territoryFog.length === worldParams.territorySize * worldParams.territorySize
       ) {
+        const expectedFogLen = worldParams.continentSize * worldParams.continentSize;
+        const mergedContinentFog =
+          Array.isArray(parsed.continentFog) && parsed.continentFog.length === expectedFogLen
+            ? [...parsed.continentFog]
+            : Array.from(new Uint8Array(expectedFogLen));
+        mergedContinentFog[worldParams.spawnTile.y * worldParams.continentSize + worldParams.spawnTile.x] = 1;
+        if (Array.isArray(worldParams.globalContinentFogIndices)) {
+          for (const idx of worldParams.globalContinentFogIndices) {
+            if (Number.isInteger(idx) && idx >= 0 && idx < expectedFogLen) {
+              mergedContinentFog[idx] = 1;
+            }
+          }
+        }
         return {
           ...parsed,
+          continentFog: mergedContinentFog,
           ownerUsername: parsed.ownerUsername ?? worldParams.ownerUsername ?? 'User',
           foodCarry: parsed.foodCarry ?? 0,
           spoilageCarry: parsed.spoilageCarry ?? {},
@@ -1921,6 +1927,27 @@ export function useStoneAgeVillage({
     () => (effectiveTechBaseKey ? `${effectiveTechBaseKey}:blueprints` : null),
     [effectiveTechBaseKey],
   );
+  const globalContinentFogStorageKey = useMemo(
+    () => (effectiveTechBaseKey ? `${effectiveTechBaseKey}:continentFog` : null),
+    [effectiveTechBaseKey],
+  );
+  const readGlobalContinentFogIndices = useCallback(() => {
+    const base = new Set();
+    if (globalContinentFogStorageKey) {
+      try {
+        const raw = window.localStorage.getItem(globalContinentFogStorageKey);
+        const parsed = raw ? JSON.parse(raw) : [];
+        if (Array.isArray(parsed)) {
+          for (const idx of parsed) {
+            if (Number.isInteger(idx) && idx >= 0) base.add(idx);
+          }
+        }
+      } catch {
+        // Ignore storage read errors cleanly.
+      }
+    }
+    return [...base];
+  }, [globalContinentFogStorageKey]);
   const readGlobalTechs = useCallback(() => {
     const base = new Set([...STARTER_UNLOCKED_TECHS, ...(globalUnlockedTechs ?? [])]);
     if (globalTechStorageKey) {
@@ -1959,8 +1986,9 @@ export function useStoneAgeVillage({
       ownerUsername: username,
       globalUnlockedTechs: readGlobalTechs(),
       globalUnlockedBlueprints: readGlobalBlueprints(),
+      globalContinentFogIndices: readGlobalContinentFogIndices(),
     }),
-    [sessionKey, seed, spawnTile, continentSize, territory.size, username, readGlobalTechs, readGlobalBlueprints],
+    [sessionKey, seed, spawnTile, continentSize, territory.size, username, readGlobalTechs, readGlobalBlueprints, readGlobalContinentFogIndices],
   );
 
   const [rawState, setRawState] = useState(() => loadSavedOrFreshState(storageKey, worldParams));
@@ -2013,6 +2041,13 @@ export function useStoneAgeVillage({
         const mergedBp = [...new Set([...readGlobalBlueprints(), ...(state.unlockedBlueprints ?? [])])];
         window.localStorage.setItem(globalBlueprintStorageKey, JSON.stringify(mergedBp));
       }
+      if (globalContinentFogStorageKey && Array.isArray(state.continentFog)) {
+        const explored = new Set(readGlobalContinentFogIndices());
+        for (let i = 0; i < state.continentFog.length; i += 1) {
+          if (state.continentFog[i] === 1) explored.add(i);
+        }
+        window.localStorage.setItem(globalContinentFogStorageKey, JSON.stringify([...explored]));
+      }
     } catch {
       // Ignore quota or disabled-storage errors gracefully.
     }
@@ -2021,8 +2056,10 @@ export function useStoneAgeVillage({
     state,
     globalTechStorageKey,
     globalBlueprintStorageKey,
+    globalContinentFogStorageKey,
     readGlobalTechs,
     readGlobalBlueprints,
+    readGlobalContinentFogIndices,
   ]);
 
   const syncMarketDeliveries = useCallback(
@@ -2317,7 +2354,7 @@ export function useStoneAgeVillage({
         const unitDef = UNITS[unitId];
         if (!unitDef) return prev;
         const isTestMode = Boolean(prev.testMode);
-        if (unitId === 'prospector' && !prev.unlockedTechs.includes('bone_pickaxe')) return prev;
+        if (unitId === 'prospector' && !prev.unlockedTechs.includes('copper_age')) return prev;
         if (!unitDef.requiredTechs.every((t) => prev.unlockedTechs.includes(t))) return prev;
         const main = prev.buildings.find((b) => b.buildingId === 'main');
         if ((main?.tier ?? 1) < unitDef.tier) return prev;
@@ -3813,7 +3850,7 @@ export function useStoneAgeVillage({
 
   const startUpgradeWall = useCallback(() => {
     updateSessionState((prev) => {
-      if (prev.isAbandoned || !prev.unlockedTechs.includes('stone_spear')) return prev;
+      if (prev.isAbandoned || !prev.unlockedTechs.includes('copper_age')) return prev;
       const main = prev.buildings.find((b) => b.buildingId === 'main');
       const wallDef = BUILDINGS.wall;
       const curWall = prev.wall ?? { tier: 2, level: 0, status: 'none' };

@@ -19,6 +19,185 @@ export function sanitizeUsername(raw) {
 }
 
 /**
+ * Returns the `localStorage` key for a user's cross-colony profile on a given `mode` + `seed`.
+ *
+ * @param {'online' | 'sandbox'} mode
+ * @param {string} username
+ * @param {string} seed
+ * @returns {string}
+ */
+export function getUserProfileKey(mode, username, seed) {
+  const ns = mode === 'sandbox' ? 'sandbox' : 'online';
+  return `obelisk_${ns}_profile_${SAVE_STORAGE_VERSION}_${seed}_${sanitizeUsername(username)}`;
+}
+
+/**
+ * Returns the `localStorage` key for a village stored strictly by tile `(x, y)` on a `mode` + `seed`.
+ *
+ * @param {'online' | 'sandbox'} mode
+ * @param {string} seed
+ * @param {number} x
+ * @param {number} y
+ * @returns {string}
+ */
+export function getTileVillageKey(mode, seed, x, y) {
+  const ns = mode === 'sandbox' ? 'sandbox' : 'online';
+  return `obelisk_${ns}_tile_${SAVE_STORAGE_VERSION}_${seed}_${x}_${y}`;
+}
+
+/**
+ * Loads a user's persisted profile (`ownedCoords`, `abandonedCoords`, `unlockedTechs`,
+ * `unlockedBlueprints`, `continentFogIndices`) for a given `mode` + `seed`.
+ *
+ * @param {'online' | 'sandbox'} mode
+ * @param {string} username
+ * @param {string} seed
+ * @param {Storage | null} [storage]
+ * @returns {{
+ *   username: string,
+ *   ownedCoords: Array<{ x: number, y: number }>,
+ *   abandonedCoords: Array<{ x: number, y: number }>,
+ *   unlockedTechs: string[] | null,
+ *   unlockedBlueprints: string[] | null,
+ *   continentFogIndices: number[] | null,
+ * }}
+ */
+export function loadUserProfile(
+  mode,
+  username,
+  seed,
+  storage = typeof window !== 'undefined' ? window.localStorage : null,
+) {
+  const cleanUser = sanitizeUsername(username);
+  const empty = {
+    username: cleanUser,
+    ownedCoords: [],
+    abandonedCoords: [],
+    unlockedTechs: null,
+    unlockedBlueprints: null,
+    continentFogIndices: null,
+  };
+  if (!storage || !seed) return empty;
+  try {
+    const raw = storage.getItem(getUserProfileKey(mode, cleanUser, seed));
+    if (!raw) return empty;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return empty;
+    const cleanCoords = (arr) =>
+      Array.isArray(arr)
+        ? arr.filter((c) => Number.isInteger(c?.x) && Number.isInteger(c?.y)).map((c) => ({ x: c.x, y: c.y }))
+        : [];
+    return {
+      username: cleanUser,
+      ownedCoords: cleanCoords(parsed.ownedCoords),
+      abandonedCoords: cleanCoords(parsed.abandonedCoords),
+      unlockedTechs: Array.isArray(parsed.unlockedTechs) ? parsed.unlockedTechs : null,
+      unlockedBlueprints: Array.isArray(parsed.unlockedBlueprints) ? parsed.unlockedBlueprints : null,
+      continentFogIndices: Array.isArray(parsed.continentFogIndices) ? parsed.continentFogIndices : null,
+    };
+  } catch {
+    return empty;
+  }
+}
+
+/**
+ * Persists a user's profile (`ownedCoords`, `abandonedCoords`, techs, blueprints, fog indices).
+ *
+ * @param {'online' | 'sandbox'} mode
+ * @param {string} username
+ * @param {string} seed
+ * @param {object} profile
+ * @param {Storage | null} [storage]
+ */
+export function saveUserProfile(
+  mode,
+  username,
+  seed,
+  profile,
+  storage = typeof window !== 'undefined' ? window.localStorage : null,
+) {
+  if (!storage || !seed) return;
+  try {
+    const cleanUser = sanitizeUsername(username);
+    const key = getUserProfileKey(mode, cleanUser, seed);
+    storage.setItem(key, JSON.stringify({ ...profile, username: cleanUser }));
+  } catch {
+    // Ignore quota or disabled-storage errors gracefully.
+  }
+}
+
+/**
+ * Scans `localStorage` and deletes ALL persisted state for the active `mode` + `seed`
+ * (every user profile, tile village, colony, abandoned list, tech/blueprint/fog metadata,
+ * shared market offers, and legacy keys matching `seed`). Also resets active username key.
+ *
+ * @param {'online' | 'sandbox'} mode
+ * @param {string} seed
+ * @param {Storage | null} [storage]
+ * @returns {number} Number of removed `localStorage` keys.
+ */
+export function wipeSeedStorage(
+  mode,
+  seed,
+  storage = typeof window !== 'undefined' ? window.localStorage : null,
+) {
+  if (!storage || !seed) return 0;
+  const ns = mode === 'sandbox' ? 'sandbox' : 'online';
+  const legacyOnlineKey =
+    ns === 'online' ? `obelisk_online_village_${SAVE_STORAGE_VERSION}` : null;
+  const seedPrefixes = [
+    `obelisk_${ns}_profile_${SAVE_STORAGE_VERSION}_${seed}_`,
+    `obelisk_${ns}_tile_${SAVE_STORAGE_VERSION}_${seed}_`,
+    `obelisk_${ns}_village_${SAVE_STORAGE_VERSION}_${seed}_`,
+    `obelisk_${ns}_market_${seed}_`,
+  ];
+  const seedToken = `_${seed}_`;
+  const toRemove = [];
+  const len = typeof storage.length === 'number' ? storage.length : 0;
+
+  for (let i = 0; i < len; i += 1) {
+    const key = typeof storage.key === 'function' ? storage.key(i) : null;
+    if (!key) continue;
+
+    if (key === ACTIVE_USERNAME_STORAGE_KEY) {
+      toRemove.push(key);
+      continue;
+    }
+    if (seedPrefixes.some((p) => key.startsWith(p))) {
+      toRemove.push(key);
+      continue;
+    }
+    // Match user-scoped legacy keys (abandoned, colonies, meta, tech, blueprints, continentFog, villages).
+    if (
+      (key.startsWith(`obelisk_${ns}_`) ||
+        key.startsWith(`obelisk_abandoned_${ns}_`) ||
+        key.startsWith(`obelisk_colonies_${ns}_`)) &&
+      (key.includes(seedToken) || key.endsWith(`_${seed}`))
+    ) {
+      toRemove.push(key);
+      continue;
+    }
+    if (legacyOnlineKey && key === legacyOnlineKey) {
+      try {
+        const parsed = JSON.parse(storage.getItem(key) ?? 'null');
+        if (!parsed?.seed || parsed.seed === seed) toRemove.push(key);
+      } catch {
+        toRemove.push(key);
+      }
+    }
+  }
+
+  for (const key of toRemove) {
+    try {
+      storage.removeItem(key);
+    } catch {
+      // Ignore storage errors cleanly.
+    }
+  }
+  return toRemove.length;
+}
+
+/**
  * Resolves a safe relation tag for other settlements on the Continent map.
  * Defaults to `'neutral'` until multiplayer diplomacy assigns `'ally'` or `'enemy'`.
  *
@@ -61,6 +240,7 @@ export function loadOtherContinentVillages({
   const ns = mode === 'sandbox' ? 'sandbox' : 'online';
   const legacyOnlineKey =
     ns === 'online' ? `obelisk_online_village_${SAVE_STORAGE_VERSION}` : null;
+  const tilePrefix = `obelisk_${ns}_tile_${SAVE_STORAGE_VERSION}_${seed}_`;
   const coordPrefix = `obelisk_${ns}_village_${SAVE_STORAGE_VERSION}_${seed}_`;
   const userPrefix = `obelisk_${ns}_u_`;
   const userVillageSuffix = `_village_${SAVE_STORAGE_VERSION}_${seed}_`;
@@ -90,6 +270,10 @@ export function loadOtherContinentVillages({
 
     if (legacyOnlineKey && key === legacyOnlineKey) {
       isLegacyOnline = true;
+    } else if (key.startsWith(tilePrefix)) {
+      const match = /^(\d+)_(\d+)$/.exec(key.slice(tilePrefix.length));
+      if (!match) continue;
+      coords = { x: Number(match[1]), y: Number(match[2]) };
     } else if (key.startsWith(userPrefix)) {
       const rest = key.slice(userPrefix.length);
       const splitIdx = rest.indexOf(userVillageSuffix);

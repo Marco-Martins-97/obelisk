@@ -13,7 +13,7 @@ import {
   WATER_BARREL_BALANCE,
 } from '../config/gameBalance.js';
 import { GRAIN_ITEM_IDS } from '../config/resources.js';
-import { HOURS_PER_INGAME_DAY } from '../config/worldConstants.js';
+import { HOURS_PER_INGAME_DAY, REAL_MS_PER_INGAME_DAY } from '../config/worldConstants.js';
 import {
   calculateScaledActionHours,
   calculateStorageCapacity,
@@ -650,6 +650,367 @@ export function advanceCropFieldsAndOrchards({
   }
 
   return { tileDetails: nextDetails, inventory: nextInventory, produced };
+}
+
+/**
+ * Computes active daily production streams (`/day`) for Crop Fields, Greenhouses, Orchards,
+ * and Apiaries using daily mean ambient temperature (prevents diurnal pause flicker).
+ *
+ * @param {object} params
+ * @returns {Array<{
+ *   buildingKey: string,
+ *   buildingId: string,
+ *   buildingName: string,
+ *   resourceId: string,
+ *   name: string,
+ *   ratePerDay: number,
+ *   pausedByClimate: boolean,
+ *   lowNutrient: boolean,
+ * }>}
+ */
+export function getFarmingDailyProductionStreams({
+  buildings = [],
+  territory = null,
+  tileDetails = {},
+  ambientTempC = 15,
+  moistureOffset = 0,
+  cropGrowthMult = 1,
+}) {
+  const streams = [];
+  const size = territory?.size ?? 25;
+  const climMult = Math.max(0.25, Number(cropGrowthMult) || 1);
+
+  for (const bld of buildings ?? []) {
+    if (bld.status && bld.status !== 'active') continue;
+    const def = BUILDINGS[bld.buildingId];
+    if (!def) continue;
+    const key = `${bld.x},${bld.y}`;
+    const detail = tileDetails?.[key] ?? {};
+    const tile = territory?.tiles?.[bld.y * size + bld.x];
+    const rawMoist = Math.max(
+      0,
+      Math.min(1, (Number(tile?.moisture ?? 0.5) || 0.5) + (Number(moistureOffset) || 0)),
+    );
+
+    if (bld.buildingId === 'apiary') {
+      const maxHives = def.beehivesByTier?.[bld.tier ?? def.tier ?? 2] ?? 1;
+      const activeHives = Math.min(maxHives, Math.max(0, Math.floor(detail.apiaryHives ?? 0)));
+      if (activeHives <= 0) continue;
+      const pausedByClimate = ambientTempC < FARMING_BALANCE.apiaryMinTempC;
+      const lvMult = 1 + Math.max(0, (bld.level ?? 1) - 1) * FARMING_BALANCE.apiaryYieldLevelStep;
+      const rate = pausedByClimate ? 0 : Math.round(activeHives * lvMult * 100) / 100;
+      streams.push({
+        buildingKey: key,
+        buildingId: bld.buildingId,
+        buildingName: def.name,
+        resourceId: 'honeycomb',
+        name: RESOURCES.honeycomb?.name ?? 'Honeycomb',
+        ratePerDay: rate,
+        pausedByClimate,
+        lowNutrient: false,
+      });
+      continue;
+    }
+
+    if (bld.buildingId === 'crop_field' || bld.buildingId === 'greenhouse') {
+      const isGreenhouse = bld.buildingId === 'greenhouse';
+      const plot = detail.cropPlot
+        ? { ...detail.cropPlot, nutrients: normalizeCropNutrients(detail.cropPlot.nutrients) }
+        : null;
+      const crop = plot?.cropId ? CROPS[plot.cropId] : null;
+      const planted = Math.max(0, Math.floor(plot?.plantedSlots ?? plot?.survivingSlots ?? 0));
+      if (!crop || planted <= 0) continue;
+
+      const effMoist = isGreenhouse
+        ? Math.max(GREENHOUSE_BALANCE.minMoisture, Math.min(GREENHOUSE_BALANCE.maxMoisture, rawMoist))
+        : rawMoist;
+      const minTemp = crop.minTempC - (isGreenhouse ? GREENHOUSE_BALANCE.tempBufferC : 0);
+      const maxTemp = crop.maxTempC + (isGreenhouse ? GREENHOUSE_BALANCE.tempBufferC : 0);
+      const pausedByClimate =
+        ambientTempC < minTemp ||
+        ambientTempC > maxTemp ||
+        effMoist < (crop.minMoisture ?? 0) ||
+        effMoist > (crop.maxMoisture ?? 1);
+      const curNutrient = plot.nutrients[crop.nutrientType] ?? 0;
+      const lowNutrient = curNutrient <= 0;
+      const nutrientMult = lowNutrient ? FARMING_BALANCE.zeroNutrientYieldMult : 1;
+      const levelMult = 1 + Math.max(0, (bld.level ?? 1) - 1) * FARMING_BALANCE.cropYieldLevelStep;
+      const basePerSeed = crop.dailyYieldPerPlant ?? FARMING_BALANCE.cropDailyBaseYieldPerSeed;
+      const mainRate = pausedByClimate
+        ? 0
+        : Math.round(planted * basePerSeed * levelMult * nutrientMult * climMult * 100) / 100;
+
+      streams.push({
+        buildingKey: key,
+        buildingId: bld.buildingId,
+        buildingName: def.name,
+        resourceId: crop.harvestItemId,
+        name: RESOURCES[crop.harvestItemId]?.name ?? crop.harvestItemId,
+        ratePerDay: mainRate,
+        pausedByClimate,
+        lowNutrient,
+      });
+      if (crop.secondaryHarvestItemId && crop.secondaryYieldRatio > 0) {
+        const secRate = pausedByClimate
+          ? 0
+          : Math.round(mainRate * crop.secondaryYieldRatio * 100) / 100;
+        streams.push({
+          buildingKey: key,
+          buildingId: bld.buildingId,
+          buildingName: def.name,
+          resourceId: crop.secondaryHarvestItemId,
+          name: RESOURCES[crop.secondaryHarvestItemId]?.name ?? crop.secondaryHarvestItemId,
+          ratePerDay: secRate,
+          pausedByClimate,
+          lowNutrient,
+        });
+      }
+      continue;
+    }
+
+    if (bld.buildingId === 'orchard') {
+      const plot = detail.orchardPlot ?? null;
+      const planted = Math.max(0, Math.floor(plot?.plantedSlots ?? plot?.survivingSlots ?? 0));
+      if (!plot || planted <= 0) continue;
+      const tree = ORCHARD_TREES[plot.treeId] ?? ORCHARD_TREES.apple_tree;
+      const pausedByClimate =
+        ambientTempC < tree.minTempC ||
+        ambientTempC > tree.maxTempC ||
+        rawMoist < (tree.minMoisture ?? 0) ||
+        rawMoist > (tree.maxMoisture ?? 1);
+      const levelMult = 1 + Math.max(0, (bld.level ?? 1) - 1) * FARMING_BALANCE.orchardYieldLevelStep;
+      const basePerTree = tree.dailyYieldPerTree ?? FARMING_BALANCE.orchardDailyBaseYieldPerTree;
+      const fruitRate = pausedByClimate
+        ? 0
+        : Math.round(planted * basePerTree * levelMult * climMult * 100) / 100;
+      streams.push({
+        buildingKey: key,
+        buildingId: bld.buildingId,
+        buildingName: def.name,
+        resourceId: tree.outputItemId,
+        name: RESOURCES[tree.outputItemId]?.name ?? tree.outputItemId,
+        ratePerDay: fruitRate,
+        pausedByClimate,
+        lowNutrient: false,
+      });
+    }
+  }
+
+  return streams;
+}
+
+/**
+ * Continuously advances Crop Fields, Greenhouses, Orchards, and Apiaries by `deltaVirtualMs`
+ * using fractional `productionCarry` (matches extraction buildings so items trickle into storage
+ * continuously instead of jumping only at midnight). Checks climate pauses against daily mean
+ * `ambientTempC` and drains/regenerates N/P/K proportionally to `deltaDays`.
+ *
+ * @param {object} params
+ * @returns {{
+ *   tileDetails: Record<string, object>,
+ *   inventory: Record<string, number>,
+ *   productionCarry: Record<string, number>,
+ *   produced: Record<string, number>,
+ * }}
+ */
+export function advanceContinuousFarming({
+  buildings = [],
+  territory = null,
+  tileDetails = {},
+  inventory = {},
+  productionCarry = {},
+  ambientTempC = 15,
+  moistureOffset = 0,
+  cropGrowthMult = 1,
+  dailyPotassiumBonus = 0,
+  deltaVirtualMs = 0,
+}) {
+  const deltaDays = Math.max(0, (Number(deltaVirtualMs) || 0) / REAL_MS_PER_INGAME_DAY);
+  if (deltaDays <= 0) {
+    return { tileDetails, inventory, productionCarry, produced: {} };
+  }
+
+  const nextDetails = { ...tileDetails };
+  const nextInventory = { ...inventory };
+  const nextCarry = { ...(productionCarry ?? {}) };
+  const produced = {};
+  const size = territory?.size ?? 25;
+  const maxStorage = calculateStorageCapacity(buildings, nextInventory).totalCapacity;
+  let usedStorage = calculateStorageUsed(nextInventory);
+  const climMult = Math.max(0.25, Number(cropGrowthMult) || 1);
+
+  const creditWholeFromCarry = (carryKey, resId, ratePerDay) => {
+    if (!resId || ratePerDay <= 0) return;
+    const acc = (nextCarry[carryKey] ?? 0) + ratePerDay * deltaDays;
+    const whole = Math.floor(acc + 1e-9);
+    let deposited = 0;
+    if (whole > 0) {
+      const bulk = Math.max(1, RESOURCES[resId]?.sizeClass ?? 1);
+      const fit = Math.min(whole, Math.floor(Math.max(0, maxStorage - usedStorage) / bulk));
+      if (fit > 0) {
+        nextInventory[resId] = (nextInventory[resId] ?? 0) + fit;
+        usedStorage += fit * bulk;
+        produced[resId] = (produced[resId] ?? 0) + fit;
+        deposited = fit;
+      }
+      // Cap uncollected overflow below 1.0 when storage is completely full so it doesn't spike later.
+      const remainder = acc - deposited;
+      nextCarry[carryKey] = fit < whole
+        ? Math.min(0.999, Math.round(remainder * 10000) / 10000)
+        : Math.round(remainder * 10000) / 10000;
+    } else {
+      nextCarry[carryKey] = Math.round(acc * 10000) / 10000;
+    }
+  };
+
+  for (const bld of buildings ?? []) {
+    if (bld.status && bld.status !== 'active') continue;
+    const key = `${bld.x},${bld.y}`;
+    const def = BUILDINGS[bld.buildingId];
+    if (!def) continue;
+    const tile = territory?.tiles?.[bld.y * size + bld.x];
+    const rawMoist = Math.max(
+      0,
+      Math.min(1, (Number(tile?.moisture ?? 0.5) || 0.5) + (Number(moistureOffset) || 0)),
+    );
+
+    if (bld.buildingId === 'apiary') {
+      const detail = { ...(nextDetails[key] ?? {}) };
+      const maxHives = def.beehivesByTier?.[bld.tier ?? def.tier ?? 2] ?? 1;
+      const activeHives = Math.min(maxHives, Math.max(0, Math.floor(detail.apiaryHives ?? 0)));
+      if (activeHives <= 0 || ambientTempC < FARMING_BALANCE.apiaryMinTempC) {
+        continue;
+      }
+      const lvMult = 1 + Math.max(0, (bld.level ?? 1) - 1) * FARMING_BALANCE.apiaryYieldLevelStep;
+      creditWholeFromCarry(`${key}:apiary:honeycomb`, 'honeycomb', activeHives * lvMult);
+      nextDetails[key] = detail;
+      continue;
+    }
+
+    if (bld.buildingId === 'crop_field' || bld.buildingId === 'greenhouse') {
+      const isGreenhouse = bld.buildingId === 'greenhouse';
+      const detail = { ...(nextDetails[key] ?? {}) };
+      const plot = detail.cropPlot
+        ? { ...detail.cropPlot, nutrients: normalizeCropNutrients(detail.cropPlot.nutrients) }
+        : createEmptyCropPlot();
+      const maxSlots = def.slotsByTier?.[bld.tier ?? def.tier] ?? 64;
+      const crop = plot.cropId ? CROPS[plot.cropId] : null;
+      const planted = Math.max(0, Math.floor(plot.plantedSlots ?? plot.survivingSlots ?? 0));
+
+      for (const nKey of ['N', 'P', 'K']) {
+        if (!crop || crop.nutrientType !== nKey || planted <= 0) {
+          plot.nutrients[nKey] = Math.min(100, Math.round((plot.nutrients[nKey] + 2 * deltaDays) * 1000) / 1000);
+        }
+      }
+      if (dailyPotassiumBonus > 0) {
+        plot.nutrients.K = Math.min(
+          100,
+          Math.round((plot.nutrients.K + dailyPotassiumBonus * deltaDays) * 1000) / 1000,
+        );
+      }
+
+      if (!crop || planted <= 0) {
+        plot.status = 'empty';
+        plot.pausedByClimate = false;
+        plot.lowNutrient = false;
+        plot.survivingSlots = 0;
+        detail.cropPlot = plot;
+        nextDetails[key] = detail;
+        continue;
+      }
+
+      const effMoist = isGreenhouse
+        ? Math.max(GREENHOUSE_BALANCE.minMoisture, Math.min(GREENHOUSE_BALANCE.maxMoisture, rawMoist))
+        : rawMoist;
+      const minTemp = crop.minTempC - (isGreenhouse ? GREENHOUSE_BALANCE.tempBufferC : 0);
+      const maxTemp = crop.maxTempC + (isGreenhouse ? GREENHOUSE_BALANCE.tempBufferC : 0);
+      const outOfTemp = ambientTempC < minTemp || ambientTempC > maxTemp;
+      const outOfMoist = effMoist < (crop.minMoisture ?? 0) || effMoist > (crop.maxMoisture ?? 1);
+
+      if (outOfTemp || outOfMoist) {
+        plot.status = 'paused';
+        plot.pausedByClimate = true;
+        plot.survivingSlots = planted;
+        detail.cropPlot = plot;
+        nextDetails[key] = detail;
+        continue;
+      }
+
+      plot.pausedByClimate = false;
+      plot.status = 'producing';
+      const curNutrient = plot.nutrients[crop.nutrientType] ?? 0;
+      const lowNutrient = curNutrient <= 0;
+      plot.lowNutrient = lowNutrient;
+      const nutrientMult = lowNutrient ? FARMING_BALANCE.zeroNutrientYieldMult : 1;
+      const levelMult = 1 + Math.max(0, (bld.level ?? 1) - 1) * FARMING_BALANCE.cropYieldLevelStep;
+      const basePerSeed = crop.dailyYieldPerPlant ?? FARMING_BALANCE.cropDailyBaseYieldPerSeed;
+      const mainRate = planted * basePerSeed * levelMult * nutrientMult * climMult;
+
+      creditWholeFromCarry(`${key}:crop:${crop.harvestItemId}`, crop.harvestItemId, mainRate);
+      if (crop.secondaryHarvestItemId && crop.secondaryYieldRatio > 0) {
+        creditWholeFromCarry(
+          `${key}:crop:${crop.secondaryHarvestItemId}`,
+          crop.secondaryHarvestItemId,
+          mainRate * crop.secondaryYieldRatio,
+        );
+      }
+
+      const drainFraction = Math.min(1, planted / Math.max(1, maxSlots));
+      const drain = FARMING_BALANCE.cropDailyNutrientDrain * drainFraction * deltaDays;
+      plot.nutrients[crop.nutrientType] = Math.max(
+        0,
+        Math.round((curNutrient - drain) * 1000) / 1000,
+      );
+      plot.survivingSlots = planted;
+      detail.cropPlot = plot;
+      nextDetails[key] = detail;
+      continue;
+    }
+
+    if (bld.buildingId === 'orchard') {
+      const detail = { ...(nextDetails[key] ?? {}) };
+      const plot = detail.orchardPlot ? { ...detail.orchardPlot } : createEmptyOrchardPlot();
+      const tree = ORCHARD_TREES[plot.treeId] ?? ORCHARD_TREES.apple_tree;
+      const planted = Math.max(0, Math.floor(plot.plantedSlots ?? plot.survivingSlots ?? 0));
+
+      if (planted <= 0) {
+        plot.status = 'empty';
+        plot.pausedByClimate = false;
+        plot.survivingSlots = 0;
+        detail.orchardPlot = plot;
+        nextDetails[key] = detail;
+        continue;
+      }
+
+      const outOfTemp = ambientTempC < tree.minTempC || ambientTempC > tree.maxTempC;
+      const outOfMoist = rawMoist < (tree.minMoisture ?? 0) || rawMoist > (tree.maxMoisture ?? 1);
+      if (outOfTemp || outOfMoist) {
+        plot.status = 'paused';
+        plot.pausedByClimate = true;
+        plot.survivingSlots = planted;
+        detail.orchardPlot = plot;
+        nextDetails[key] = detail;
+        continue;
+      }
+
+      plot.pausedByClimate = false;
+      plot.status = 'producing';
+      const levelMult = 1 + Math.max(0, (bld.level ?? 1) - 1) * FARMING_BALANCE.orchardYieldLevelStep;
+      const basePerTree = tree.dailyYieldPerTree ?? FARMING_BALANCE.orchardDailyBaseYieldPerTree;
+      const fruitRate = planted * basePerTree * levelMult * climMult;
+      creditWholeFromCarry(`${key}:orchard:${tree.outputItemId}`, tree.outputItemId, fruitRate);
+      plot.survivingSlots = planted;
+      detail.orchardPlot = plot;
+      nextDetails[key] = detail;
+    }
+  }
+
+  return {
+    tileDetails: nextDetails,
+    inventory: nextInventory,
+    productionCarry: nextCarry,
+    produced,
+  };
 }
 
 /**

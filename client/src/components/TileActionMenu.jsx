@@ -21,6 +21,74 @@ const MENU_MARGIN_PX = 8;
 const DEFAULT_MENU_WIDTH = 288;
 const DEFAULT_MENU_HEIGHT = 260;
 
+/** Returns the Option T1 auto-role label for a team-eligible unit. */
+function getTeamUnitRoleLabel(unitId) {
+  if (unitId === 'gatherer') return 'Gather + Water';
+  if (unitId === 'hunter') return 'Hunt + Water';
+  return 'Gather + Hunt + Water';
+}
+
+/**
+ * Reusable cell button inside the 3×3 hollow-center radial tile menu (`[[1,1,1],[1,0,1],[1,1,1]]`).
+ */
+function RadialSlotButton({
+  label,
+  sublabel = null,
+  icon = null,
+  disabled = false,
+  tone = 'slate',
+  title = undefined,
+  onClick,
+  empty = false,
+}) {
+  if (empty) {
+    return (
+      <div
+        aria-hidden="true"
+        className="flex h-[74px] flex-col items-center justify-center rounded-lg border border-dashed border-slate-800/70 bg-slate-950/35 text-[10px] text-slate-600"
+      >
+        —
+      </div>
+    );
+  }
+
+  const toneClasses = {
+    amber: 'border-amber-500/70 bg-amber-950/80 text-amber-200 hover:bg-amber-900/90',
+    emerald: 'border-emerald-600/70 bg-emerald-950/80 text-emerald-200 hover:bg-emerald-900/90',
+    sky: 'border-sky-600/70 bg-sky-950/80 text-sky-200 hover:bg-sky-900/90',
+    orange: 'border-orange-600/70 bg-orange-950/80 text-orange-200 hover:bg-orange-900/90',
+    cyan: 'border-cyan-600/70 bg-cyan-950/80 text-cyan-200 hover:bg-cyan-900/90',
+    rose: 'border-rose-700/70 bg-rose-950/80 text-rose-200 hover:bg-rose-900/90',
+    slate: 'border-slate-700/80 bg-slate-900/90 text-slate-200 hover:bg-slate-800',
+  };
+
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      disabled={disabled}
+      title={title}
+      onClick={onClick}
+      className={`flex h-[74px] flex-col items-center justify-center gap-0.5 rounded-lg border px-1.5 text-center shadow-lg backdrop-blur transition ${
+        disabled
+          ? 'cursor-not-allowed border-slate-800/80 bg-slate-950/70 text-slate-500'
+          : (toneClasses[tone] ?? toneClasses.slate)
+      }`}
+    >
+      {icon && <SpriteIcon sheet="overlays" name={icon} size={18} />}
+      <span className="max-w-full truncate text-[11px] font-semibold leading-tight">{label}</span>
+      {sublabel && (
+        <>
+          {' '}
+          <span className="max-w-full truncate font-mono text-[9px] leading-tight opacity-80">
+            {sublabel}
+          </span>
+        </>
+      )}
+    </button>
+  );
+}
+
 const BUILDING_FILTER_GROUPS = Object.freeze({
   timber_camp: 'ext',
   mine: 'ext',
@@ -184,7 +252,7 @@ export default function TileActionMenu({
 
   const tileKey = `${menuState.x},${menuState.y},${buildingOnTile?.instanceId ?? 'empty'}`;
   const [prevTileKey, setPrevTileKey] = useState(tileKey);
-  const [activeView, setActiveView] = useState(() => (buildingOnTile ? 'building' : 'quick'));
+  const [activeView, setActiveView] = useState('radial');
   const [buildFilter, setBuildFilter] = useState('all');
   const [hoveredBuildingId, setHoveredBuildingId] = useState(null);
   const [confirmDestroy, setConfirmDestroy] = useState(false);
@@ -195,24 +263,13 @@ export default function TileActionMenu({
 
   if (prevTileKey !== tileKey) {
     setPrevTileKey(tileKey);
-    setActiveView(buildingOnTile ? 'building' : 'quick');
+    setActiveView('radial');
     setBuildFilter('all');
     setHoveredBuildingId(null);
     setConfirmDestroy(false);
   }
 
-  const totalEligibleFree = TEAM_ELIGIBLE_UNIT_IDS.reduce(
-    (sum, uid) => sum + Math.max(0, freeUnits[uid] ?? 0),
-    0,
-  );
-  const [quickG, setQuickG] = useState(() => (totalEligibleFree > 0 ? 1 : 0));
-  const [quickH, setQuickH] = useState(() => (totalEligibleFree > 0 ? 1 : 0));
-  const [quickW, setQuickW] = useState(() => (totalEligibleFree > 0 ? 1 : 0));
-
-  const [teamG, setTeamG] = useState(() => (freeUnits.gatherer > 0 ? 1 : 0));
-  const [teamH, setTeamH] = useState(() => (freeUnits.hunter > 0 ? 1 : 0));
-  const [teamW, setTeamW] = useState(0);
-  const [teamExtras, setTeamExtras] = useState({});
+  const [teamSelection, setTeamSelection] = useState({});
 
   useEffect(() => {
     const handlePointerDown = (event) => {
@@ -266,12 +323,17 @@ export default function TileActionMenu({
 
   const vw = typeof window !== 'undefined' ? window.innerWidth : 1200;
   const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+  const isRadialView = activeView === 'radial' && !isAbandoned && isExplored;
+  const targetLeft = isRadialView
+    ? menuState.clientX - menuBounds.width / 2
+    : menuState.clientX;
   const clampedLeft = Math.max(
     MENU_MARGIN_PX,
-    Math.min(vw - menuBounds.width - MENU_MARGIN_PX, menuState.clientX),
+    Math.min(vw - menuBounds.width - MENU_MARGIN_PX, targetLeft),
   );
-  const preferredTop =
-    menuState.clientY + menuBounds.height + MENU_MARGIN_PX <= vh
+  const preferredTop = isRadialView
+    ? menuState.clientY - menuBounds.height / 2
+    : menuState.clientY + menuBounds.height + MENU_MARGIN_PX <= vh
       ? menuState.clientY
       : menuState.clientY - menuBounds.height - MENU_MARGIN_PX;
   const clampedTop = Math.max(
@@ -280,43 +342,23 @@ export default function TileActionMenu({
   );
 
   const isWaterTile = Boolean(menuState.tile?.isWater);
-  const totalFreeWaterPool = totalEligibleFree;
-  const pickEligibleUnits = (totalNeeded, preferredOrder) => {
-    const out = {};
-    let rem = totalNeeded;
-    for (const uid of preferredOrder) {
-      if (rem <= 0) break;
-      const take = Math.min(freeUnits[uid] ?? 0, rem);
-      if (take > 0) {
-        out[uid] = take;
-        rem -= take;
-      }
-    }
-    return out;
-  };
-  const extraEligibleIds = TEAM_ELIGIBLE_UNIT_IDS.filter(
-    (uid) => uid !== 'gatherer' && uid !== 'hunter',
-  );
-  const safeTeamExtras = {};
-  let teamExtrasTotal = 0;
-  for (const uid of extraEligibleIds) {
-    const q = Math.max(0, Math.min(freeUnits[uid] ?? 0, teamExtras[uid] ?? 0));
-    if (q > 0) {
-      safeTeamExtras[uid] = q;
-      teamExtrasTotal += q;
+  const safeTeamUnits = {};
+  let totalTeam = 0;
+  let teamCarryCapacity = 0;
+  let teamSlowestSpeed = Infinity;
+  for (const uid of TEAM_ELIGIBLE_UNIT_IDS) {
+    const avail = Math.max(0, freeUnits[uid] ?? 0);
+    const qty = Math.max(0, Math.min(avail, Math.floor(teamSelection[uid] ?? 0)));
+    if (qty > 0) {
+      safeTeamUnits[uid] = qty;
+      totalTeam += qty;
+      const uDef = UNITS[uid];
+      teamCarryCapacity += (uDef?.carryCapacity ?? 0) * qty;
+      const spd = uDef?.speedKmPerHour ?? 5;
+      if (spd < teamSlowestSpeed) teamSlowestSpeed = spd;
     }
   }
-
-  const safeQuickG = Math.max(0, Math.min(totalEligibleFree, quickG));
-  const safeQuickH = Math.max(0, Math.min(totalEligibleFree, quickH));
-  const safeQuickW = Math.max(0, Math.min(totalFreeWaterPool, quickW));
-
-  const safeTeamG = Math.max(0, Math.min(freeUnits.gatherer ?? 0, teamG));
-  const safeTeamH = Math.max(0, Math.min(freeUnits.hunter ?? 0, teamH));
-  const maxTeamWater = Math.max(0, totalFreeWaterPool - safeTeamG - safeTeamH - teamExtrasTotal);
-  const safeTeamW = isWaterTile ? Math.max(0, Math.min(maxTeamWater, teamW)) : 0;
-  const totalTeam = safeTeamG + safeTeamH + teamExtrasTotal + safeTeamW;
-  const teamSpeed = safeTeamG > 0 || safeTeamW > 0 ? 5 : safeTeamH > 0 ? 6 : teamExtrasTotal > 0 ? 6 : 0;
+  const teamSpeed = totalTeam > 0 && Number.isFinite(teamSlowestSpeed) ? teamSlowestSpeed : 0;
 
   const mainBuilding = villageState?.buildings?.find((b) => b.buildingId === 'main') ?? null;
   const currentMainTier = mainBuilding?.tier ?? 1;
@@ -388,8 +430,85 @@ export default function TileActionMenu({
     );
   };
 
-  const renderBuildingView = () => {
-    if (!buildingOnTile) return null;
+  const renderRadialView = () => {
+    const freeEligibleTotal = TEAM_ELIGIBLE_UNIT_IDS.reduce(
+      (sum, uid) => sum + Math.max(0, freeUnits[uid] ?? 0),
+      0,
+    );
+
+    if (!buildingOnTile) {
+      const canProspect = !isWaterTile && Boolean(onProspect) && (freeUnits.prospector ?? 0) >= 1 && !prospectionReport;
+      return (
+        <div
+          aria-label="Radial tile actions"
+          className="grid w-[258px] grid-cols-3 gap-1.5"
+        >
+          <RadialSlotButton
+            label="Build"
+            sublabel="T1..T5"
+            icon="action_build"
+            tone="amber"
+            onClick={() => navigateView('build')}
+          />
+          <RadialSlotButton
+            label="Send Team"
+            sublabel={`${freeEligibleTotal} free`}
+            icon="action_team"
+            tone="orange"
+            disabled={freeEligibleTotal < 1}
+            onClick={() => navigateView('team')}
+          />
+          <RadialSlotButton
+            label="Prospect"
+            sublabel={prospectionReport ? 'Done' : `${freeUnits.prospector ?? 0} free`}
+            icon="action_prospect"
+            tone="cyan"
+            disabled={!canProspect}
+            onClick={() => {
+              onProspect?.();
+              onClose();
+            }}
+          />
+          <RadialSlotButton
+            label="Tile Intel"
+            sublabel={prospectionReport ? 'View' : 'No report'}
+            tone={prospectionReport ? 'emerald' : 'slate'}
+            disabled={!prospectionReport}
+            onClick={() => navigateView('intel')}
+          />
+          <div className="pointer-events-auto flex h-[74px] flex-col items-center justify-center rounded-lg border-2 border-dashed border-amber-400/50 bg-transparent text-center">
+            <span className="rounded bg-slate-950/75 px-1.5 py-0.5 font-mono text-[10px] text-amber-200">
+              {menuState.x},{menuState.y}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                onHoverBuildPreview?.(null);
+                onClose();
+              }}
+              aria-label="Close action menu"
+              className="mt-1 rounded bg-slate-950/80 px-1.5 py-0.5 text-[10px] text-slate-300 hover:bg-slate-800 hover:text-white"
+            >
+              ✕
+            </button>
+          </div>
+          <RadialSlotButton
+            label="Stockpile"
+            sublabel="Open"
+            tone="slate"
+            disabled={!onOpenStockpile}
+            onClick={() => {
+              onOpenStockpile?.();
+              onClose();
+            }}
+          />
+          <RadialSlotButton empty />
+          <RadialSlotButton empty />
+          <RadialSlotButton empty />
+        </div>
+      );
+    }
+
     const bDef = BUILDINGS[buildingOnTile.buildingId];
     const bTier = buildingOnTile.tier ?? bDef?.tier ?? 1;
     const bTierCfg = getBuildingTierConfig(buildingOnTile.buildingId, bTier);
@@ -480,102 +599,95 @@ export default function TileActionMenu({
           })
         : null;
 
+    const isStorageBld =
+      buildingOnTile.buildingId === 'warehouse' ||
+      buildingOnTile.buildingId === 'granary' ||
+      buildingOnTile.buildingId === 'main';
+
     return (
-      <div className="flex flex-col gap-1.5 overflow-y-auto pr-0.5">
-        <div className="rounded border border-slate-800 bg-slate-950/70 px-2 py-1">
-          <div className="flex items-center justify-between gap-2">
-            <span className="font-semibold text-amber-200">{bTierCfg.name}</span>
-            <span className="font-mono text-[10px] text-slate-400">
-              T{buildingOnTile.buildingId === 'main' ? buildingOnTile.tier : (bTierCfg.displayTier ?? buildingOnTile.tier)} L{buildingOnTile.level}/{bTierCfg.maxLevel} · {cond}%
-            </span>
-          </div>
+      <div
+        aria-label="Radial building actions"
+        className="grid w-[258px] grid-cols-3 gap-1.5"
+      >
+        <RadialSlotButton
+          label="Open"
+          sublabel={bTierCfg.name}
+          tone="amber"
+          onClick={() => {
+            onOpenBuilding?.(buildingOnTile);
+            onClose();
+          }}
+        />
+        <RadialSlotButton
+          label="Upgrade"
+          sublabel={buildingOnTile.level < bTierCfg.maxLevel ? `→ Lv ${nextLv}` : 'Max Lv'}
+          tone="emerald"
+          disabled={!canQuickUpgrade || !onUpgradeBuilding}
+          title={upgRule.reason ?? undefined}
+          onClick={() => {
+            onUpgradeBuilding?.(buildingOnTile.instanceId);
+            onClose();
+          }}
+        />
+        <RadialSlotButton
+          label="Tier Up"
+          sublabel={
+            tierUpRule ? `→ T${tierUpRule.targetDisplayTier ?? tierUpRule.targetTier}` : 'Max T'
+          }
+          tone="sky"
+          disabled={!canQuickTierUpgrade || !onUpgradeBuildingTier}
+          title={tierUpRule?.reason ?? undefined}
+          onClick={() => {
+            onUpgradeBuildingTier?.(buildingOnTile.instanceId);
+            onClose();
+          }}
+        />
+        <RadialSlotButton
+          label={needsRepair ? 'Repair' : hasDamagedAll ? 'Repair All' : 'Repair'}
+          sublabel={needsRepair ? `${cond}%→100%` : hasDamagedAll ? 'Damaged' : '100%'}
+          tone={needsRepair || hasDamagedAll ? 'cyan' : 'slate'}
+          disabled={
+            needsRepair
+              ? !canAffordRepair || !onRepairBuilding
+              : !(hasDamagedAll && canAffordRepairAll && onRepairAllBuildings)
+          }
+          onClick={() => {
+            if (needsRepair) onRepairBuilding?.(buildingOnTile.instanceId);
+            else if (hasDamagedAll) onRepairAllBuildings?.();
+            onClose();
+          }}
+        />
+        <div className="pointer-events-auto flex h-[74px] flex-col items-center justify-center rounded-lg border-2 border-dashed border-amber-400/50 bg-transparent text-center">
+          <span className="max-w-[74px] truncate rounded bg-slate-950/80 px-1 py-0.5 font-mono text-[9px] text-amber-200">
+            {bTierCfg.name}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              onHoverBuildPreview?.(null);
+              onClose();
+            }}
+            aria-label="Close action menu"
+            className="mt-1 rounded bg-slate-950/80 px-1.5 py-0.5 text-[10px] text-slate-300 hover:bg-slate-800 hover:text-white"
+          >
+            ✕
+          </button>
         </div>
-
-        {onOpenBuilding && (
-          <button
-            type="button"
-            role="menuitem"
+        {isStorageBld && onOpenStockpile ? (
+          <RadialSlotButton
+            label="Stockpile"
+            sublabel="Open"
+            tone="amber"
             onClick={() => {
-              onOpenBuilding(buildingOnTile);
+              onOpenStockpile();
               onClose();
             }}
-            className="rounded bg-amber-500 px-2 py-1.5 text-left font-semibold text-slate-950 hover:bg-amber-400"
-          >
-            Open {bTierCfg.name}
-          </button>
-        )}
-
-        {needsRepair && onRepairBuilding && (
-          <button
-            type="button"
-            role="menuitem"
-            disabled={!canAffordRepair}
-            onClick={() => {
-              onRepairBuilding(buildingOnTile.instanceId);
-              onClose();
-            }}
-            className={`rounded border px-2 py-1 text-left ${
-              canAffordRepair
-                ? 'border-amber-600/60 bg-slate-900 text-amber-200 hover:bg-slate-800'
-                : 'cursor-not-allowed border-slate-800 bg-slate-950 text-slate-500'
-            }`}
-          >
-            <div className="font-semibold">Repair ({cond}% → 100%)</div>
-            <div className="text-[10px]">
-              {isTestMode ? (
-                <span className="text-fuchsia-300">Free (Test Mode)</span>
-              ) : (
-                <CostInline cost={repairCost} inventory={inventory} />
-              )}
-            </div>
-          </button>
-        )}
-
-        {buildingOnTile.buildingId === 'main' && hasDamagedAll && onRepairAllBuildings && (
-          <button
-            type="button"
-            role="menuitem"
-            disabled={!canAffordRepairAll}
-            onClick={() => {
-              onRepairAllBuildings();
-              onClose();
-            }}
-            className={`rounded border px-2 py-1 text-left ${
-              canAffordRepairAll
-                ? 'border-sky-600/60 bg-slate-900 text-sky-200 hover:bg-slate-800'
-                : 'cursor-not-allowed border-slate-800 bg-slate-950 text-slate-500'
-            }`}
-          >
-            <div className="font-semibold">Repair All Buildings</div>
-            <div className="text-[10px]">
-              {isTestMode ? (
-                <span className="text-fuchsia-300">Free (Test Mode)</span>
-              ) : (
-                <CostInline cost={repairAllCost} inventory={inventory} />
-              )}
-            </div>
-          </button>
-        )}
-
-        {(buildingOnTile.buildingId === 'warehouse' || buildingOnTile.buildingId === 'granary') &&
-          onOpenStockpile && (
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                onOpenStockpile();
-                onClose();
-              }}
-              className="rounded border border-amber-500/70 bg-amber-950/60 px-2 py-1 text-left font-semibold text-amber-200 hover:bg-amber-900/70"
-            >
-              Open Stockpile
-            </button>
-          )}
-
-        {craftableGroup && onQuickCraft && (
-          <button
-            type="button"
-            role="menuitem"
+          />
+        ) : craftableGroup && onQuickCraft ? (
+          <RadialSlotButton
+            label="Quick Craft"
+            sublabel={`1× ${craftableGroup.outputName}`}
+            tone="sky"
             onClick={() => {
               onQuickCraft({
                 buildingInstanceId: buildingOnTile.instanceId,
@@ -583,243 +695,69 @@ export default function TileActionMenu({
               });
               onClose();
             }}
-            className="rounded border border-sky-700/60 bg-sky-950/50 px-2 py-1 text-left font-semibold text-sky-200 hover:bg-sky-900/60"
-          >
-            Quick Craft 1× {craftableGroup.outputName}
-          </button>
+          />
+        ) : (
+          <RadialSlotButton
+            label="Stockpile"
+            sublabel="Open"
+            tone="slate"
+            disabled={!onOpenStockpile}
+            onClick={() => {
+              onOpenStockpile?.();
+              onClose();
+            }}
+          />
         )}
-
-        {buildingOnTile.level < bTierCfg.maxLevel && onUpgradeBuilding && (
+        <RadialSlotButton
+          label="Send Team"
+          sublabel={`${freeEligibleTotal} free`}
+          icon="action_team"
+          tone="orange"
+          disabled={freeEligibleTotal < 1}
+          onClick={() => navigateView('team')}
+        />
+        <RadialSlotButton
+          label="Build"
+          sublabel="Occupied"
+          icon="action_build"
+          tone="slate"
+          disabled
+          title="Tile already has a building."
+          onClick={() => {}}
+        />
+        {confirmDestroy ? (
           <button
             type="button"
             role="menuitem"
-            disabled={!canQuickUpgrade}
             onClick={() => {
-              onUpgradeBuilding(buildingOnTile.instanceId);
+              onDemolishBuilding?.(buildingOnTile.instanceId);
               onClose();
             }}
-            className={`rounded border px-2 py-1 text-left font-semibold ${
-              canQuickUpgrade
-                ? 'border-emerald-700/60 bg-slate-900 text-emerald-300 hover:bg-slate-800'
-                : 'cursor-not-allowed border-slate-800 bg-slate-950 text-slate-500'
-            }`}
+            className="flex h-[74px] flex-col items-center justify-center rounded-lg border border-rose-400 bg-rose-600 px-1 text-center text-[11px] font-bold text-white shadow-lg hover:bg-rose-500"
           >
-            <div>Upgrade to Lv {nextLv}</div>
-            <div className="text-[10px] font-normal text-slate-400">
-              <CostInline cost={upgCost} inventory={inventory} /> ·{' '}
-              {formatRealHoursHMS(bDef?.buildTimeHours ?? 0, activeSpeed, effPenalty)}
-            </div>
+            <span>Confirm</span>
+            <span className="text-[9px] font-normal">Destroy</span>
           </button>
+        ) : (
+          <RadialSlotButton
+            label="Destroy"
+            sublabel={demolishCheck?.allowed ? 'Demolish' : 'Locked'}
+            tone="rose"
+            disabled={!demolishCheck?.allowed || !onDemolishBuilding}
+            title={demolishCheck?.reason ?? undefined}
+            onClick={() => setConfirmDestroy(true)}
+          />
         )}
-
-        {tierUpRule && onUpgradeBuildingTier && (
-          <button
-            type="button"
-            role="menuitem"
-            disabled={!canQuickTierUpgrade}
-            onClick={() => {
-              onUpgradeBuildingTier(buildingOnTile.instanceId);
-              onClose();
-            }}
-            className={`rounded border px-2 py-1 text-left font-semibold ${
-              canQuickTierUpgrade
-                ? 'border-amber-600/70 bg-slate-900 text-amber-200 hover:bg-slate-800'
-                : 'cursor-not-allowed border-slate-800 bg-slate-950 text-slate-500'
-            }`}
-          >
-            <div>
-              Advance to Tier {tierUpRule.targetDisplayTier ?? tierUpRule.targetTier} ({tierUpRule.targetName})
-            </div>
-            <div className="text-[10px] font-normal text-slate-400">
-              <CostInline cost={tierUpRule.cost} inventory={inventory} /> ·{' '}
-              {formatRealHoursHMS(tierUpRule.buildTimeHours, activeSpeed, effPenalty)}
-            </div>
-            {!tierUpRule.allowed && (
-              <div className="text-[10px] font-normal text-rose-400">{tierUpRule.reason}</div>
-            )}
-          </button>
-        )}
-
-        {buildingOnTile.buildingId !== 'main' && onDemolishBuilding && demolishCheck && (
-          !confirmDestroy ? (
-            <button
-              type="button"
-              role="menuitem"
-              disabled={!demolishCheck.allowed}
-              onClick={() => setConfirmDestroy(true)}
-              className="rounded border border-rose-800/70 bg-rose-950/40 px-2 py-1 text-left font-semibold text-rose-300 hover:bg-rose-950/80 disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              <div>Destroy Building</div>
-              {!demolishCheck.allowed && (
-                <div className="text-[10px] font-normal text-rose-400">
-                  {demolishCheck.reason}
-                </div>
-              )}
-            </button>
-          ) : (
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => {
-                  onDemolishBuilding(buildingOnTile.instanceId);
-                  onClose();
-                }}
-                className="flex-1 rounded bg-rose-600 px-2 py-1 font-semibold text-white hover:bg-rose-500"
-              >
-                Confirm Destroy
-              </button>
-              <button
-                type="button"
-                onClick={() => setConfirmDestroy(false)}
-                className="rounded border border-slate-700 px-2 py-1 text-slate-300 hover:bg-slate-800"
-              >
-                Cancel
-              </button>
-            </div>
-          )
-        )}
-
-        <button
-          type="button"
-          onClick={() => navigateView('quick')}
-          className="mt-0.5 border-t border-slate-800 pt-1 text-left text-[11px] text-slate-400 hover:text-slate-200"
-        >
-          Tile Actions (Gather / Hunt) →
-        </button>
       </div>
     );
   };
-
-  const renderQuickView = () => (
-    <div className="flex flex-col gap-1.5">
-      {buildingOnTile && (
-        <button
-          type="button"
-          onClick={() => navigateView('building')}
-          className="self-start rounded border border-slate-700 px-1.5 py-0.5 text-[10px] text-amber-300 hover:bg-slate-800"
-        >
-          ← Building Menu
-        </button>
-      )}
-
-      <UnitQuantityRow
-        label="Gather"
-        icon="action_gather"
-        accentClass="text-sky-300"
-        value={safeQuickG}
-        min={0}
-        max={totalEligibleFree}
-        onChange={setQuickG}
-        executeDisabled={safeQuickG < 1}
-        onExecute={() => {
-          onDispatchAction(
-            'gather',
-            pickEligibleUnits(safeQuickG, ['gatherer', ...extraEligibleIds, 'hunter']),
-          );
-          onClose();
-        }}
-      />
-
-      <UnitQuantityRow
-        label="Hunt"
-        icon="action_hunt"
-        accentClass="text-red-400"
-        value={safeQuickH}
-        min={0}
-        max={totalEligibleFree}
-        onChange={setQuickH}
-        executeDisabled={safeQuickH < 1}
-        onExecute={() => {
-          onDispatchAction(
-            'hunt',
-            pickEligibleUnits(safeQuickH, ['hunter', ...extraEligibleIds, 'gatherer']),
-          );
-          onClose();
-        }}
-      />
-
-      {isWaterTile && (
-        <UnitQuantityRow
-          label="Collect Water"
-          icon="action_water"
-          accentClass="text-cyan-300"
-          value={safeQuickW}
-          min={0}
-          max={totalFreeWaterPool}
-          onChange={setQuickW}
-          executeDisabled={safeQuickW < 1}
-          onExecute={() => {
-            onDispatchAction('collect_water', { water: safeQuickW });
-            onClose();
-          }}
-          clearLabel="Clear quick water count"
-          decLabel="Decrease quick water count"
-          incLabel="Increase quick water count"
-          allLabel="Select all water collectors"
-        />
-      )}
-
-      {!isWaterTile && onProspect && (
-        <button
-          type="button"
-          role="menuitem"
-          disabled={(freeUnits.prospector ?? 0) < 1}
-          onClick={() => {
-            onProspect();
-            onClose();
-          }}
-          className={`flex items-center justify-between rounded border px-2 py-1 font-semibold transition ${
-            (freeUnits.prospector ?? 0) >= 1
-              ? 'border-cyan-700/60 bg-slate-900 text-cyan-300 hover:bg-slate-800'
-              : 'cursor-not-allowed border-slate-800 bg-slate-950/60 text-slate-500'
-          }`}
-        >
-          <span>Prospect Tile</span>
-          <span className="font-mono text-[10px]">{freeUnits.prospector ?? 0} free</span>
-        </button>
-      )}
-
-      <div className="mt-0.5 grid grid-cols-2 gap-1.5">
-        <button
-          type="button"
-          role="menuitem"
-          onClick={() => navigateView('build')}
-          className="flex items-center justify-between rounded bg-slate-800/90 px-2 py-1.5 font-semibold text-amber-300 hover:bg-slate-800"
-        >
-          <span>Build</span>
-          <span aria-hidden="true">→</span>
-        </button>
-        <button
-          type="button"
-          role="menuitem"
-          onClick={() => navigateView('team')}
-          className="flex items-center justify-between rounded bg-slate-800/90 px-2 py-1.5 font-semibold text-orange-300 hover:bg-slate-800"
-        >
-          <span>Team</span>
-          <span aria-hidden="true">→</span>
-        </button>
-      </div>
-
-      {prospectionReport && (
-        <button
-          type="button"
-          role="menuitem"
-          onClick={() => navigateView('intel')}
-          className="flex items-center justify-between rounded border border-emerald-700/60 bg-emerald-950/40 px-2 py-1 font-semibold text-emerald-300 hover:bg-emerald-950/70"
-        >
-          <span>Intel Report</span>
-          <span aria-hidden="true">→</span>
-        </button>
-      )}
-    </div>
-  );
 
   const renderBuildView = () => (
     <div className="flex min-h-0 flex-col gap-1.5">
       <div className="flex items-center justify-between gap-1.5">
         <button
           type="button"
-          onClick={() => navigateView('quick')}
+          onClick={() => navigateView('radial')}
           className="rounded border border-slate-700 px-1.5 py-0.5 text-[10px] text-slate-300 hover:bg-slate-800"
         >
           ← Back
@@ -970,72 +908,60 @@ export default function TileActionMenu({
       <div className="flex items-center justify-between gap-1.5">
         <button
           type="button"
-          onClick={() => navigateView('quick')}
+          onClick={() => navigateView('radial')}
           className="rounded border border-slate-700 px-1.5 py-0.5 text-[10px] text-slate-300 hover:bg-slate-800"
         >
           ← Back
         </button>
-        <span className="font-semibold text-orange-300">Custom Team</span>
-        <button
-          type="button"
-          role="menuitem"
-          onClick={() => navigateView('build')}
-          className="rounded border border-amber-700/60 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300 hover:bg-slate-800"
-        >
-          Build →
-        </button>
+        <span className="font-semibold text-orange-300">Send Team</span>
+        <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[9px] text-slate-300">
+          {isWaterTile ? 'Auto Water' : 'Auto Role'}
+        </span>
       </div>
 
-      <UnitQuantityRow
-        label={`Gather (${freeUnits.gatherer ?? 0})`}
-        accentClass="text-sky-300"
-        value={safeTeamG}
-        min={0}
-        max={freeUnits.gatherer ?? 0}
-        onChange={setTeamG}
-      />
-      <UnitQuantityRow
-        label={`Hunt (${freeUnits.hunter ?? 0})`}
-        accentClass="text-red-400"
-        value={safeTeamH}
-        min={0}
-        max={freeUnits.hunter ?? 0}
-        onChange={setTeamH}
-      />
-      {extraEligibleIds
-        .filter((uid) => (freeUnits[uid] ?? 0) > 0)
-        .map((uid) => (
-          <UnitQuantityRow
-            key={uid}
-            label={`${UNITS[uid]?.name ?? uid} (${freeUnits[uid] ?? 0})`}
-            accentClass="text-amber-200"
-            value={safeTeamExtras[uid] ?? 0}
-            min={0}
-            max={freeUnits[uid] ?? 0}
-            onChange={(nextVal) => setTeamExtras((p) => ({ ...p, [uid]: nextVal }))}
-          />
-        ))}
-      {isWaterTile && (
-        <UnitQuantityRow
-          label={`Water (${maxTeamWater})`}
-          accentClass="text-cyan-300"
-          value={safeTeamW}
-          min={0}
-          max={maxTeamWater}
-          onChange={setTeamW}
-        />
-      )}
+      <div className="max-h-56 space-y-1.5 overflow-y-auto pr-0.5">
+        {TEAM_ELIGIBLE_UNIT_IDS.map((uid) => {
+          const def = UNITS[uid];
+          const avail = Math.max(0, freeUnits[uid] ?? 0);
+          return (
+            <UnitQuantityRow
+              key={uid}
+              label={`${def?.name ?? uid} (${avail}) · ${getTeamUnitRoleLabel(uid)}`}
+              accentClass={
+                uid === 'gatherer'
+                  ? 'text-sky-300'
+                  : uid === 'hunter'
+                    ? 'text-red-400'
+                    : 'text-amber-200'
+              }
+              value={safeTeamUnits[uid] ?? 0}
+              min={0}
+              max={avail}
+              onChange={(nextVal) =>
+                setTeamSelection((prev) => ({ ...prev, [uid]: nextVal }))
+              }
+            />
+          );
+        })}
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-1 rounded border border-slate-800 bg-slate-950/90 px-2 py-1 font-mono text-[10px] text-slate-300">
+        <span>
+          Units: <strong className="text-slate-100">{totalTeam}</strong>
+        </span>
+        <span>
+          Speed: <strong className="text-emerald-300">{teamSpeed} km/h</strong>
+        </span>
+        <span>
+          Carry: <strong className="text-amber-200">{teamCarryCapacity} bulk</strong>
+        </span>
+      </div>
 
       <button
         type="button"
         disabled={totalTeam < 1}
         onClick={() => {
-          onDispatchAction('team', {
-            gatherer: safeTeamG,
-            hunter: safeTeamH,
-            water: safeTeamW,
-            ...safeTeamExtras,
-          });
+          onDispatchAction('team', safeTeamUnits);
           onClose();
         }}
         className={`w-full rounded px-2 py-1.5 font-semibold transition ${
@@ -1055,7 +981,7 @@ export default function TileActionMenu({
       <div className="flex items-center justify-between gap-1.5">
         <button
           type="button"
-          onClick={() => navigateView('quick')}
+          onClick={() => navigateView('radial')}
           className="rounded border border-slate-700 px-1.5 py-0.5 text-[10px] text-slate-300 hover:bg-slate-800"
         >
           ← Back
@@ -1089,16 +1015,18 @@ export default function TileActionMenu({
       role="menu"
       aria-label={`Actions for tile (${menuState.x}, ${menuState.y})`}
       style={{ left: `${clampedLeft}px`, top: `${clampedTop}px` }}
-      className="fixed z-50 flex max-h-[calc(100vh-16px)] w-72 flex-col overflow-hidden rounded-lg border border-slate-700 bg-slate-900/95 p-2 text-xs text-slate-100 shadow-2xl backdrop-blur"
+      className={
+        isRadialView
+          ? 'fixed z-50 flex flex-col items-center p-0 text-xs text-slate-100'
+          : 'fixed z-50 flex max-h-[calc(100vh-16px)] w-72 flex-col overflow-hidden rounded-lg border border-slate-700 bg-slate-900/95 p-2 text-xs text-slate-100 shadow-2xl backdrop-blur'
+      }
     >
-      {renderHeader()}
+      {!isRadialView && renderHeader()}
 
       {isAbandoned ? (
         <p className="px-1 py-2 text-red-300">
           Village Abandoned. Click Start New Village or Reset Village to continue.
         </p>
-      ) : activeView === 'building' && buildingOnTile ? (
-        renderBuildingView()
       ) : !isExplored ? (
         <p className="px-1 py-2 text-slate-400">
           Unexplored Fog tile. Send a team to an adjacent explored tile to reveal on return.
@@ -1110,7 +1038,7 @@ export default function TileActionMenu({
       ) : activeView === 'intel' ? (
         renderIntelView()
       ) : (
-        renderQuickView()
+        renderRadialView()
       )}
     </div>
   );

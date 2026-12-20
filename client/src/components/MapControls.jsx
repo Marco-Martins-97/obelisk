@@ -83,7 +83,10 @@ export default function MapControls({
   activeForcedClimateCount = 0,
   username = 'User',
   onChangeUsername = null,
+  controlsLayout = 'top',
+  onToggleControlsLayout = null,
 }) {
+  const isLeft = controlsLayout === 'left';
   const [draftSeed, setDraftSeed] = useState(seed);
   const [prevSeed, setPrevSeed] = useState(seed);
   const [draftUsername, setDraftUsername] = useState(username);
@@ -117,39 +120,62 @@ export default function MapControls({
   return (
     <section
       aria-label="Sandbox map controls"
-      className="border-b border-slate-800 bg-slate-900/90 px-4 py-3"
+      className={
+        isLeft
+          ? 'flex flex-col gap-3 rounded-lg border border-slate-800 bg-slate-900/90 p-3'
+          : 'border-b border-slate-800 bg-slate-900/90 px-4 py-3'
+      }
     >
-      <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-3">
-          <div
-            className="inline-flex rounded-lg border border-slate-700 bg-slate-950 p-0.5 text-xs"
-            role="group"
-            aria-label="Map view mode"
-          >
-            <button
-              type="button"
-              aria-pressed={viewMode === 'gameplay'}
-              onClick={() => onViewModeChange('gameplay')}
-              className={`rounded-md px-3 py-1 font-medium transition ${
-                viewMode === 'gameplay'
-                  ? 'bg-amber-500 text-slate-950'
-                  : 'text-slate-300 hover:text-white'
-              }`}
+      <div
+        className={
+          isLeft
+            ? 'flex flex-col gap-2.5'
+            : 'mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3'
+        }
+      >
+        <div className={isLeft ? 'flex flex-col gap-2' : 'flex flex-wrap items-center gap-3'}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div
+              className="inline-flex rounded-lg border border-slate-700 bg-slate-950 p-0.5 text-xs"
+              role="group"
+              aria-label="Map view mode"
             >
-              Gameplay
-            </button>
-            <button
-              type="button"
-              aria-pressed={viewMode === 'dev'}
-              onClick={() => onViewModeChange('dev')}
-              className={`rounded-md px-3 py-1 font-medium transition ${
-                viewMode === 'dev'
-                  ? 'bg-sky-500 text-slate-950'
-                  : 'text-slate-300 hover:text-white'
-              }`}
-            >
-              Dev
-            </button>
+              <button
+                type="button"
+                aria-pressed={viewMode === 'gameplay'}
+                onClick={() => onViewModeChange('gameplay')}
+                className={`rounded-md px-3 py-1 font-medium transition ${
+                  viewMode === 'gameplay'
+                    ? 'bg-amber-500 text-slate-950'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                Gameplay
+              </button>
+              <button
+                type="button"
+                aria-pressed={viewMode === 'dev'}
+                onClick={() => onViewModeChange('dev')}
+                className={`rounded-md px-3 py-1 font-medium transition ${
+                  viewMode === 'dev'
+                    ? 'bg-sky-500 text-slate-950'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                Dev
+              </button>
+            </div>
+
+            {onToggleControlsLayout && (
+              <button
+                type="button"
+                aria-label="Toggle controls layout"
+                onClick={onToggleControlsLayout}
+                className="rounded-md border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] font-medium text-slate-300 hover:border-amber-400/70 hover:text-amber-200"
+              >
+                {isLeft ? 'Dock Top' : 'Dock Left'}
+              </button>
+            )}
           </div>
 
           {onToggleFog && (
@@ -165,7 +191,14 @@ export default function MapControls({
           )}
 
           {onChangeUsername && (
-            <form onSubmit={handleUsernameSubmit} className="inline-flex items-center gap-1.5 border-l border-slate-800 pl-3 text-xs">
+            <form
+              onSubmit={handleUsernameSubmit}
+              className={
+                isLeft
+                  ? 'flex flex-wrap items-center gap-1.5 border-t border-slate-800 pt-2 text-xs'
+                  : 'inline-flex items-center gap-1.5 border-l border-slate-800 pl-3 text-xs'
+              }
+            >
               <label htmlFor="sandbox-username-input" className="text-slate-400">
                 User
               </label>
@@ -247,7 +280,13 @@ export default function MapControls({
       </div>
 
       {viewMode === 'dev' && (
-        <div className="mx-auto mt-2.5 flex max-w-7xl flex-wrap items-center gap-2 text-xs">
+        <div
+          className={
+            isLeft
+              ? 'flex flex-wrap items-center gap-1.5 border-t border-slate-800 pt-2 text-xs'
+              : 'mx-auto mt-2.5 flex max-w-7xl flex-wrap items-center gap-2 text-xs'
+          }
+        >
           <span className="text-slate-400">Layer:</span>
           {BASE_DEV_LAYERS.map((layer) => (
             <button
@@ -303,7 +342,7 @@ export default function MapControls({
             </button>
           ))}
 
-          <div className="ml-auto flex items-center gap-3">
+          <div className={isLeft ? 'flex flex-col gap-1.5 pt-1' : 'ml-auto flex items-center gap-3'}>
             <label className="inline-flex cursor-pointer items-center gap-1.5 text-slate-300">
               <input
                 type="checkbox"
@@ -330,7 +369,11 @@ export default function MapControls({
       {(onUnlockTerritory || onUnlockContinent || onSpawnColony || onToggleTestMode || onJumpDays || onGrantResource || onTriggerClimateEvent || (isAbandoned && onReviveVillage)) && (
         <div
           aria-label="Sandbox cheat tools"
-          className="mx-auto mt-2.5 flex max-w-7xl flex-wrap items-center gap-2 border-t border-slate-800 pt-2.5 text-xs"
+          className={
+            isLeft
+              ? 'flex flex-col gap-2 border-t border-slate-800 pt-2.5 text-xs'
+              : 'mx-auto mt-2.5 flex max-w-7xl flex-wrap items-center gap-2 border-t border-slate-800 pt-2.5 text-xs'
+          }
         >
           {onToggleTestMode && (
             <button
@@ -384,7 +427,13 @@ export default function MapControls({
           )}
 
           {onJumpDays && (
-            <div className="flex items-center gap-1.5 border-l border-slate-800 pl-2">
+            <div
+              className={
+                isLeft
+                  ? 'flex flex-wrap items-center gap-1.5 border-t border-slate-800 pt-2'
+                  : 'flex items-center gap-1.5 border-l border-slate-800 pl-2'
+              }
+            >
               <button
                 type="button"
                 onClick={() => onJumpDays(1)}
@@ -410,7 +459,7 @@ export default function MapControls({
           )}
 
           {onGrantResource && (
-            <div className="ml-auto flex flex-wrap items-center gap-1.5">
+            <div className={isLeft ? 'flex flex-wrap items-center gap-1.5 border-t border-slate-800 pt-2' : 'ml-auto flex flex-wrap items-center gap-1.5'}>
               <select
                 aria-label="Sandbox resource"
                 value={selectedResourceId}
@@ -446,7 +495,13 @@ export default function MapControls({
           )}
 
           {onTriggerClimateEvent && (
-            <div className="flex flex-wrap items-center gap-1.5 border-l border-slate-800 pl-2">
+            <div
+              className={
+                isLeft
+                  ? 'flex flex-wrap items-center gap-1.5 border-t border-slate-800 pt-2'
+                  : 'flex flex-wrap items-center gap-1.5 border-l border-slate-800 pl-2'
+              }
+            >
               <select
                 aria-label="Sandbox climate event"
                 value={selectedClimateId}

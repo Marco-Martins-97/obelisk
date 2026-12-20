@@ -192,20 +192,38 @@ export function resolveForestSpriteKey(biome, subTile, tileDetail = null) {
 }
 
 /**
- * Resolves the worked-only excavation overlay (`quarry_tile_*`, `mine_tile_*`, `clay_tile_*`)
- * for non-forest tiles that have begun extraction (`tileDetail` tracks `stoneLeft`, `oreLeft`,
- * or `clayLeft`). Unworked tiles return `null` to keep open land clean and preserve Prospector secrecy.
+ * Resolves the extractor-specific excavation overlay (`quarry_tile_*`, `mine_tile_*`, `clay_tile_*`).
+ *
+ * Option E1: When `extractorBuildingId` is specified (`'mine'`, `'quarry'`, `'clay_pit'`),
+ * returns ONLY that extractor's own 4-stage overlay across its AoE (including unworked preview tiles).
+ * When omitted, falls back to showing the most-depleted worked deposit on `tileDetail`.
  *
  * @param {object} subTile - Territory sub-tile object.
  * @param {object | null} [tileDetail=null] - Sparse persistent `tileDetails["x,y"]`.
+ * @param {string | null} [extractorBuildingId=null] - Active AoE extractor building ID.
  * @returns {string | null} Key inside `SPRITE_SHEETS.terrain.frames`, or null.
  */
-export function resolveExcavationSpriteKey(subTile, tileDetail = null) {
-  if (!tileDetail || !subTile || subTile.isWater || !subTile.buildable) {
+export function resolveExcavationSpriteKey(subTile, tileDetail = null, extractorBuildingId = null) {
+  if (!subTile || subTile.isWater || !subTile.buildable) {
     return null;
   }
 
-  const rem = getTileRemainingResources(subTile, tileDetail);
+  const rem = getTileRemainingResources(subTile, tileDetail ?? {});
+
+  if (extractorBuildingId === 'mine') {
+    if (rem.totalOreMax <= 0) return null;
+    return `mine_tile_${getDepletionStage(rem.totalOreLeft, rem.totalOreMax)}`;
+  }
+  if (extractorBuildingId === 'quarry') {
+    if (rem.stoneMax <= 0) return null;
+    return `quarry_tile_${getDepletionStage(rem.stoneLeft, rem.stoneMax)}`;
+  }
+  if (extractorBuildingId === 'clay_pit') {
+    if (rem.clayMax <= 0) return null;
+    return `clay_tile_${getDepletionStage(rem.clayLeft, rem.clayMax)}`;
+  }
+
+  if (!tileDetail) return null;
   const candidates = [];
 
   if (tileDetail.oreLeft !== undefined && rem.totalOreMax > 0) {

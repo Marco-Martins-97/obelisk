@@ -313,16 +313,16 @@ describe('Technology tree triggers, tool modifiers & Main Tier/Level Age control
     });
     expect(allowedUpgrade.cost.copper_ingot).toBeUndefined();
 
-    // Downgrade is always free at 0 cost.
+    // Tier downgrade is disabled (players can construct earlier-tier buildings directly from the Build menu).
     const freeDowngrade = getMainTierChangeRule({
       currentMainTier: 2,
       targetMainTier: 1,
       unlockedTechs: ['wood_tools', 'stone_tools', 'copper_age'],
     });
     expect(freeDowngrade).toMatchObject({
-      allowed: true,
+      allowed: false,
       direction: 'downgrade',
-      isFree: true,
+      isFree: false,
       cost: {},
       buildTimeHours: 0,
       targetAge: 'stone',
@@ -928,10 +928,12 @@ describe('Stage 4 Copper Age: Smithy tools, fractional Tier scaling, auto-produc
     expect(calculateMaxPopulation([{ buildingId: 'house', tier: 2, level: 1, status: 'active' }])).toBe(40);
   });
 
-  it('provides Smithy with build cost, 6 Stone/Bone -> 6 Copper tool branches, 1-pop Scouts/Caravans, Wall bonus & Bronze trigger', () => {
+  it('provides Smithy with build cost, Copper tool branches splitting from copper_age, 1-pop Scouts/Caravans, Wall bonus & Bronze trigger', () => {
     expect(BUILDINGS.smithy.cost).toEqual({ sticks: 10, small_stones: 8, clay: 6, copper_ingot: 1 });
-    expect(TECHNOLOGIES.bone_pickaxe.cost).toEqual({ bones: 2, sticks: 3 });
-    expect(TECHNOLOGIES.copper_pickaxe.prerequisites).toEqual(['bone_pickaxe']);
+    expect(TECHNOLOGIES.bone_pickaxe).toBeUndefined();
+    expect(TECHNOLOGIES.stone_spear).toBeUndefined();
+    expect(TECHNOLOGIES.copper_pickaxe.prerequisites).toEqual(['copper_age']);
+    expect(TECHNOLOGIES.bronze_pickaxe.prerequisites).toEqual(['copper_pickaxe', 'bronze_age']);
     expect(UNITS.scout.popCost).toBe(1);
     expect(UNITS.scout.requiredAnimal).toEqual({ horse: 1 });
     expect(UNITS.caravan.popCost).toBe(1);
@@ -1087,12 +1089,20 @@ describe('Stage 4 Copper Age: Smithy tools, fractional Tier scaling, auto-produc
       continentSize: 100,
       targetTile: tile,
       targetRockOres: ['copper', 'flux'],
-      units: { scout: 1, gatherer: 2 },
+      units: { scout: 1, prospector: 1 },
       rng: createPrng(42),
     });
     expect(scoutOnly.newlyRevealedCount).toBe(9);
     expect(scoutOnly.intelOnly).toBe(true);
     expect(scoutOnly.itemsBroughtBack).toEqual({});
+
+    // Expedition carryCapacity stacks additively across combat escorts and caravans (100*18 + 10*150 = 3300).
+    const heavyPlan = calculateContinentExpeditionPlan({
+      from: { x: 10, y: 10 },
+      to: { x: 14, y: 10 },
+      units: { spearman: 100, caravan: 10 },
+    });
+    expect(heavyPlan.carryCapacity).toBe(3300);
 
     const withCaravan = resolveContinentExpedition({
       continentFog: fog,

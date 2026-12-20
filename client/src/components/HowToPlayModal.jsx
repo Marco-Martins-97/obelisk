@@ -108,8 +108,9 @@ export default function HowToPlayModal({ isOpen, onClose }) {
                   <p>
                     Daily order is <strong>Villager FEFO → Rats → Overnight Spoilage</strong>. Only active{' '}
                     <strong>Pop Used</strong> consumes <strong>1 Food + 1 Water Jar</strong>/day (4 real hours at 6×).
-                    Keep average building condition at <strong>≥80%</strong> to prevent Rats (10 rats eat 1 food/day);
-                    upgrading any building restores it to <strong>100%</strong>. Cook Rich Meals (<strong>Hunter&apos;s Stew</strong>,{' '}
+                    Keep average building condition at <strong>≥70%</strong> to prevent Rats (up to{' '}
+                    <strong>5,000</strong> rats; 10 rats eat 1 food/day); upgrading any building restores it to{' '}
+                    <strong>100%</strong>. Cook Rich Meals (<strong>Hunter&apos;s Stew</strong>,{' '}
                     <strong>Meat Pie</strong>, <strong>Seafood Platter</strong>, <strong>Royal Banquet</strong>) for
                     high nutrition.
                   </p>
@@ -165,10 +166,10 @@ export default function HowToPlayModal({ isOpen, onClose }) {
                   <h3 className="font-semibold text-amber-200">1. Daily Farms, Greenhouses &amp; Orchards</h3>
                   <p>
                     <strong>Farmsteads</strong> unlock an expanding placement zone (<strong>5 → 9 → 13 → 21</strong>{' '}
-                    tiles) for daily auto-producing <strong>Crop Fields</strong>, <strong>Greenhouses</strong>{' '}
+                    tiles) for continuously auto-producing <strong>Crop Fields</strong>, <strong>Greenhouses</strong>{' '}
                     (Iron Age, max 3, <strong>±10°C</strong> temp buffer), <strong>Orchards</strong>,{' '}
-                    <strong>Animal Pens</strong>, and <strong>Apiaries</strong>. Plots produce immediately every day
-                    per planted slot and pause safely (0/day, no death) outside temp/moisture limits. Use{' '}
+                    <strong>Animal Pens</strong>, and <strong>Apiaries</strong>. Output trickles into storage live
+                    using daily mean temperature and pauses safely (0/day, no death) outside temp/moisture limits. Use{' '}
                     <strong>Clear Field</strong> / <strong>Clear Orchard</strong> anytime (preserving N/P/K nutrients).{' '}
                     <strong>Windmills</strong> &amp; <strong>Watermills</strong> run up to <strong>5</strong> parallel
                     recipe slots.

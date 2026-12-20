@@ -772,7 +772,7 @@ export function rollDailyTimberForestDiscoveries({
     if (eligibleSpecies.length > 0) {
       categoryPool.push({ value: 'animal', weight: weights.animal ?? 23 });
     }
-    if (unlockedSet.has('stone_hoe')) {
+    if (unlockedSet.has('copper_age')) {
       categoryPool.push({ value: 'queen_bee', weight: weights.queen_bee ?? 12 });
     }
 

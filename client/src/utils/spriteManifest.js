@@ -1293,9 +1293,9 @@ export const SPRITE_SHEETS = Object.freeze({
     "cellW": 16,
     "cellH": 16,
     "cols": 16,
-    "rows": 7,
+    "rows": 6,
     "width": 256,
-    "height": 112,
+    "height": 96,
     "frames": {
       "action_gather": [
         0,
@@ -1413,285 +1413,253 @@ export const SPRITE_SHEETS = Object.freeze({
         12,
         1
       ],
-      "tech_stone_axe": [
-        13,
-        1
-      ],
       "tech_copper_axe": [
-        14,
-        1
-      ],
-      "tech_bone_pickaxe": [
-        15,
+        13,
         1
       ],
       "tech_copper_pickaxe": [
-        0,
-        2
-      ],
-      "tech_stone_hoe": [
-        1,
-        2
+        14,
+        1
       ],
       "tech_copper_hoe": [
-        2,
-        2
-      ],
-      "tech_stone_spear": [
-        3,
-        2
+        15,
+        1
       ],
       "tech_copper_spear": [
-        4,
-        2
-      ],
-      "tech_stone_shovel": [
-        5,
+        0,
         2
       ],
       "tech_copper_shovel": [
-        6,
-        2
-      ],
-      "tech_stone_hammer": [
-        7,
+        1,
         2
       ],
       "tech_copper_hammer": [
-        8,
-        2
-      ],
-      "tech_stone_knife": [
-        9,
+        2,
         2
       ],
       "tech_copper_knife": [
-        10,
-        2
-      ],
-      "tech_stone_sickle": [
-        11,
+        3,
         2
       ],
       "tech_copper_sickle": [
-        12,
+        4,
         2
       ],
       "tech_copper_saw": [
-        13,
+        5,
         2
       ],
       "tech_copper_sword": [
-        14,
+        6,
         2
       ],
       "tech_wood_shield": [
-        15,
+        7,
         2
       ],
       "tech_wood_bow": [
-        0,
-        3
+        8,
+        2
       ],
       "tech_leather_working": [
-        1,
-        3
+        9,
+        2
       ],
       "tech_leather_armor": [
-        2,
-        3
+        10,
+        2
       ],
       "tech_saddle": [
-        3,
-        3
+        11,
+        2
       ],
       "tech_bronze_age": [
-        4,
-        3
+        12,
+        2
       ],
       "tech_bronze_axe": [
-        5,
-        3
+        13,
+        2
       ],
       "tech_bronze_pickaxe": [
-        6,
-        3
+        14,
+        2
       ],
       "tech_bronze_hoe": [
-        7,
-        3
+        15,
+        2
       ],
       "tech_bronze_spear": [
-        8,
+        0,
         3
       ],
       "tech_bronze_shovel": [
-        9,
+        1,
         3
       ],
       "tech_bronze_hammer": [
-        10,
+        2,
         3
       ],
       "tech_bronze_knife": [
-        11,
+        3,
         3
       ],
       "tech_bronze_sickle": [
-        12,
+        4,
         3
       ],
       "tech_bronze_saw": [
-        13,
+        5,
         3
       ],
       "tech_bronze_sword": [
-        14,
+        6,
         3
       ],
       "tech_bronze_shield": [
-        15,
+        7,
         3
       ],
       "tech_bronze_armor": [
-        0,
-        4
+        8,
+        3
       ],
       "tech_composite_bow": [
-        1,
-        4
+        9,
+        3
       ],
       "tech_iron_age": [
-        2,
-        4
+        10,
+        3
       ],
       "tech_iron_axe": [
-        3,
-        4
+        11,
+        3
       ],
       "tech_iron_pickaxe": [
-        4,
-        4
+        12,
+        3
       ],
       "tech_iron_hoe": [
-        5,
-        4
+        13,
+        3
       ],
       "tech_iron_spear": [
-        6,
-        4
+        14,
+        3
       ],
       "tech_iron_shovel": [
-        7,
-        4
+        15,
+        3
       ],
       "tech_iron_hammer": [
-        8,
+        0,
         4
       ],
       "tech_iron_knife": [
-        9,
+        1,
         4
       ],
       "tech_iron_sickle": [
-        10,
+        2,
         4
       ],
       "tech_iron_saw": [
-        11,
+        3,
         4
       ],
       "tech_iron_sword": [
-        12,
+        4,
         4
       ],
       "tech_iron_shield": [
-        13,
+        5,
         4
       ],
       "tech_iron_armor": [
-        14,
+        6,
         4
       ],
       "tech_longbow": [
-        15,
+        7,
         4
       ],
       "tech_crossbow": [
-        0,
-        5
+        8,
+        4
       ],
       "tech_tech_windmill": [
-        1,
-        5
+        9,
+        4
       ],
       "tech_tech_watermill": [
-        2,
-        5
+        10,
+        4
       ],
       "tech_steel_age": [
-        3,
-        5
+        11,
+        4
       ],
       "tech_steel_axe": [
-        4,
-        5
+        12,
+        4
       ],
       "tech_steel_pickaxe": [
-        5,
-        5
+        13,
+        4
       ],
       "tech_steel_hoe": [
-        6,
-        5
+        14,
+        4
       ],
       "tech_steel_spear": [
-        7,
-        5
+        15,
+        4
       ],
       "tech_steel_shovel": [
-        8,
+        0,
         5
       ],
       "tech_steel_hammer": [
-        9,
+        1,
         5
       ],
       "tech_steel_knife": [
-        10,
+        2,
         5
       ],
       "tech_steel_sickle": [
-        11,
+        3,
         5
       ],
       "tech_steel_saw": [
-        12,
+        4,
         5
       ],
       "tech_steel_sword": [
-        13,
+        5,
         5
       ],
       "tech_steel_shield": [
-        14,
+        6,
         5
       ],
       "tech_steel_armor": [
-        15,
+        7,
         5
       ],
       "tech_black_steel_alloy": [
-        0,
-        6
+        8,
+        5
       ],
       "tech_red_steel_alloy": [
-        1,
-        6
+        9,
+        5
       ],
       "tech_blue_steel_alloy": [
-        2,
-        6
+        10,
+        5
       ]
     }
   }
