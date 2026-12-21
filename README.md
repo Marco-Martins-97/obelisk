@@ -2,7 +2,7 @@
 
 > **An asynchronous, browser-based MMORTS** combining *Tribal Wars*-style world exploration and marketplace trading with *TerraFirmaCraft*-inspired geological scarcity, prospecting, and seasonal survival.
 
-**Current Version:** `v0.9.0 (Stage 9 — Pre-Backend Overhaul + Fixes)` *(Stages 0–9 Complete — Stone through Steel Age Vertical Slices, Organic Island Continent & 2-Layer Deep Stone, Continuous Auto-Producing Farms + Greenhouse, Rats `<70%` / `5k`, Per-User/Per-Tile Saves & Shared Fog, Copper-Split Sequential Techs, 3×3 Radial Action Menu + Option T1 Auto-Role Teams, Option E1 Overlays, Stockpile Option S1 & Top/Left Controls Layout)*  
+**Current Version:** `v0.9.0 (Stage 9 — Complete)` *(Stone through Steel Age Vertical Slices, Organic Island Continent & 2-Layer Deep Stone, Continuous Diurnal Farming + Cotton/Cloth + Greenhouse, Independent Weapon/Shield/Armor Gear Slots, DN3 Day/Night Visuals & Per-Crop Sprites, Rats `<70%` / `5k`, Per-Tier Stables Slots, Per-User/Per-Tile Saves & Shared Fog, Copper-Split Sequential Techs, 3×3 Radial Menu + Option T1 Teams, Option E1 Overlays, Stockpile Option S1 & Top/Left Controls Layout)*  
 **Platform Note:** Built for **Desktop web browsers** (left/right-click context menus, tile hover tooltips, and scroll-wheel map zoom); some interactions do not work on phones or small touch screens yet.  
 **Tech Stack:** React 19 · React Router 8 · Vite 8 · Tailwind CSS v4 · Pure ES6+ ESM Workspaces · Vitest · ESLint *(Backend Stage 10+: Node.js, Express, MongoDB, Socket.io, BullMQ)*
 
@@ -33,7 +33,7 @@
 ### 4. High-Performance HTML5 Canvas Viewport (`/client`)
 - **Viewport Frustum Culling (`getVisibleTileRange`):** Renders only on-screen tiles `+ 1` tile margin, keeping draw cost bounded by screen pixels regardless of map size, paired with clamped pan and cursor-anchored zoom.
 - **Dual Map Modes:**
-  - **Gameplay View:** Deterministic PNG sprite atlases (`48×48` buildings/terrain, `32×32` units & smooth 106-icon items, `16×16` overlays in `client/public/sprites/`) rendering biomes, treeless woodland floors vs 4-stage Forest & worked Quarry/Mine/Clay Pit depletion overlays, contextual radial City zones (`1 / 5 / 9 / 13 / 21 / 49` Capital) and `Watchtower` (`9 / 13 / 21`) protection auras, crenellated `wall_edge_t2..t5` City Wall perimeters, 3/4 tiered building silhouettes + plot states, stackable `2×2` action/status/mission badges (including `Depleted`), and Neutral/Ally/Enemy Continent villages.
+  - **Gameplay View:** Deterministic PNG sprite atlases (`48×48` buildings [`143` frames incl. `11` per-crop field sprites] & terrain [`80` frames incl. DN3 `_night` variants], `32×32` units [`15`] & smooth `112`-icon items incl. `Cotton` & `Cloth`, `16×16` overlays [`93` incl. `status_paused` & `status_rats`] in `client/public/sprites/`) rendering biomes, DN3 Day/Night twilight + emissive building glows, treeless woodland floors vs 4-stage Forest & worked Quarry/Mine/Clay Pit depletion overlays (`% left` in Gameplay UI), contextual radial City zones (`1 / 5 / 9 / 13 / 21 / 49` Capital) and `Watchtower` (`9 / 13 / 21`) protection auras, crenellated `wall_edge_t2..t5` City Wall perimeters, 3/4 tiered building silhouettes + plot states, stackable `2×2` action/status/mission badges (including `Depleted` & `Paused`), and Neutral/Ally/Enemy Continent villages.
   - **Dev View:** Data layer heatmaps (`Biome`, grayscale `Elevation`, `Temperature`, `Moisture`, `Stone`, `Forest`, and dynamic per-ore layers), `10×` local contrast amplification on Territory gradients, an **Unbuildable (60% Red)** overlay toggle, and hex `tileSeed` inspection.
 
 ### 5. Stone → Steel Age Playable Loop, Calibration & Offline Mode (`/shared` & `/client`)
@@ -63,7 +63,7 @@ Obelisk/
 ├── shared/                  # @obelisk/shared — Isomorphic ES6+ (zero Node/DOM APIs)
 │   ├── config/              # gameBalance, worldConstants, worldGeology, resources, units, buildings, recipes, technologies, farming
 │   ├── generators/          # prng.js, noise.js, continentGenerator.js, territoryGenerator.js
-│   ├── utils/               # tileMasks, stoneAgeMath, extractionMath, farmingAndBreedingMath, climateEvents, copperAgeMath
+│   ├── utils/               # tileMasks, unitGearMath, stoneAgeMath, extractionMath, farmingAndBreedingMath, climateEvents, copperAgeMath
 │   └── tests/               # Vitest determinism, invariant, Stone Age, Stage 8 calibration, and benchmark suites
 ├── server/                  # @obelisk/server — Backend workspace (Stage 10+)
 ├── docs/                    # Tracked domain specifications & player guide
@@ -86,7 +86,7 @@ Obelisk/
 # 1. Install workspace dependencies from the repository root
 npm install
 
-# 2. Run all unit & UI component tests (113 tests across 9 suites)
+# 2. Run all unit & UI component tests (132 tests across 10 suites)
 npm test
 
 # 3. Regenerate deterministic PNG sprite sheets (when modifying scripts/generateSprites.js)
@@ -117,7 +117,8 @@ npm run build:client
 | **Stage 6** | Iron Age vertical slice: evolving multi-tier buildings, `50` Ruins & Blueprints, Windmill/Watermill auto-crafting, Coal & Steel smelting (`steel_age`), Iron tools/`longbow`/`crossbow`, `Knight`/`Heavy Wagon`/`Merchant Ship`, Colonization, Abandoned Village Conquest & 1-Capital rule | Complete (`v0.6.0`) |
 | **Stage 7** | Steel Age vertical slice: Tier 5 buildings & units, Steel tools, Black/Red/Blue Mythic Steel alloys, 3-Depth Obelisk expeditions, Tribal-Wars Support/Resource convoys, Sandbox Test Mode & HUD/spawn-tier polish (`/shared` + `/client`) | Complete (`v0.7.0`) |
 | **Stage 8** | Stage 8 economy/capacity rebalance, `gameBalance.js`, parallel crafting & 5-slot mills, Water Barrels, Forest finds, Stables, Obelisk difficulty scaling, Hybrid 3/4 sprite atlases, 4-stage resource depletion & Neutral Continent villages (`/shared` + `/client`) | Complete (`v0.8.0`) |
-| **Stage 9** | Express API, MongoDB sparse deltas, Socket.io live sync, BullMQ expeditions & Multiplayer PvP Conquest (`/server`) | Planned |
+| **Stage 9** | Pre-backend overhaul: Island Continent, 2-Layer Deep Stone, diurnal continuous farming + `11` crops (`Cotton` → `Cloth`), independent Weapon/Shield/Armor gear slots (1-material costs, Option A + A2), DN3 Day/Night & per-crop sprites, `status_paused`, `% left` extraction UI, per-Tier Stables slots, Rats `<70%` / `5k`, per-user/tile saves & UX polish (`/shared` + `/client`) | Complete (`v0.9.0`) |
+| **Stage 10** | Express API, MongoDB sparse deltas, Socket.io live sync, BullMQ expeditions & Multiplayer PvP Conquest (`/server`) | Planned |
 
 See [GAME_OVERVIEW.md](./GAME_OVERVIEW.md) and [`docs/`](./docs/) for full specifications.
 

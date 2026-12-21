@@ -170,24 +170,26 @@ export default function HowToPlayModal({ isOpen, onClose }) {
                   <h3 className="font-semibold text-amber-200">1. Daily Farms, Greenhouses &amp; Orchards</h3>
                   <p>
                     <strong>Farmsteads</strong> unlock an expanding placement zone (<strong>5 → 9 → 13 → 21</strong>{' '}
-                    tiles) for continuously auto-producing <strong>Crop Fields</strong>, <strong>Greenhouses</strong>{' '}
-                    (Iron Age, max 3, <strong>±10°C</strong> temp buffer), <strong>Orchards</strong>,{' '}
-                    <strong>Animal Pens</strong>, and <strong>Apiaries</strong>. Output trickles into storage live
-                    using daily mean temperature and pauses safely (0/day, no death) outside temp/moisture limits. Use{' '}
-                    <strong>Harvest Field / Orchard</strong> for a 1:1 crop or fruit collect that empties the plot
-                    (preserving N/P/K). Open the <strong>Farmstead</strong> to inspect combined and per-attachment daily
-                    output (Seed Vault removed).{' '}
-                    <strong>Windmills</strong> &amp; <strong>Watermills</strong> run up to <strong>5</strong> parallel
-                    recipe slots.
+                    tiles) for continuously auto-producing <strong>Crop Fields</strong> (<strong>11</strong> crops incl.{' '}
+                    <strong>Cotton</strong>), <strong>Greenhouses</strong> (Iron Age, max 3, <strong>±10°C</strong> temp
+                    buffer), <strong>Orchards</strong>, <strong>Animal Pens</strong>, and <strong>Apiaries</strong>.
+                    Output trickles live using <strong>Day/Night diurnal windows</strong> (50% when only Day or Night is
+                    in range); paused plots keep their crop sprite and show the <strong>Paused</strong> badge (0/day, no
+                    death). Use <strong>Harvest Field / Orchard</strong> for a 1:1 crop or fruit collect that empties
+                    the plot (preserving N/P/K). Open the <strong>Farmstead</strong> to inspect combined output incl.{' '}
+                    <strong>Stables + Barn Manure</strong> (Seed Vault removed). <strong>Windmills</strong> &amp;{' '}
+                    <strong>Watermills</strong> run up to <strong>5</strong> parallel recipe slots.
                   </p>
                 </section>
                 <section>
                   <h3 className="font-semibold text-amber-200">2. Timber Camp Finds &amp; Stables Breeding</h3>
                   <p>
-                    Active non-depleted <strong>Timber Camps</strong> make rare daily forest discoveries: biome
-                    saplings, <strong>Queen Bees</strong>, wild livestock into free Pen/Stables housing, and
-                    zero-casualty Wolf/Bear pelts, meat, and bones. Breed pairs in <strong>Stables</strong> once you
-                    hold 2+ mature adults of a species.
+                    Active non-depleted <strong>Timber Camps</strong> make daily forest discoveries (15%–40%/d):
+                    biome saplings, <strong>Queen Bees</strong>, wild livestock into free Pen/Stables housing, and
+                    zero-casualty Wolf/Bear pelts, meat, and bones. <strong>Stables</strong> gain{' '}
+                    <strong>+1 breeding slot per Tier (1–4)</strong> once you hold 2+ mature adults of a species, and
+                    combine their daily Manure inside the <strong>Farmstead</strong>. Weave <strong>Cloth</strong> at
+                    the <strong>Workshop</strong> from <strong>1 Wool</strong> or <strong>10 Cotton</strong>.
                   </p>
                 </section>
                 <section>
@@ -208,10 +210,12 @@ export default function HowToPlayModal({ isOpen, onClose }) {
                 <section>
                   <h3 className="font-semibold text-amber-200">1. Military Units, Refits &amp; Mythic Steels</h3>
                   <p>
-                    Build <strong>1 Smithy</strong> to research tools, bows, shields, and armor from Stone through
-                    Steel, then refit Barracks divisions across Tiers. Decrypting <strong>Obelisk Blueprints</strong>{' '}
-                    unlocks <strong>Black</strong> (Defense), <strong>Red</strong> (Attack), and <strong>Blue</strong>{' '}
-                    (Speed/Cargo) Mythic Steel alloys &amp; division infusions.
+                    Build <strong>1 Smithy</strong> to research independent <strong>Weapon</strong> (Attack),{' '}
+                    <strong>Armor</strong> (Defense; all combat units), and <strong>Shield</strong> (Defense) tracks
+                    costing <strong>1 tier material + secondary wood/leather/cloth</strong>. New recruits auto-equip
+                    best unlocked gear; refit standing Barracks troops per upgraded slot. Decrypting{' '}
+                    <strong>Obelisk Blueprints</strong> unlocks <strong>Black</strong> (Defense), <strong>Red</strong>{' '}
+                    (Attack), and <strong>Blue</strong> (Speed/Cargo) Mythic Steel alloys &amp; division infusions.
                   </p>
                 </section>
                 <section>
