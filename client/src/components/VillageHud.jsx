@@ -326,6 +326,13 @@ export function VillageHeaderBar({
               >
                 Village Log ({state.logs.length})
               </button>
+              <button
+                type="button"
+                onClick={() => onOpenModal('reports')}
+                className="rounded border border-rose-700/70 bg-rose-950/50 px-2.5 py-0.5 text-rose-200 hover:bg-rose-900/60"
+              >
+                Reports ({(state.battleReports ?? []).length})
+              </button>
             </>
           )}
         </div>
@@ -420,6 +427,45 @@ export function VillageHeaderBar({
           </span>
         </div>
       </div>
+
+      {Array.isArray(state.incomingAttacks) && state.incomingAttacks.length > 0 && (
+        <div
+          role="alert"
+          aria-label="Incoming attack alert"
+          className="mx-auto mt-2 flex max-w-7xl flex-wrap items-center justify-between gap-2 rounded border border-rose-500/80 bg-rose-950/75 px-3 py-1.5 text-[11px] text-rose-100"
+        >
+          <span>
+            <strong>Incoming Attack ({state.incomingAttacks.length}):</strong>{' '}
+            {state.incomingAttacks.map((atk, idx) => (
+              <span key={atk.id ?? idx} className="mr-3 font-mono">
+                @{atk.attackerUsername ?? 'Enemy'} ({atk.fromX},{atk.fromY})
+              </span>
+            ))}
+          </span>
+          <button
+            type="button"
+            onClick={() => onOpenModal('reports')}
+            className="rounded border border-rose-400/60 bg-rose-900/60 px-2 py-0.5 text-[10px] font-semibold text-rose-100 hover:bg-rose-800"
+          >
+            View Reports
+          </button>
+        </div>
+      )}
+
+      {!state.isAbandoned && (state.lowConditionDays ?? 0) > 0 && (
+        <div
+          role="alert"
+          aria-label="Low durability abandonment warning"
+          className="mx-auto mt-2 flex max-w-7xl flex-wrap items-center justify-between gap-2 rounded border border-amber-500/70 bg-amber-950/65 px-3 py-1.5 text-[11px] text-amber-100"
+        >
+          <span>
+            <strong>Low Durability Warning:</strong> Average condition &lt;20% for{' '}
+            <strong className="font-mono text-amber-300">{state.lowConditionDays}/6</strong> consecutive
+            in-game days (~{Math.max(0, 6 - state.lowConditionDays) * 4}h real time until abandonment).
+            Open <strong>Main Hall</strong> to repair!
+          </span>
+        </div>
+      )}
 
       {state.isAbandoned && (
         <div

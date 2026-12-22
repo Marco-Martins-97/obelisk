@@ -76,6 +76,7 @@ export function loadUserProfile(
     unlockedTechs: null,
     unlockedBlueprints: null,
     continentFogIndices: null,
+    diplomacy: {},
   };
   if (!storage || !seed) return empty;
   try {
@@ -87,6 +88,12 @@ export function loadUserProfile(
       Array.isArray(arr)
         ? arr.filter((c) => Number.isInteger(c?.x) && Number.isInteger(c?.y)).map((c) => ({ x: c.x, y: c.y }))
         : [];
+    const cleanDiplomacy = {};
+    if (parsed.diplomacy && typeof parsed.diplomacy === 'object') {
+      for (const [name, rel] of Object.entries(parsed.diplomacy)) {
+        if (VALID_RELATIONS.has(rel)) cleanDiplomacy[name] = rel;
+      }
+    }
     return {
       username: cleanUser,
       ownedCoords: cleanCoords(parsed.ownedCoords),
@@ -94,6 +101,7 @@ export function loadUserProfile(
       unlockedTechs: Array.isArray(parsed.unlockedTechs) ? parsed.unlockedTechs : null,
       unlockedBlueprints: Array.isArray(parsed.unlockedBlueprints) ? parsed.unlockedBlueprints : null,
       continentFogIndices: Array.isArray(parsed.continentFogIndices) ? parsed.continentFogIndices : null,
+      diplomacy: cleanDiplomacy,
     };
   } catch {
     return empty;
@@ -231,6 +239,7 @@ export function loadOtherContinentVillages({
   ownedTerritories = [],
   abandonedCoords = [],
   activeUsername = null,
+  diplomacyMap = null,
   storage = typeof window !== 'undefined' ? window.localStorage : null,
 }) {
   if (!storage || !seed || !continent?.size || !Array.isArray(continent.tiles)) {
@@ -356,10 +365,14 @@ export function loadOtherContinentVillages({
       keyUsername ||
       'Legacy';
 
+    const mappedRel =
+      diplomacyMap && typeof diplomacyMap === 'object' ? diplomacyMap[ownerUsername] : null;
+    const relation = VALID_RELATIONS.has(mappedRel) ? mappedRel : resolveVillageRelation(parsed);
+
     foundByKey.set(coordKey, {
       x,
       y,
-      relation: resolveVillageRelation(parsed),
+      relation,
       mainTier,
       isCapital,
       ownerUsername,

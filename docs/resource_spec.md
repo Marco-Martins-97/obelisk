@@ -72,9 +72,9 @@ Tools are **permanent, player-persistent technologies** rather than physical sto
 
 ---
 
-## 3. Survival, Spoilage, Storage Pooling & Bulk Mechanics
-- **Unified Pooled Storage (`M1`):** Active `WAREHOUSE` and `MAIN`/`FARM` bulk capacities pool together, with `GRANARY` providing `preservedStorage` (`-60%` daily spoilage protecting fastest-spoiling food first).
-- **Auto-Feeding (`C1` / FEFO) & Daily Consumption (`popUsed`):** Consumes **`1 food` and `1 water jar` per `popUsed`** per in-game day (`1 day = 4h` real time; `28 days = 1 lunar month`; `3 months = 1 season`; `4 seasons = 1 year`). Edible items are automatically eaten **fastest-spoiling first**, preserving excess rations from multi-food items in `foodCarry`, and unpacking emergency `water_barrel` items if `water` runs short. Unused housing capacity consumes nothing (`0/10` consumes `0`).
+## 3. Survival, Spoilage, Split Storage & Bulk Mechanics
+- **Strict Split Storage (`Option S1`):** `GRANARY` holds strictly **`category === 'food'`** items (raw + cooked; excludes `salt`, `water_barrel`, materials) using per-tier spoilage multipliers (`T2: 0.55` `-45%`, `T3: 0.45` `-55%`, `T4: 0.35` `-65%`, `T5: 0.25` `-75%`), filled **best-tier first** with fastest-spoiling food. `WAREHOUSE` holds all non-food resources plus unpreserved overflow food (`1.0×` spoilage). Non-food items never spill into Granary space.
+- **Warehouse-First Auto-Feeding (`C1` / FEFO) & Daily Consumption (`popUsed`):** Consumes **`1 food` and `1 water jar` per `popUsed`** per in-game day (`1 day = 4h` real time; `28 days = 1 lunar month`; `3 months = 1 season`; `4 seasons = 1 year`). Both Villagers and Rats consume **Warehouse overflow food first**, then weakest-tier Granary, then best-tier Granary (highest `spoilRatePerDay` first within each tier), preserving excess rations in `foodCarry` and unpacking emergency `water_barrel` items if `water` runs short. Unused housing capacity consumes nothing (`0/10` consumes `0`).
 - **Per-Type Fractional Spoilage (`S1`):** Each food type defines `spoilRatePerDay`; partial losses accumulate lazily in `spoilageCarry` across days so small stacks do not vanish immediately on day 1.
 - **5-Stage Starvation/Dehydration Debuff & Recovery:** Missing food or water triggers sequential daily penalties (**Day 1 Hunger I** `-10%`, **Day 2 Hunger II** `-30%`, **Day 3 Hunger III** `-50%`, **Day 4 Sickness** `-80%` work/travel speed, lower gather/hunt success & yield, **Day 5+ Death** `-80%` + `-10% maxPop/day`), collapsing into an **Abandoned Village** if effective max population reaches `0`. Fed/hydrated days recover **`+20%` efficiency/day** and **`+10%` max population/day**.
 - **Day / Night Cycle:** Tracked continuously within each 4-hour in-game day (visual/clock only in Stone Age; no gameplay penalty yet).
@@ -99,3 +99,8 @@ Tools are **permanent, player-persistent technologies** rather than physical sto
 - **Increased Flux Sinks:** `mix_mortar` (`2 flux -> 3 mortar`), Glass (`+2 flux`), Bronze (`+2 flux`), Iron (`2 flux`), Steel (`3 flux`), and Mythic alloys (`+5 flux`). Stone Age `smelt_copper_ingot` stays flux-free.
 - **Combat Unit Labor & Teams:** `Spearman`, `Swordsman`, `Archer`, `Cavalry`, and `Knight` can gather, hunt, collect water (`1×`), and join Teams.
 - **Market Rules (Offline vs. Sandbox):** Local Barter uses `sizeClass` bulk ratios and is **Sandbox-only** (removed from Offline `/`). Regional Caravan Trade supports player-scoped offers (`@username`), distance/ETA preview, `My Active Offers & Caravans` (`Cancel`), and `World Offers`.
+
+---
+
+## Stage 10 Phase 1 Crafting & Storage Updates
+- **Flexible Auto-Select Recipes (`Option R1`):** Canonical recipes resolve inputs automatically via priority slots with partial-stack mixing: Smelting/Kiln fuel `Coal → Charcoal → Wood Logs → Sticks` (raw wood/sticks restricted to Tier `<=` Bronze; Iron/Glass/Steel/Mythic Steel accept `Coal`/`Charcoal` only), Cooking fuel `Sticks → Wood Logs → Charcoal → Coal`, Metals `Ore → Nugget` (+ `Ingot` for Bronze copper), 4-grain flour/cooking slots (`grain / rye / rice / millet`), and conditional `wood_ash` byproduct on wood-fueled batches.

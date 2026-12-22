@@ -18,7 +18,6 @@ import {
   calculateLevelUpgradeTimeHours,
   calculateMarketTransportCap,
   calculatePortVesselCap,
-  calculateRepairAllCost,
   calculateScaledActionHours,
   canDemolishBuilding,
   getAcademyBlueprintOptions,
@@ -43,6 +42,7 @@ import {
   resolveActiveUnitGear,
   resolveRecipeInputs,
 } from '@obelisk/shared';
+import BuildingRepairTable from './BuildingRepairTable.jsx';
 import CopperAgeBuildingPanels from './CopperAgeBuildingPanels.jsx';
 import CostInline from './CostInline.jsx';
 import SpriteIcon from './SpriteIcon.jsx';
@@ -242,18 +242,6 @@ export default function BuildingModal({
       (Object.keys(repairCost).length > 0 &&
         Object.entries(repairCost).every(([id, q]) => (state.inventory[id] ?? 0) >= q)));
 
-  const repairAllCost =
-    building?.buildingId === 'main' ? calculateRepairAllCost(state.buildings) : {};
-  const hasAnyDamaged =
-    state.buildings.some((b) => b.status === 'active' && (b.condition ?? 100) < 100) ||
-    Object.keys(repairAllCost).length > 0;
-  const canRepairAll =
-    !isAbandoned &&
-    hasAnyDamaged &&
-    (isTestMode ||
-      (Object.keys(repairAllCost).length > 0 &&
-        Object.entries(repairAllCost).every(([id, q]) => (state.inventory[id] ?? 0) >= q)));
-
   const demolishCheck =
     building && building.buildingId !== 'main'
       ? canDemolishBuilding({
@@ -452,9 +440,28 @@ export default function BuildingModal({
                 </div>
               )}
 
-              {/* Building Repair / Repair All */}
-              {(needsRepair || (building.buildingId === 'main' && hasAnyDamaged)) && (
+              {/* Building Repair (Single building for non-MAIN; full Maintenance & Repairs table for MAIN) */}
+              {building.buildingId === 'main' && (
+                <BuildingRepairTable
+                  buildings={state.buildings}
+                  wall={state.wall}
+                  inventory={state.inventory}
+                  isTestMode={isTestMode}
+                  isAbandoned={isAbandoned}
+                  onRepairBuilding={repairFn}
+                  onRepairWall={village?.repairWall}
+                  onRepairSelected={village?.repairSelectedBuildings}
+                  onRepairAll={repairAllFn}
+                />
+              )}
+
+              {building.buildingId !== 'main' && (conditionPct <= 0 || (needsRepair && repairFn)) && (
                 <section className="space-y-2 rounded-lg border border-amber-700/50 bg-slate-950/80 p-3">
+                  {conditionPct <= 0 && (
+                    <div className="rounded border border-rose-500/60 bg-rose-950/60 px-2 py-1 text-[11px] font-semibold text-rose-200">
+                      0% Condition — Building is disabled until repaired (level &amp; tier preserved).
+                    </div>
+                  )}
                   {needsRepair && repairFn && (
                     <div className="flex items-center justify-between gap-2">
                       <div>
@@ -481,34 +488,6 @@ export default function BuildingModal({
                         }`}
                       >
                         Repair
-                      </button>
-                    </div>
-                  )}
-
-                  {building.buildingId === 'main' && hasAnyDamaged && repairAllFn && (
-                    <div className="flex items-center justify-between gap-2 border-t border-slate-800 pt-2">
-                      <div>
-                        <div className="font-semibold text-sky-200">Repair All Buildings</div>
-                        <div className="text-[11px] text-slate-400">
-                          Total Cost:{' '}
-                          {isTestMode ? (
-                            <span className="text-fuchsia-300">Free (Test Mode)</span>
-                          ) : (
-                            <CostInline cost={repairAllCost} inventory={state.inventory} />
-                          )}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={!canRepairAll}
-                        onClick={() => repairAllFn()}
-                        className={`rounded px-2.5 py-1 font-semibold ${
-                          canRepairAll
-                            ? 'bg-sky-500 text-slate-950 hover:bg-sky-400'
-                            : 'cursor-not-allowed bg-slate-800 text-slate-500'
-                        }`}
-                      >
-                        Repair All
                       </button>
                     </div>
                   )}

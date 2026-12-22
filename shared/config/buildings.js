@@ -423,7 +423,7 @@ export const BUILDINGS = Object.freeze({
     buildersRequired: 1,
     cost: { sticks: 8, small_stones: 6, pelts: 4, flax: 2 },
     buildTimeHours: 2.0,
-    trainsUnits: ['gatherer', 'hunter', 'builder', 'prospector', 'spearman', 'swordsman', 'archer', 'cavalry', 'knight'],
+    trainsUnits: ['gatherer', 'hunter', 'builder', 'prospector', 'spy', 'spearman', 'swordsman', 'archer', 'cavalry', 'knight'],
     levelEffect: 'Each level reduces unit recruitment duration by 10% multiplicatively.',
     tierEffect: 'Reduces base recruitment duration (-15% per tier) and unlocks higher-tier military units & refits.',
     tiers: {
@@ -1274,6 +1274,31 @@ export const BUILDINGS = Object.freeze({
       5: { name: 'Steel Watermill', maxLevel: 5, buildTimeHours: 16.0, cost: { planks: 80, bricks: 72, mortar: 56, tar: 20, steel_ingot: 6 } },
     },
     description: 'Near water; automated mill (1 recipe slot/level, up to 5 slots) running at steady 100% speed.',
+  }),
+
+  // 28. SIEGE YARD (Iron Age T4–T5)
+  siege_workshop: createBuilding({
+    id: 'siege_workshop',
+    name: 'Iron Siege Yard',
+    age: 'iron',
+    tier: 4,
+    maxTier: 5,
+    maxLevel: 3,
+    maxCount: 1,
+    workersRequired: 2,
+    buildersRequired: 1,
+    requiredTechs: ['iron_saw'],
+    placementRule: 'any_land',
+    trainsUnits: ['ram', 'catapult', 'trebuchet'],
+    cost: { planks: 32, stone_blocks: 28, iron_ingot: 12, rope: 12 },
+    buildTimeHours: 6.0,
+    levelEffect: 'Each level reduces siege engine build duration by 10%.',
+    tierEffect: 'Reduces siege engine build duration by 15% and unlocks T5 Trebuchet (with Ruins Blueprint).',
+    tiers: {
+      4: { name: 'Iron Siege Yard', maxLevel: 3, buildTimeHours: 6.0, cost: { planks: 32, stone_blocks: 28, iron_ingot: 12, rope: 12 } },
+      5: { name: 'Steel Siege Arsenal', maxLevel: 3, buildTimeHours: 12.0, cost: { planks: 80, bricks: 70, mortar: 48, steel_ingot: 18, rope: 24 } },
+    },
+    description: 'Military engineering yard building Battering Rams (default), Catapults (Ruins BP), and Trebuchets (T5 + Ruins BP).',
   }),
 });
 

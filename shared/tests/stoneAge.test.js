@@ -1875,7 +1875,7 @@ describe('Stage 4 Copper Age: Smithy tools, fractional Tier scaling, auto-produc
       targetTile: ruinTile,
       targetRockOres: ['iron', 'coal'],
       units: { scout: 1, caravan: 1 },
-      unlockedTechs: ['crossbow', 'tech_windmill', 'tech_watermill'],
+      unlockedTechs: ['crossbow', 'tech_windmill', 'tech_watermill', 'tech_catapult', 'tech_trebuchet'],
       rng: createPrng(99),
     });
     expect(allDoneRuin.blueprintDropped).toBeNull();

@@ -237,7 +237,7 @@ export const ACADEMY_BALANCE = Object.freeze({
     requiredTechs: Object.freeze([]),
     researchTimeHours: 6.0,
     cost: Object.freeze({ planks: 12, beeswax: 4, bronze_ingot: 4 }),
-    pool: Object.freeze(['crossbow', 'tech_windmill', 'tech_watermill']),
+    pool: Object.freeze(['crossbow', 'tech_windmill', 'tech_watermill', 'tech_catapult', 'tech_trebuchet']),
   }),
   obelisk: Object.freeze({
     key: 'obelisk',
@@ -400,6 +400,23 @@ export const TIMBER_FOREST_DISCOVERY_BALANCE = Object.freeze({
   }),
 });
 
+/** Stage 10 Phase 2 war, siege, spy espionage, loyalty & Option A1 abandonment constants. */
+export const WAR_BALANCE = Object.freeze({
+  baseVillageDefense: 20,
+  ramMaxWallSuppressionRatio: 0.5,
+  wallBaseHpByTier: Object.freeze({ 2: 200, 3: 500, 4: 1200, 5: 2800 }),
+  buildingBaseDefenseByTier: Object.freeze({ 1: 40, 2: 100, 3: 240, 4: 550, 5: 1200 }),
+  spyHomeDefenseMult: 1.25,
+  spyIntelThresholds: Object.freeze({ troops: 0, resources: 0.5, buildings: 0.75 }),
+  loyaltyMax: 100,
+  loyaltyRegenPerHour: 1,
+  loyaltyDropMin: 20,
+  loyaltyDropMax: 35,
+  capturedLoyaltyReset: 25,
+  /** Consecutive in-game days below 20% avg condition required to trigger abandonment (24h real time). */
+  abandonmentLowConditionDays: 6,
+});
+
 /** Master frozen balance registry. */
 export const GAME_BALANCE = Object.freeze({
   SAVE_STORAGE_VERSION,
@@ -421,4 +438,5 @@ export const GAME_BALANCE = Object.freeze({
   BREEDING: BREEDING_BALANCE,
   ACADEMY: ACADEMY_BALANCE,
   CLIMATE_EVENTS: CLIMATE_EVENTS_BALANCE,
+  WAR: WAR_BALANCE,
 });

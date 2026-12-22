@@ -953,6 +953,14 @@ function drawBuilding48(s, id, tier = 1) {
     s.px(36, 21, '#fde68a', 2, 16);
     s.px(29, 28, '#fde68a', 16, 2);
     s.px(30, 37, '#38bdf8', 14, 4);
+  } else if (id === 'siege_workshop') {
+    s.outlineBox(6, 18, 36, 22, p.wall, p.out, p.trim, p.wallSh);
+    s.outlineBox(4, 10, 40, 10, tier >= 5 ? '#7f1d1d' : '#78350f', p.out, tier >= 5 ? '#dc2626' : '#d97706');
+    s.outlineBox(14, 24, 20, 16, '#1e293b', p.out);
+    s.px(16, 30, '#b45309', 16, 4);
+    s.px(30, 29, '#cbd5e1', 4, 6);
+    s.px(8, 22, '#f97316', 3, 3);
+    s.px(37, 22, '#f97316', 3, 3);
   } else if (id === 'wall') {
     drawWallEdge48(s, tier);
   }
@@ -1409,6 +1417,31 @@ function drawDesignCItem32(id) {
 
 function drawUnit32(s, id) {
   s.px(7, 25, 'rgba(0,0,0,0.35)', 18, 4);
+  if (id === 'ram') {
+    s.outlineBox(5, 13, 20, 10, '#78350f', '#111827', '#b45309');
+    s.px(2, 17, '#92400e', 26, 4);
+    s.outlineBox(25, 15, 5, 8, '#cbd5e1', '#111827', '#f8fafc');
+    s.disc(9, 25, 4, '#451a03', '#111827');
+    s.disc(21, 25, 4, '#451a03', '#111827');
+    return;
+  }
+  if (id === 'catapult') {
+    s.outlineBox(5, 19, 22, 6, '#78350f', '#111827', '#b45309');
+    s.drawThickLine(14, 19, 8, 6, 2.5, '#d97706');
+    s.disc(7, 5, 3, '#cbd5e1', '#111827');
+    s.disc(9, 26, 4, '#451a03', '#111827');
+    s.disc(22, 26, 4, '#451a03', '#111827');
+    return;
+  }
+  if (id === 'trebuchet') {
+    s.drawThickLine(7, 27, 16, 8, 2.5, '#92400e');
+    s.drawThickLine(25, 27, 16, 8, 2.5, '#92400e');
+    s.drawThickLine(6, 15, 27, 4, 2.2, '#d97706');
+    s.outlineBox(3, 15, 6, 7, '#64748b', '#111827', '#cbd5e1');
+    s.disc(27, 4, 2.2, '#f8fafc', '#111827');
+    s.px(5, 26, '#451a03', 22, 3);
+    return;
+  }
   if (id === 'fishing_boat' || id === 'transport_ship' || id === 'merchant_ship') {
     const sail = id === 'fishing_boat' ? '#cbd5e1' : id === 'transport_ship' ? '#fde68a' : '#f8fafc';
     s.outlineBox(4, 18, 24, 9, '#78350f', '#111827', '#b45309');
@@ -1436,6 +1469,7 @@ function drawUnit32(s, id) {
     archer: { tunic: '#15803d', hat: '#4ade80', prop: 'bow' },
     cavalry: { tunic: '#991b1b', hat: '#fbbf24', prop: 'spear' },
     knight: { tunic: '#cbd5e1', hat: '#fbbf24', prop: 'shield' },
+    spy: { tunic: '#1e293b', hat: '#0f172a', prop: 'dagger' },
   };
   const st = styles[id] || styles.gatherer;
   s.outlineBox(10, 14, 12, 13, st.tunic, '#111827');
@@ -1452,6 +1486,10 @@ function drawUnit32(s, id) {
   } else if (st.prop === 'shield') {
     s.outlineBox(20, 12, 8, 11, '#fbbf24', '#111827', '#fef08a');
     s.px(6, 8, '#f8fafc', 2, 10);
+  } else if (st.prop === 'dagger') {
+    s.px(23, 14, '#cbd5e1', 2, 8);
+    s.px(22, 21, '#38bdf8', 4, 2);
+    s.px(11, 8, '#38bdf8', 10, 2);
   } else if (st.prop === 'hammer' || st.prop === 'pick') {
     s.px(23, 8, '#78350f', 2, 14);
     s.px(20, 6, '#cbd5e1', 8, 4);
@@ -1492,6 +1530,8 @@ function drawOverlayBadgeSprite(s, id) {
     mission_convoy: ['#b45309', '#fef3c7'],
     mission_support: ['#1d4ed8', '#dbeafe'],
     mission_support_return: ['#0e7490', '#cffafe'],
+    mission_attack: ['#be123c', '#fecdd3'],
+    mission_spy: ['#0f172a', '#38bdf8'],
     climate_heatwave: ['#ea580c', '#fde047'],
     climate_cold_snap: ['#2563eb', '#e0f2fe'],
     climate_monsoon: ['#0e7490', '#a5f3fc'],
@@ -1616,6 +1656,12 @@ function drawOverlayBadgeSprite(s, id) {
     s.px(9, 10, '#111827', 2, 2);
   } else if (id === 'mission_support' || id === 'mission_support_return') {
     s.outlineBox(4, 4, 8, 8, '#fbbf24', '#111827', '#ffffff');
+  } else if (id === 'mission_attack') {
+    s.drawThickLine(4, 12, 12, 4, 2, '#fef2f2');
+    s.drawThickLine(4, 4, 12, 12, 2, '#fef2f2');
+  } else if (id === 'mission_spy') {
+    s.outlineBox(3, 5, 10, 6, '#38bdf8', '#020617', '#e0f2fe');
+    s.px(7, 7, '#020617', 2, 2);
   } else if (id === 'climate_heatwave' || id === 'climate_regional_drought') {
     s.px(6, 6, '#fef08a', 4, 4);
     s.px(7, 3, '#fde047', 2, 2);
@@ -1821,6 +1867,8 @@ function main() {
     'mission_convoy',
     'mission_support',
     'mission_support_return',
+    'mission_attack',
+    'mission_spy',
     ...[
       ...(CLIMATE_EVENTS_BALANCE?.continental || []),
       ...(CLIMATE_EVENTS_BALANCE?.regional || []),

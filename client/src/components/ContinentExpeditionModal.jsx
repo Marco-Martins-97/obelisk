@@ -10,7 +10,9 @@ import {
   calculateContinentExpeditionPlan,
   calculateObeliskExpeditionPlan,
   calculateSendResourcesPlan,
+  calculateSpyMissionPlan,
   calculateSupportPlan,
+  calculateWarAttackPlan,
 } from '@obelisk/shared';
 import CostInline from './CostInline.jsx';
 import QuantitySelector from './QuantitySelector.jsx';
@@ -29,7 +31,11 @@ const EXPEDITION_ROLES = [
   { id: 'swordsman', label: 'Swordsman (Heavy Escort)' },
   { id: 'archer', label: 'Archer (Ranged Escort)' },
   { id: 'cavalry', label: 'Cavalry (10 km/h Mounted Escort + 3×3)' },
-  { id: 'knight', label: 'Knight (Lord; consumed to conquer Abandoned)' },
+  { id: 'knight', label: 'Knight (Lord; conquers & lowers Loyalty)' },
+  { id: 'spy', label: 'Spy (8 km/h infiltrator, no horse needed)' },
+  { id: 'ram', label: 'Battering Ram (2.5 km/h, destroys Walls)' },
+  { id: 'catapult', label: 'Catapult (2 km/h, damages buildings)' },
+  { id: 'trebuchet', label: 'Trebuchet (1.5 km/h, heavy siege)' },
   { id: 'fishing_boat', label: 'Fishing Boat (60 bulk water haul)' },
   { id: 'transport_ship', label: 'Transport Ship (400 bulk cargo haul)' },
   { id: 'merchant_ship', label: 'Merchant Ship (1,000 bulk galleon)' },
@@ -48,6 +54,10 @@ const INITIAL_SELECTION = {
   archer: 0,
   cavalry: 0,
   knight: 0,
+  spy: 0,
+  ram: 0,
+  catapult: 0,
+  trebuchet: 0,
   fishing_boat: 0,
   transport_ship: 0,
   merchant_ship: 0,
@@ -72,6 +82,7 @@ export default function ContinentExpeditionModal({
   preselectedCargo = null,
   onClearPreselectedCargo = null,
   onTestCreateSettlement = null,
+  onSetDiplomacy = null,
   onClose,
 }) {
   const dialogRef = useRef(null);
@@ -83,6 +94,8 @@ export default function ContinentExpeditionModal({
   const [depthId, setDepthId] = useState('outer_ring');
   const [cargoSelection, setCargoSelection] = useState({});
   const [appliedCargoNonce, setAppliedCargoNonce] = useState(null);
+  const [targetBuildingInstanceId, setTargetBuildingInstanceId] = useState('');
+  const [useKnightConquest, setUseKnightConquest] = useState(true);
 
   if (preselectedCargo && preselectedCargo.nonce !== appliedCargoNonce) {
     setAppliedCargoNonce(preselectedCargo.nonce);
@@ -130,6 +143,13 @@ export default function ContinentExpeditionModal({
     (otherVillages ?? []).find((v) => `${v.x},${v.y}` === coordKey) ?? null;
   const visibleOtherVillageTarget = isTargetExplored ? otherVillageTarget : null;
   const isOtherOwnedTarget = isOwnedTarget && !isSelfTile;
+  const isForeignVillage = Boolean(otherVillageTarget);
+  const targetRelation = otherVillageTarget?.relation ?? 'neutral';
+  const isAllyBlocked = isForeignVillage && targetRelation === 'ally';
+  const spyIntelForTile = state.spyIntel?.[coordKey] ?? null;
+  const canPickTargetBuilding = Boolean(
+    spyIntelForTile && spyIntelForTile.intelTier >= 3 && Array.isArray(spyIntelForTile.buildings),
+  );
   const canColonizeTile =
     Boolean(targetTile.buildable) &&
     isTargetExplored &&
@@ -156,8 +176,20 @@ export default function ContinentExpeditionModal({
     if (activeMission !== 'support' && activeMission !== 'send_resources') {
       activeMission = 'support';
     }
+  } else if (isForeignVillage) {
+    if (activeMission !== 'war_attack' && activeMission !== 'spy_mission' && activeMission !== 'explore') {
+      activeMission = 'war_attack';
+    }
   } else {
-    if (activeMission === 'obelisk' || activeMission === 'support' || activeMission === 'send_resources') {
+    if (
+      activeMission === 'obelisk' ||
+      activeMission === 'support' ||
+      activeMission === 'send_resources' ||
+      activeMission === 'war_attack'
+    ) {
+      activeMission = 'explore';
+    }
+    if (activeMission === 'spy_mission' && !isAbandonedTarget) {
       activeMission = 'explore';
     }
     if (activeMission === 'conquer_abandoned' && !isAbandonedTarget) {
@@ -254,6 +286,34 @@ export default function ContinentExpeditionModal({
         travelSpeedMult,
       });
       plan = missionCheck.plan;
+    } else if (activeMission === 'spy_mission') {
+      missionCheck = calculateSpyMissionPlan({
+        from: spawnTile,
+        to: targetTile,
+        spies: unitSelection.spy ?? 0,
+        storedFood,
+        water: state.water ?? 0,
+        nowMs: state.virtualTimeMs,
+        efficiencyPenalty: state.efficiencyPenalty ?? 0,
+        travelSpeedMult,
+      });
+      plan = missionCheck.plan;
+    } else if (activeMission === 'war_attack') {
+      missionCheck = calculateWarAttackPlan({
+        from: spawnTile,
+        to: targetTile,
+        units: unitSelection,
+        unitTiers: state.unitTiers ?? {},
+        unitGear: state.unitGear ?? {},
+        unitMythicSteels,
+        unlockedTechs: state.unlockedTechs ?? [],
+        storedFood,
+        water: state.water ?? 0,
+        nowMs: state.virtualTimeMs,
+        efficiencyPenalty: state.efficiencyPenalty ?? 0,
+        travelSpeedMult,
+      });
+      plan = missionCheck.plan;
     } else {
       plan = calculateContinentExpeditionPlan({
         from: spawnTile,
@@ -268,9 +328,11 @@ export default function ContinentExpeditionModal({
     }
   }
 
+  const requiresOutpost = activeMission !== 'spy_mission' && activeMission !== 'war_attack';
   const canSend =
     Boolean(plan) &&
-    hasOutpost &&
+    (!requiresOutpost || hasOutpost) &&
+    !(activeMission === 'war_attack' && isAllyBlocked) &&
     !state.isAbandoned &&
     storedFood >= plan.foodNeeded &&
     (state.water ?? 0) >= plan.waterNeeded &&
@@ -374,20 +436,49 @@ export default function ContinentExpeditionModal({
         )}
 
         {visibleOtherVillageTarget && (
-          <div className="rounded border border-slate-600/80 bg-slate-900/75 p-2 text-[11px] text-slate-200">
-            <strong>
-              {visibleOtherVillageTarget.relation === 'ally'
-                ? 'Allied Village'
-                : visibleOtherVillageTarget.relation === 'enemy'
-                  ? 'Enemy Village'
-                  : 'Neutral Village'}
-              {visibleOtherVillageTarget.isCapital ? ' (Capital)' : ''}
-              {visibleOtherVillageTarget.ownerUsername
-                ? ` · @${visibleOtherVillageTarget.ownerUsername}`
-                : ''}
-              :
-            </strong>{' '}
-            Occupied territory cannot be colonized. Send scouts or raiders to interact.
+          <div className="space-y-2 rounded border border-slate-600/80 bg-slate-900/75 p-2 text-[11px] text-slate-200">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <strong>
+                  {visibleOtherVillageTarget.relation === 'ally'
+                    ? 'Allied Village'
+                    : visibleOtherVillageTarget.relation === 'enemy'
+                      ? 'Enemy Village'
+                      : 'Neutral Village'}
+                  {visibleOtherVillageTarget.isCapital ? ' (Capital)' : ''}
+                  {visibleOtherVillageTarget.ownerUsername
+                    ? ` · @${visibleOtherVillageTarget.ownerUsername}`
+                    : ''}
+                </strong>
+              </div>
+              {onSetDiplomacy && visibleOtherVillageTarget.ownerUsername && (
+                <div className="flex items-center gap-1" aria-label="Diplomacy relation">
+                  {['neutral', 'ally', 'enemy'].map((rel) => (
+                    <button
+                      key={rel}
+                      type="button"
+                      onClick={() => onSetDiplomacy(visibleOtherVillageTarget.ownerUsername, rel)}
+                      className={`rounded border px-1.5 py-0.5 text-[10px] capitalize ${
+                        targetRelation === rel
+                          ? rel === 'ally'
+                            ? 'border-sky-400 bg-sky-500/20 font-semibold text-sky-200'
+                            : rel === 'enemy'
+                              ? 'border-rose-400 bg-rose-500/20 font-semibold text-rose-200'
+                              : 'border-amber-400 bg-amber-500/20 font-semibold text-amber-200'
+                          : 'border-slate-700 bg-slate-950 text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      {rel}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+            {isAllyBlocked && (
+              <div className="rounded border border-sky-600/60 bg-sky-950/40 px-2 py-1 text-[10px] text-sky-200">
+                Marked as <strong>Ally</strong> — Attacks are locked to prevent friendly fire.
+              </div>
+            )}
           </div>
         )}
 
@@ -457,18 +548,57 @@ export default function ContinentExpeditionModal({
               Colonize Settlement
             </button>
           )}
+          {isForeignVillage && (
+            <>
+              <button
+                type="button"
+                onClick={() => setMissionType('war_attack')}
+                className={`rounded border px-2.5 py-1 font-semibold ${
+                  activeMission === 'war_attack'
+                    ? 'border-rose-500 bg-rose-500/20 text-rose-200'
+                    : 'border-slate-700 bg-slate-950 text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Attack / Siege
+              </button>
+              <button
+                type="button"
+                onClick={() => setMissionType('spy_mission')}
+                className={`rounded border px-2.5 py-1 font-semibold ${
+                  activeMission === 'spy_mission'
+                    ? 'border-cyan-500 bg-cyan-500/20 text-cyan-200'
+                    : 'border-slate-700 bg-slate-950 text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Spy
+              </button>
+            </>
+          )}
           {isAbandonedTarget && (
-            <button
-              type="button"
-              onClick={() => setMissionType('conquer_abandoned')}
-              className={`rounded border px-2.5 py-1 font-semibold ${
-                activeMission === 'conquer_abandoned'
-                  ? 'border-amber-500 bg-amber-500/20 text-amber-200'
-                  : 'border-slate-700 bg-slate-950 text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              Conquer Abandoned
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => setMissionType('conquer_abandoned')}
+                className={`rounded border px-2.5 py-1 font-semibold ${
+                  activeMission === 'conquer_abandoned'
+                    ? 'border-amber-500 bg-amber-500/20 text-amber-200'
+                    : 'border-slate-700 bg-slate-950 text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Conquer Abandoned
+              </button>
+              <button
+                type="button"
+                onClick={() => setMissionType('spy_mission')}
+                className={`rounded border px-2.5 py-1 font-semibold ${
+                  activeMission === 'spy_mission'
+                    ? 'border-cyan-500 bg-cyan-500/20 text-cyan-200'
+                    : 'border-slate-700 bg-slate-950 text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Spy
+              </button>
+            </>
           )}
         </div>
 
@@ -635,6 +765,55 @@ export default function ContinentExpeditionModal({
           </div>
         )}
 
+        {activeMission === 'war_attack' && (
+          <div className="space-y-2 rounded border border-rose-800/60 bg-rose-950/20 p-2 text-[11px]">
+            <div>
+              <label
+                htmlFor="siege-target-building"
+                className="mb-1 block font-semibold text-amber-200"
+              >
+                Catapult / Trebuchet Target (Option T-B)
+              </label>
+              <select
+                id="siege-target-building"
+                aria-label="Catapult target building"
+                disabled={!canPickTargetBuilding}
+                value={canPickTargetBuilding ? targetBuildingInstanceId : ''}
+                onChange={(e) => setTargetBuildingInstanceId(e.target.value)}
+                className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-slate-100 disabled:opacity-60"
+              >
+                <option value="">
+                  {canPickTargetBuilding
+                    ? 'Random Active Building'
+                    : 'Random Active Building (needs ≥75% Spy Report)'}
+                </option>
+                {canPickTargetBuilding &&
+                  spyIntelForTile.buildings.map((b) => (
+                    <option key={b.instanceId} value={b.instanceId}>
+                      {b.name} ({b.x},{b.y}) · T{b.tier} · {b.condition}% · Prot {b.protectionPct}%
+                    </option>
+                  ))}
+              </select>
+            </div>
+            <label className="flex items-center gap-2 text-purple-200">
+              <input
+                type="checkbox"
+                checked={useKnightConquest}
+                onChange={(e) => setUseKnightConquest(e.target.checked)}
+                className="accent-purple-400"
+              />
+              <span>Use surviving Knight to lower Loyalty (20–35/wave)</span>
+            </label>
+            {spyIntelForTile && spyIntelForTile.intelTier >= 1 && (
+              <div className="rounded border border-cyan-800/50 bg-slate-950/80 p-1.5 font-mono text-[10px] text-cyan-100">
+                Last Spy Intel (Tier {spyIntelForTile.intelTier}): Wall T
+                {spyIntelForTile.wall?.tier ?? 2} Lv{spyIntelForTile.wall?.level ?? 0} (
+                {spyIntelForTile.wall?.condition ?? 100}%) · Loyalty {spyIntelForTile.loyalty ?? 100}
+              </div>
+            )}
+          </div>
+        )}
+
         {activeMission === 'support' && (
           <div className="rounded border border-amber-800/60 bg-amber-950/20 p-2 text-[11px] text-amber-100">
             Troops march 1-way and remain garrisoned until recalled from Origin or sent back by the Target settlement (upkeep remains at Origin).
@@ -717,6 +896,11 @@ export default function ContinentExpeditionModal({
               abandonedMainTier,
               depthId,
               cargoResources: cargoSelection,
+              targetBuildingInstanceId:
+                activeMission === 'war_attack' && canPickTargetBuilding
+                  ? targetBuildingInstanceId || null
+                  : null,
+              useKnightConquest: activeMission === 'war_attack' ? useKnightConquest : true,
             });
             onClose();
           }}
@@ -732,7 +916,11 @@ export default function ContinentExpeditionModal({
                   ? 'Send Colonization Expedition'
                   : activeMission === 'conquer_abandoned'
                     ? 'Send Conquest Assault'
-                    : 'Send Expedition'}
+                    : activeMission === 'spy_mission'
+                      ? 'Send Spy Mission'
+                      : activeMission === 'war_attack'
+                        ? 'Send Siege Attack'
+                        : 'Send Expedition'}
         </button>
       </div>
     </dialog>

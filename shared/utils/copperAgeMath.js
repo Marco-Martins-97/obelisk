@@ -22,6 +22,7 @@ import {
   COMBAT_DIFFICULTY_BALANCE,
   FARMING_BALANCE,
   SPEED_BALANCE,
+  WAR_BALANCE,
 } from '../config/gameBalance.js';
 import {
   COLONY_STARTER_COST,
@@ -289,22 +290,28 @@ export function calculateFarmMaxAttachments(buildings) {
 }
 
 /**
- * Computes active City Wall defense % and building degradation reduction fraction.
+ * Computes active City Wall defense % and building degradation reduction fraction,
+ * scaled linearly by `wallState.condition` (`0..100%`).
  *
- * @param {{ tier?: number, level?: number, status?: string } | null} wallState
+ * @param {{ tier?: number, level?: number, status?: string, condition?: number } | null} wallState
  * @returns {{ defensePercent: number, degradationReduction: number }}
  */
 export function getWallBonuses(wallState) {
   if (!wallState || (wallState.level ?? 0) <= 0) {
     return { defensePercent: 0, degradationReduction: 0 };
   }
+  const condFactor = Math.max(0, Math.min(100, wallState.condition ?? 100)) / 100;
+  if (condFactor <= 0) {
+    return { defensePercent: 0, degradationReduction: 0 };
+  }
   const def = BUILDINGS.wall;
-  const defensePercent = calculateTierLevelValue(
+  const rawDefensePercent = calculateTierLevelValue(
     def.defenseTierBases,
     wallState.tier ?? def.tier,
     wallState.level,
     def.maxLevel,
   );
+  const defensePercent = Math.round(rawDefensePercent * condFactor * 100) / 100;
   return {
     defensePercent,
     degradationReduction: Math.min(0.8, defensePercent / 100),
@@ -330,12 +337,14 @@ export function getWatchtowerTileDefense(buildings = [], x = 0, y = 0) {
     const towerTier = bld.tier ?? towerDef.tier;
     const maskTiles = towerDef.aoeByTier?.[towerTier] ?? getWatchtowerMaskTileCount(towerTier);
     if (isOffsetInTileMask(x - bld.x, y - bld.y, maskTiles)) {
-      const pct = calculateTierLevelValue(
-        towerDef.defenseTierBases,
-        towerTier,
-        bld.level ?? 1,
-        getBuildingTierConfig('watchtower', towerTier).maxLevel,
-      );
+      const condFactor = Math.max(0, Math.min(100, bld.condition ?? 100)) / 100;
+      const pct =
+        calculateTierLevelValue(
+          towerDef.defenseTierBases,
+          towerTier,
+          bld.level ?? 1,
+          getBuildingTierConfig('watchtower', towerTier).maxLevel,
+        ) * condFactor;
       if (pct > best) best = pct;
     }
   }
@@ -1362,6 +1371,7 @@ export function advanceDailyBuildingDegradation({
   season = 'spring',
   extraDecayPerDay = 0,
   elapsedDays = 1,
+  lowConditionDays = 0,
 }) {
   const days = Math.max(0, Math.floor(elapsedDays));
   const winterMult = season === 'winter' ? BUILDING_SCALING_BALANCE.winterDecayMultiplier : 1;
@@ -1397,12 +1407,45 @@ export function advanceDailyBuildingDegradation({
     return { ...b, condition: cond, graceDaysRemaining: grace };
   });
 
+  // Decay City Wall condition daily alongside buildings (Wall wears at baseDecay * winterMult).
+  let nextWall = wall;
+  if (wall && (wall.level ?? 0) > 0 && wall.status !== 'constructing') {
+    const wallBaseDecay = BUILDINGS.wall?.baseDecay ?? BUILDING_SCALING_BALANCE.baseDecayPerDay;
+    const wallWear =
+      Math.round((wallBaseDecay * winterMult + Math.max(0, Number(extraDecayPerDay) || 0)) * 100) /
+      100;
+    let wGrace = wall.graceDaysRemaining ?? BUILDING_DEGRADATION_GRACE_DAYS;
+    let wCond = wall.condition ?? 100;
+    for (let d = 0; d < days; d += 1) {
+      if (wGrace > 0) wGrace -= 1;
+      else wCond = Math.max(0, Math.round((wCond - wallWear) * 100) / 100);
+    }
+    nextWall = { ...wall, condition: wCond, graceDaysRemaining: wGrace };
+  }
+
   const averageCondition =
     activeCount > 0 ? Math.round((condSum / activeCount) * 100) / 100 : 100;
-  const abandonedByDegradation =
-    activeCount > 0 && averageCondition < VILLAGE_ABANDON_AVG_CONDITION;
 
-  return { buildings: nextBuildings, averageCondition, abandonedByDegradation };
+  // Option A1: require `abandonmentLowConditionDays` (6 consecutive in-game days = 24h real time)
+  // below 20% average condition before triggering abandonment; repairing above 20% resets counter.
+  let nextLowConditionDays = Math.max(0, Math.floor(Number(lowConditionDays) || 0));
+  if (days > 0) {
+    if (activeCount > 0 && averageCondition < VILLAGE_ABANDON_AVG_CONDITION) {
+      nextLowConditionDays += days;
+    } else {
+      nextLowConditionDays = 0;
+    }
+  }
+  const abandonedByDegradation =
+    activeCount > 0 && nextLowConditionDays >= WAR_BALANCE.abandonmentLowConditionDays;
+
+  return {
+    buildings: nextBuildings,
+    wall: nextWall,
+    averageCondition,
+    lowConditionDays: nextLowConditionDays,
+    abandonedByDegradation,
+  };
 }
 
 /**
@@ -1439,16 +1482,74 @@ export function calculateBuildingRepairCost(building) {
 }
 
 /**
- * Aggregates material costs to repair every damaged active building in the settlement.
+ * Computes material cost to repair the internal City Wall back to 100% condition.
+ *
+ * @param {{ tier?: number, level?: number, status?: string, condition?: number } | null} wall
+ * @returns {Record<string, number>}
+ */
+export function calculateWallRepairCost(wall) {
+  if (!wall || (wall.level ?? 0) <= 0 || wall.status === 'constructing') return {};
+  const cond = Math.max(0, Math.min(100, wall.condition ?? 100));
+  const missing = 100 - cond;
+  if (missing <= 0) return {};
+  const def = BUILDINGS.wall;
+  const tierCfg = getBuildingTierConfig('wall', wall.tier ?? def.tier);
+  const baseCost = tierCfg?.cost ?? def.cost ?? {};
+  const scale =
+    Math.max(1, wall.level ?? 1) *
+    (missing / 100) *
+    BUILDING_SCALING_BALANCE.repairCostScale;
+  const repairCost = {};
+  for (const [resId, qty] of Object.entries(baseCost)) {
+    const needed = Math.max(1, Math.ceil(qty * scale));
+    if (needed > 0) repairCost[resId] = needed;
+  }
+  return repairCost;
+}
+
+/**
+ * Aggregates material costs to repair every damaged active building (and optional City Wall).
  *
  * @param {Array<object>} buildings
+ * @param {object | null} [wall=null]
  * @returns {Record<string, number>} Combined repair cost map.
  */
-export function calculateRepairAllCost(buildings = []) {
+export function calculateRepairAllCost(buildings = [], wall = null) {
   const combined = {};
   for (const bld of buildings ?? []) {
     const cost = calculateBuildingRepairCost(bld);
     for (const [resId, qty] of Object.entries(cost)) {
+      combined[resId] = (combined[resId] ?? 0) + qty;
+    }
+  }
+  if (wall) {
+    const wallCost = calculateWallRepairCost(wall);
+    for (const [resId, qty] of Object.entries(wallCost)) {
+      combined[resId] = (combined[resId] ?? 0) + qty;
+    }
+  }
+  return combined;
+}
+
+/**
+ * Aggregates material costs for a selected subset of damaged buildings (use `'__wall__'` for City Wall).
+ *
+ * @param {Array<object>} buildings
+ * @param {Iterable<string>} selectedIds
+ * @param {object | null} [wall=null]
+ * @returns {Record<string, number>}
+ */
+export function calculateSelectedRepairCost(buildings = [], selectedIds = [], wall = null) {
+  const idSet = new Set(selectedIds ?? []);
+  const combined = {};
+  if (idSet.has('__wall__') && wall) {
+    for (const [resId, qty] of Object.entries(calculateWallRepairCost(wall))) {
+      combined[resId] = (combined[resId] ?? 0) + qty;
+    }
+  }
+  for (const bld of buildings ?? []) {
+    if (!idSet.has(bld.instanceId)) continue;
+    for (const [resId, qty] of Object.entries(calculateBuildingRepairCost(bld))) {
       combined[resId] = (combined[resId] ?? 0) + qty;
     }
   }

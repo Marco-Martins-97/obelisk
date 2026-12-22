@@ -72,6 +72,7 @@ export default function MapControls({
   onUnlockTerritory,
   onUnlockContinent,
   onSpawnColony,
+  onSpawnAbandoned,
   onJumpDays,
   onGrantResource,
   testMode = false,
@@ -423,6 +424,15 @@ export default function MapControls({
               className="rounded-md border border-violet-700/70 bg-violet-950/60 px-2.5 py-1 font-medium text-violet-200 hover:bg-violet-900/70"
             >
               + Spawn Colony
+            </button>
+          )}
+          {onSpawnAbandoned && (
+            <button
+              type="button"
+              onClick={onSpawnAbandoned}
+              className="rounded-md border border-rose-700/70 bg-rose-950/60 px-2.5 py-1 font-medium text-rose-200 hover:bg-rose-900/70"
+            >
+              + Spawn Abandoned
             </button>
           )}
 

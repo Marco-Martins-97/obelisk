@@ -281,6 +281,8 @@ const OVERLAY_META = {
   mission_convoy: { color: '#b45309', label: 'Caravan / Convoy' },
   mission_support: { color: '#1d4ed8', label: 'Support Garrison' },
   mission_support_return: { color: '#0e7490', label: 'Returning Support' },
+  mission_attack: { color: '#be123c', label: 'War Attack / Siege' },
+  mission_spy: { color: '#0e7490', label: 'Spy Espionage' },
 };
 
 /**
@@ -322,6 +324,8 @@ export function getTaskOverlayKind(task) {
     if (task.missionType === 'conquer_abandoned') return 'mission_conquer';
     if (task.missionType === 'send_resources') return 'mission_convoy';
     if (task.missionType === 'support') return 'mission_support';
+    if (task.missionType === 'war_attack') return 'mission_attack';
+    if (task.missionType === 'spy_mission') return 'mission_spy';
     return 'mission_explore';
   }
   if (task.kind === 'support_return') return 'mission_support_return';
@@ -777,6 +781,12 @@ const BUILDING_LIGHT_SPECS = {
     radius: 0.6,
     anchor: [0.44, 0.54],
     glows: [[16, 23, 5, 5, '#f59e0b', '#fef08a']],
+  },
+  siege_workshop: {
+    color: 'rgba(251, 146, 60, 0.34)',
+    radius: 0.68,
+    anchor: [0.5, 0.62],
+    glows: [[18, 28, 8, 5, '#ea580c', '#fed7aa']],
   },
 };
 

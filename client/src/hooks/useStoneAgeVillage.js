@@ -50,6 +50,7 @@ import {
   calculateLevelUpgradeCost,
   calculateLevelUpgradeTimeHours,
   calculateLocalBarterExchange,
+  calculateLoyaltyRegen,
   calculateMarketTradePlan,
   calculateMarketTransportCap,
   calculateMaxPopulation,
@@ -58,13 +59,17 @@ import {
   calculatePortVesselCap,
   calculateRepairAllCost,
   calculateScaledActionHours,
+  calculateSelectedRepairCost,
   calculateSendResourcesPlan,
   calculateSplitStorageUsage,
+  calculateSpyMissionPlan,
   calculateStablesCapacity,
   calculateSupportPlan,
   calculateTeamActionTimestamps,
   calculateTotalStoredFood,
   calculateUnitActionTimestamps,
+  calculateWallRepairCost,
+  calculateWarAttackPlan,
   calculateWaterCapacity,
   canBuildOrUpgradeBuilding,
   canDemolishBuilding,
@@ -645,6 +650,11 @@ export function createInitialVillageState({
     starvationDays: 0,
     efficiencyPenalty: 0,
     starvationPopLoss: 0,
+    lowConditionDays: 0,
+    loyalty: 100,
+    incomingAttacks: [],
+    battleReports: [],
+    spyIntel: {},
     isAbandoned: false,
     isCapital: false,
     units: { ...DEFAULT_UNIT_COUNTS },
@@ -658,7 +668,7 @@ export function createInitialVillageState({
     animals: { horse: 0, donkey: 0, goat: 0, sheep: 0, chicken: 0 },
     breedingJobs: [],
     seedReserve: {},
-    wall: { tier: 2, level: 0, status: 'none' },
+    wall: { tier: 2, level: 0, status: 'none', condition: 100, graceDaysRemaining: BUILDING_DEGRADATION_GRACE_DAYS },
     tileDetails: {},
     productionCarry: {},
     autoCraftCarry: {},
@@ -708,7 +718,24 @@ function advanceVillageSimulation(
   let animals = { ...(prev.animals ?? { horse: 0, donkey: 0, goat: 0, sheep: 0, chicken: 0 }) };
   let breedingJobs = Array.isArray(prev.breedingJobs) ? prev.breedingJobs.map((j) => ({ ...j })) : [];
   let isCapital = Boolean(prev.isCapital);
-  let wall = { ...(prev.wall ?? { tier: 2, level: 0, status: 'none' }) };
+  let wall = {
+    tier: 2,
+    level: 0,
+    status: 'none',
+    condition: 100,
+    graceDaysRemaining: BUILDING_DEGRADATION_GRACE_DAYS,
+    ...(prev.wall ?? {}),
+  };
+  let loyalty = calculateLoyaltyRegen({
+    loyalty: prev.loyalty ?? 100,
+    deltaVirtualMs: Math.max(0, nextVirtualTimeMs - (prev.virtualTimeMs ?? nextVirtualTimeMs)),
+  });
+  let lowConditionDays = Math.max(0, Math.floor(prev.lowConditionDays ?? 0));
+  let incomingAttacks = Array.isArray(prev.incomingAttacks)
+    ? prev.incomingAttacks.filter((a) => a && (a.arrivesAtMs ?? 0) > nextVirtualTimeMs)
+    : [];
+  const battleReports = Array.isArray(prev.battleReports) ? [...prev.battleReports] : [];
+  const spyIntel = { ...(prev.spyIntel ?? {}) };
   let tileDetails = { ...(prev.tileDetails ?? {}) };
   let productionCarry = { ...(prev.productionCarry ?? {}) };
   let autoCraftCarry = { ...(prev.autoCraftCarry ?? {}) };
@@ -867,7 +894,13 @@ function advanceVillageSimulation(
       nextVirtualTimeMs >= task.completedAtMs
     ) {
       task.resolvedWall = true;
-      wall = { tier: task.targetTier, level: task.targetLevel, status: 'active' };
+      wall = {
+        tier: task.targetTier,
+        level: task.targetLevel,
+        status: 'active',
+        condition: 100,
+        graceDaysRemaining: BUILDING_DEGRADATION_GRACE_DAYS,
+      };
       const bonus = getWallBonuses(wall);
       newLogs.push(
         `City Wall reached Tier ${wall.tier} Lv ${wall.level} (${bonus.defensePercent}% defense).`,
@@ -1106,6 +1139,94 @@ function advanceVillageSimulation(
         newLogs.push(
           `Supply convoy delivered ${deliveredSummary || 'cargo'} to (${task.toX}, ${task.toY}) and is returning home.`,
         );
+      } else if (task.missionType === 'spy_mission') {
+        const res = callbacks?.onSpyMissionArrive?.({
+          taskId: task.id,
+          fromX: spawnTile.x,
+          fromY: spawnTile.y,
+          toX: task.toX,
+          toY: task.toY,
+          attackerUsername: prev.ownerUsername ?? 'User',
+          attackingSpies: task.units?.spy ?? 0,
+          nowMs: nextVirtualTimeMs,
+        });
+        if (res) {
+          task.pendingReturnCasualties = { spy: res.attackerLost ?? 0 };
+          task.resolvedSpyReport = res;
+          if (res.success && res.intel) {
+            spyIntel[`${task.toX},${task.toY}`] = res.intel;
+          }
+          battleReports.unshift({
+            id: `rep-spy-${task.id}-${nextSeq++}`,
+            kind: 'spy',
+            createdAtMs: nextVirtualTimeMs,
+            role: 'attacker',
+            fromX: spawnTile.x,
+            fromY: spawnTile.y,
+            toX: task.toX,
+            toY: task.toY,
+            attackerUsername: prev.ownerUsername ?? 'User',
+            defenderUsername: res.defenderUsername ?? 'Unknown',
+            success: res.success,
+            intelTier: res.intelTier,
+            survivalRatio: res.survivalRatio,
+            attackingSpies: res.attackingSpies,
+            survivingSpies: res.survivingSpies,
+            attackerLost: res.attackerLost,
+            defenderLost: res.defenderLost,
+            intel: res.intel,
+          });
+          newLogs.push(
+            res.success
+              ? `Spy mission on (${task.toX}, ${task.toY}) succeeded (Tier ${res.intelTier} intel, ${res.survivingSpies}/${res.attackingSpies} survived).`
+              : `Spy mission on (${task.toX}, ${task.toY}) failed — all Spies intercepted!`,
+          );
+        }
+      } else if (task.missionType === 'war_attack') {
+        const res = callbacks?.onWarAttackArrive?.({
+          taskId: task.id,
+          fromX: spawnTile.x,
+          fromY: spawnTile.y,
+          toX: task.toX,
+          toY: task.toY,
+          attackerUsername: prev.ownerUsername ?? 'User',
+          attackerUnits: task.units ?? {},
+          attackerUnitTiers: prev.unitTiers ?? DEFAULT_UNIT_TIERS,
+          attackerUnitGear: prev.unitGear ?? {},
+          attackerUnitMythicSteels: unitMythicSteels,
+          attackerUnlockedTechs: unlockedTechs,
+          targetBuildingInstanceId: task.targetBuildingInstanceId ?? null,
+          useKnightConquest: task.useKnightConquest !== false,
+          seed: prev.seed,
+          nowMs: nextVirtualTimeMs,
+        });
+        if (res) {
+          task.pendingReturnCasualties = res.attackerLost ?? {};
+          task.pendingLoot = res.lootStolen ?? {};
+          if (res.conquered) {
+            loyalty = Math.max(loyalty, 0);
+          }
+          battleReports.unshift({
+            id: `rep-war-${task.id}-${nextSeq++}`,
+            kind: 'battle',
+            createdAtMs: nextVirtualTimeMs,
+            role: 'attacker',
+            fromX: spawnTile.x,
+            fromY: spawnTile.y,
+            toX: task.toX,
+            toY: task.toY,
+            attackerUsername: prev.ownerUsername ?? 'User',
+            defenderUsername: res.defenderUsername ?? 'Unknown',
+            ...res,
+          });
+          newLogs.push(
+            res.conquered
+              ? `CONQUERED (${task.toX}, ${task.toY})! Victory with Knight loyalty capture.`
+              : res.attackerWon
+                ? `Victory raiding (${task.toX}, ${task.toY})${res.loyaltyDropped > 0 ? ` (Loyalty ${res.loyaltyBefore}→${res.loyaltyAfter})` : ''}.`
+                : `Defeat attacking (${task.toX}, ${task.toY}) — force wiped out.`,
+          );
+        }
       }
     }
 
@@ -1128,6 +1249,21 @@ function advanceVillageSimulation(
       task.resolvedReturn = true;
       if (task.missionType === 'send_resources') {
         newLogs.push(`Supply transport returned home from (${task.toX}, ${task.toY}).`);
+      } else if (task.missionType === 'spy_mission' || task.missionType === 'war_attack') {
+        for (const [uId, lost] of Object.entries(task.pendingReturnCasualties ?? {})) {
+          if (lost > 0) units[uId] = Math.max(0, (units[uId] ?? 0) - lost);
+        }
+        const loot = task.pendingLoot ?? {};
+        if (Object.keys(loot).length > 0) {
+          const added = addItemsToSplitStorage(inventory, loot, buildings);
+          inventory = added.inventory;
+          const lootText = Object.entries(added.added ?? {})
+            .map(([id, q]) => `+${q} ${RESOURCES[id]?.name ?? id}`)
+            .join(', ');
+          newLogs.push(`Raiding force returned from (${task.toX}, ${task.toY}) with loot: ${lootText}.`);
+        } else {
+          newLogs.push(`${task.missionType === 'spy_mission' ? 'Spies' : 'Army'} returned from (${task.toX}, ${task.toY}).`);
+        }
       } else if (task.missionType === 'obelisk') {
         const targetTile = continent.tiles[task.toY * continent.size + task.toX];
         const rng = createPrng(hashCoords(prev.seed, task.toX, task.toY, nextSeq++));
@@ -1720,12 +1856,15 @@ function advanceVillageSimulation(
         isCapital,
         extraDecayPerDay: dayClimate.extraDecayPerDay ?? 0,
         elapsedDays: 1,
+        lowConditionDays,
       });
       buildings = degradeStep.buildings;
+      if (degradeStep.wall) wall = degradeStep.wall;
+      lowConditionDays = degradeStep.lowConditionDays ?? 0;
       if (degradeStep.abandonedByDegradation && !isAbandoned) {
         isAbandoned = true;
         newLogs.push(
-          `Average building condition fell to ${degradeStep.averageCondition}% (< 20%) — village abandoned!`,
+          `Average building condition stayed below 20% (${degradeStep.averageCondition}%) for 6 consecutive days — village abandoned!`,
         );
         break;
       }
@@ -1759,6 +1898,11 @@ function advanceVillageSimulation(
     efficiencyPenalty,
     starvationPopLoss,
     isAbandoned,
+    lowConditionDays,
+    loyalty,
+    incomingAttacks,
+    battleReports: battleReports.slice(0, 40),
+    spyIntel,
     unlockedTechs,
     unlockedBlueprints,
     craftedCounts,
@@ -1879,7 +2023,19 @@ function loadSavedOrFreshState(storageKey, worldParams) {
               ? { roots: (parsed.seedReserve?.roots ?? 0) + parsed.seedReserve.seeds }
               : {}),
           },
-          wall: parsed.wall ?? { tier: 2, level: 0, status: 'none' },
+          wall: {
+            tier: 2,
+            level: 0,
+            status: 'none',
+            condition: 100,
+            graceDaysRemaining: BUILDING_DEGRADATION_GRACE_DAYS,
+            ...(parsed.wall ?? {}),
+          },
+          lowConditionDays: Math.max(0, Math.floor(parsed.lowConditionDays ?? 0)),
+          loyalty: Number.isFinite(parsed.loyalty) ? parsed.loyalty : 100,
+          incomingAttacks: Array.isArray(parsed.incomingAttacks) ? parsed.incomingAttacks : [],
+          battleReports: Array.isArray(parsed.battleReports) ? parsed.battleReports : [],
+          spyIntel: parsed.spyIntel && typeof parsed.spyIntel === 'object' ? parsed.spyIntel : {},
           tileDetails: parsed.tileDetails ?? {},
           productionCarry: parsed.productionCarry ?? {},
           autoCraftCarry: parsed.autoCraftCarry ?? {},
@@ -1944,6 +2100,10 @@ export function useStoneAgeVillage({
   onResourcesArrive = null,
   onRecallSupportFromTarget = null,
   onSendBackSupportToOrigin = null,
+  onRegisterIncomingAttack = null,
+  onClearIncomingAttack = null,
+  onSpyMissionArrive = null,
+  onWarAttackArrive = null,
 }) {
   const effectiveTechBaseKey = techStorageKey || marketStorageKey;
   const globalTechStorageKey = useMemo(
@@ -2028,8 +2188,21 @@ export function useStoneAgeVillage({
       onConquerComplete,
       onSupportArrive,
       onResourcesArrive,
+      onRegisterIncomingAttack,
+      onClearIncomingAttack,
+      onSpyMissionArrive,
+      onWarAttackArrive,
     };
-  }, [onColonizeComplete, onConquerComplete, onSupportArrive, onResourcesArrive]);
+  }, [
+    onColonizeComplete,
+    onConquerComplete,
+    onSupportArrive,
+    onResourcesArrive,
+    onRegisterIncomingAttack,
+    onClearIncomingAttack,
+    onSpyMissionArrive,
+    onWarAttackArrive,
+  ]);
 
   // Derive active session state without unmounting sibling controls on seed/tile changes.
   const state = useMemo(
@@ -2412,6 +2585,13 @@ export function useStoneAgeVillage({
         });
         if (!isTestMode && curPopUsed + unitDef.popCost * batchQty > curMaxPop) return prev;
 
+        const targetBld =
+          (buildingInstanceId &&
+            prev.buildings.find((b) => b.instanceId === buildingInstanceId && b.status === 'active')) ||
+          prev.buildings.find((b) => b.buildingId === unitDef.trainedAt && b.status === 'active') ||
+          main;
+        if (targetBld && (targetBld.condition ?? 100) <= 0) return prev;
+
         const nextTiers = { ...(prev.unitTiers ?? DEFAULT_UNIT_TIERS) };
         const nextUnitGear = { ...(prev.unitGear ?? {}) };
         if (unitDef.gearSlots) {
@@ -2455,11 +2635,6 @@ export function useStoneAgeVillage({
           nextAnimals[aId] = Math.max(0, (nextAnimals[aId] ?? 0) - qty);
         }
 
-        const targetBld =
-          (buildingInstanceId &&
-            prev.buildings.find((b) => b.instanceId === buildingInstanceId && b.status === 'active')) ||
-          prev.buildings.find((b) => b.buildingId === unitDef.trainedAt && b.status === 'active') ||
-          main;
         const targetBldId = targetBld?.instanceId ?? null;
         const trainHours = calculateScaledActionHours({
           baseHours: unitDef.trainingTimeHours ?? 0,
@@ -3506,7 +3681,7 @@ export function useStoneAgeVillage({
         if (prev.isAbandoned) return prev;
         const building = prev.buildings.find((b) => b.instanceId === buildingInstanceId);
         const recipe = RECIPES[recipeId];
-        if (!building || building.status !== 'active' || !recipe) return prev;
+        if (!building || building.status !== 'active' || (building.condition ?? 100) <= 0 || !recipe) return prev;
         const bldDef = BUILDINGS[building.buildingId];
         const allowedRecipe =
           bldDef?.craftsRecipes?.includes(recipeId) || recipe.buildingId === building.buildingId;
@@ -3733,7 +3908,7 @@ export function useStoneAgeVillage({
         if (prev.isAbandoned) return prev;
         const building = prev.buildings.find((b) => b.instanceId === buildingInstanceId);
         const tech = TECHNOLOGIES[techId];
-        if (!building || building.status !== 'active' || !tech) return prev;
+        if (!building || building.status !== 'active' || (building.condition ?? 100) <= 0 || !tech) return prev;
         if (prev.unlockedTechs.includes(techId)) return prev;
         if (prev.tasks.some((t) => t.kind === 'research' && t.techId === techId && !t.resolvedResearch)) {
           return prev;
@@ -3941,7 +4116,13 @@ export function useStoneAgeVillage({
       if (isTestMode) {
         return {
           ...prev,
-          wall: { tier: targetTier, level: targetLevel, status: 'active' },
+          wall: {
+            tier: targetTier,
+            level: targetLevel,
+            status: 'active',
+            condition: 100,
+            graceDaysRemaining: BUILDING_DEGRADATION_GRACE_DAYS,
+          },
           logs: [
             `Test Mode: Instantly upgraded City Wall to Tier ${targetTier} Lv ${targetLevel}.`,
             ...prev.logs,
@@ -4097,10 +4278,16 @@ export function useStoneAgeVillage({
       abandonedMainTier = 2,
       depthId = 'outer_ring',
       cargoResources = {},
+      targetBuildingInstanceId = null,
+      useKnightConquest = true,
     }) => {
       updateSessionState((prev) => {
         if (prev.isAbandoned || !continent) return prev;
-        if (!prev.buildings.some((b) => b.buildingId === 'expedition_outpost' && b.status === 'active')) {
+        if (
+          missionType !== 'spy_mission' &&
+          missionType !== 'war_attack' &&
+          !prev.buildings.some((b) => b.buildingId === 'expedition_outpost' && b.status === 'active')
+        ) {
           return prev;
         }
         const targetTile = continent.tiles?.[toY * continent.size + toX];
@@ -4176,6 +4363,38 @@ export function useStoneAgeVillage({
           });
           if (!check.allowed || !check.plan) return prev;
           plan = check.plan;
+        } else if (missionType === 'spy_mission') {
+          if (toX === spawnTile.x && toY === spawnTile.y) return prev;
+          const check = calculateSpyMissionPlan({
+            from: spawnTile,
+            to: { x: toX, y: toY },
+            spies: reqUnits.spy ?? 0,
+            storedFood,
+            water: prev.water ?? 0,
+            nowMs: prev.virtualTimeMs,
+            efficiencyPenalty: prev.efficiencyPenalty ?? 0,
+            travelSpeedMult,
+          });
+          if (!check.allowed || !check.plan) return prev;
+          plan = check.plan;
+        } else if (missionType === 'war_attack') {
+          if (toX === spawnTile.x && toY === spawnTile.y) return prev;
+          const check = calculateWarAttackPlan({
+            from: spawnTile,
+            to: { x: toX, y: toY },
+            units: reqUnits,
+            unitTiers: prev.unitTiers ?? DEFAULT_UNIT_TIERS,
+            unitGear: prev.unitGear ?? {},
+            unitMythicSteels,
+            unlockedTechs: prev.unlockedTechs ?? [],
+            storedFood,
+            water: prev.water ?? 0,
+            nowMs: prev.virtualTimeMs,
+            efficiencyPenalty: prev.efficiencyPenalty ?? 0,
+            travelSpeedMult,
+          });
+          if (!check.allowed || !check.plan) return prev;
+          plan = check.plan;
         } else if (missionType === 'send_resources') {
           if (toX === spawnTile.x && toY === spawnTile.y) return prev;
           const check = calculateSendResourcesPlan({
@@ -4239,7 +4458,25 @@ export function useStoneAgeVillage({
                   ? 'Support garrison'
                   : missionType === 'send_resources'
                     ? 'Resource convoy'
-                    : 'Continent expedition';
+                    : missionType === 'spy_mission'
+                      ? 'Spy mission'
+                      : missionType === 'war_attack'
+                        ? 'Siege attack'
+                        : 'Continent expedition';
+
+        const expId = `exp-${prev.nextSeq}`;
+        if (missionType === 'war_attack') {
+          callbacksRef.current.onRegisterIncomingAttack?.({
+            id: expId,
+            fromX: spawnTile.x,
+            fromY: spawnTile.y,
+            toX,
+            toY,
+            attackerUsername: prev.ownerUsername ?? 'User',
+            missionType: 'war_attack',
+            arrivesAtMs: plan.arrivesAtMs,
+          });
+        }
 
         return {
           ...prev,
@@ -4250,12 +4487,14 @@ export function useStoneAgeVillage({
           tasks: [
             ...prev.tasks,
             {
-              id: `exp-${prev.nextSeq}`,
+              id: expId,
               kind: 'expedition',
               missionType,
               obeliskDepth: missionType === 'obelisk' ? depthId : null,
               supportId,
               cargoResources: missionType === 'send_resources' ? cleanCargo : null,
+              targetBuildingInstanceId: missionType === 'war_attack' ? targetBuildingInstanceId : null,
+              useKnightConquest: missionType === 'war_attack' ? useKnightConquest : false,
               units: { ...reqUnits },
               toX,
               toY,
@@ -4264,7 +4503,7 @@ export function useStoneAgeVillage({
               foodSpent: plan.foodNeeded,
               startedAtMs: prev.virtualTimeMs,
               arrivesAtMs: plan.arrivesAtMs,
-              completedAtMs: plan.completedAtMs,
+              completedAtMs: plan.completedAtMs ?? plan.arrivesAtMs,
               returnsAtMs: plan.returnsAtMs,
               resolvedArrive: false,
               resolvedReturn: false,
@@ -4497,6 +4736,14 @@ export function useStoneAgeVillage({
             task.completedAtMs,
             freedMs,
           );
+        }
+
+        if (task.kind === 'expedition' && task.missionType === 'war_attack') {
+          callbacksRef.current.onClearIncomingAttack?.({
+            id: task.id,
+            toX: task.toX,
+            toY: task.toY,
+          });
         }
 
         return {
@@ -4746,26 +4993,96 @@ export function useStoneAgeVillage({
     [updateSessionState],
   );
 
-  const repairAllBuildings = useCallback(() => {
+  const repairWall = useCallback(() => {
     updateSessionState((prev) => {
       if (prev.isAbandoned) return prev;
+      const wall = prev.wall;
+      if (!wall || (wall.level ?? 0) <= 0 || wall.status === 'constructing') return prev;
+      if ((wall.condition ?? 100) >= 100) return prev;
       const isTestMode = Boolean(prev.testMode);
-      const hasDamaged = prev.buildings.some((b) => b.status === 'active' && (b.condition ?? 100) < 100);
-      if (!hasDamaged) return prev;
-      const cost = calculateRepairAllCost(prev.buildings);
+      const cost = calculateWallRepairCost(wall);
       if (!isTestMode && (Object.keys(cost).length === 0 || !hasEnoughResources(prev.inventory, cost))) {
         return prev;
       }
       return {
         ...prev,
         inventory: isTestMode ? prev.inventory : spendResources(prev.inventory, cost),
+        wall: { ...wall, condition: 100, graceDaysRemaining: BUILDING_DEGRADATION_GRACE_DAYS },
+        logs: [
+          `Repaired City Wall to 100% condition${isTestMode ? ' (Test Mode)' : ''}.`,
+          ...prev.logs,
+        ].slice(0, 24),
+      };
+    });
+  }, [updateSessionState]);
+
+  const repairSelectedBuildings = useCallback(
+    (selectedIds = []) => {
+      updateSessionState((prev) => {
+        if (prev.isAbandoned) return prev;
+        const idSet = new Set(selectedIds ?? []);
+        if (idSet.size === 0) return prev;
+        const isTestMode = Boolean(prev.testMode);
+        const cost = calculateSelectedRepairCost(prev.buildings, idSet, prev.wall);
+        const wantsWall =
+          idSet.has('__wall__') &&
+          prev.wall &&
+          (prev.wall.level ?? 0) > 0 &&
+          prev.wall.status !== 'constructing' &&
+          (prev.wall.condition ?? 100) < 100;
+        const wantsBuildings = prev.buildings.some(
+          (b) => idSet.has(b.instanceId) && b.status === 'active' && (b.condition ?? 100) < 100,
+        );
+        if (!wantsWall && !wantsBuildings) return prev;
+        if (!isTestMode && (Object.keys(cost).length === 0 || !hasEnoughResources(prev.inventory, cost))) {
+          return prev;
+        }
+        return {
+          ...prev,
+          inventory: isTestMode ? prev.inventory : spendResources(prev.inventory, cost),
+          wall: wantsWall
+            ? { ...prev.wall, condition: 100, graceDaysRemaining: BUILDING_DEGRADATION_GRACE_DAYS }
+            : prev.wall,
+          buildings: prev.buildings.map((b) =>
+            idSet.has(b.instanceId) && b.status === 'active' && (b.condition ?? 100) < 100
+              ? { ...b, condition: 100, graceDaysRemaining: BUILDING_DEGRADATION_GRACE_DAYS }
+              : b,
+          ),
+          logs: [
+            `Repaired ${idSet.size} selected structure(s) to 100%${isTestMode ? ' (Test Mode)' : ''}.`,
+            ...prev.logs,
+          ].slice(0, 24),
+        };
+      });
+    },
+    [updateSessionState],
+  );
+
+  const repairAllBuildings = useCallback(() => {
+    updateSessionState((prev) => {
+      if (prev.isAbandoned) return prev;
+      const isTestMode = Boolean(prev.testMode);
+      const hasDamagedBld = prev.buildings.some((b) => b.status === 'active' && (b.condition ?? 100) < 100);
+      const hasDamagedWall =
+        Boolean(prev.wall && (prev.wall.level ?? 0) > 0 && prev.wall.status !== 'constructing' && (prev.wall.condition ?? 100) < 100);
+      if (!hasDamagedBld && !hasDamagedWall) return prev;
+      const cost = calculateRepairAllCost(prev.buildings, prev.wall);
+      if (!isTestMode && (Object.keys(cost).length === 0 || !hasEnoughResources(prev.inventory, cost))) {
+        return prev;
+      }
+      return {
+        ...prev,
+        inventory: isTestMode ? prev.inventory : spendResources(prev.inventory, cost),
+        wall: hasDamagedWall
+          ? { ...prev.wall, condition: 100, graceDaysRemaining: BUILDING_DEGRADATION_GRACE_DAYS }
+          : prev.wall,
         buildings: prev.buildings.map((b) =>
           b.status === 'active'
             ? { ...b, condition: 100, graceDaysRemaining: BUILDING_DEGRADATION_GRACE_DAYS }
             : b,
         ),
         logs: [
-          `Repaired all damaged village buildings to 100%${isTestMode ? ' (Test Mode)' : ''}.`,
+          `Repaired all damaged village buildings${hasDamagedWall ? ' & City Wall' : ''} to 100%${isTestMode ? ' (Test Mode)' : ''}.`,
           ...prev.logs,
         ].slice(0, 24),
       };
@@ -5158,7 +5475,16 @@ export function useStoneAgeVillage({
           territory,
           spawnTile,
           continent,
-          { onColonizeComplete, onConquerComplete, onSupportArrive, onResourcesArrive },
+          {
+            onColonizeComplete,
+            onConquerComplete,
+            onSupportArrive,
+            onResourcesArrive,
+            onRegisterIncomingAttack,
+            onClearIncomingAttack,
+            onSpyMissionArrive,
+            onWarAttackArrive,
+          },
         );
         return {
           ...next,
@@ -5184,6 +5510,10 @@ export function useStoneAgeVillage({
       onConquerComplete,
       onSupportArrive,
       onResourcesArrive,
+      onRegisterIncomingAttack,
+      onClearIncomingAttack,
+      onSpyMissionArrive,
+      onWarAttackArrive,
     ],
   );
 
@@ -5607,6 +5937,8 @@ export function useStoneAgeVillage({
     acceptMarketOffer,
     cancelMarketOffer,
     repairBuilding,
+    repairWall,
+    repairSelectedBuildings,
     repairAllBuildings,
     demolishBuilding,
     slaughterAnimal,

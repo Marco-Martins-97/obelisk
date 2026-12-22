@@ -10,16 +10,21 @@ import {
   SAVE_STORAGE_VERSION,
   STARTER_UNLOCKED_TECHS,
   buildProspectionReport,
+  createPrng,
   generateContinent,
   generateTerritory,
   getAmbientTemperatureCelsius,
   getWorldTileContext,
+  hashCoords,
   pickStarterSpawnTile,
+  resolveSpyMission,
+  resolveWarBattle,
 } from '@obelisk/shared';
 import BuildingModal from './components/BuildingModal.jsx';
 import ContinentCanvas from './components/ContinentCanvas.jsx';
 import ContinentExpeditionModal from './components/ContinentExpeditionModal.jsx';
 import MapControls from './components/MapControls.jsx';
+import ReportsModal from './components/ReportsModal.jsx';
 import TechAchievementToasts from './components/TechAchievementToasts.jsx';
 import TerritoryCanvas from './components/TerritoryCanvas.jsx';
 import TileActionMenu from './components/TileActionMenu.jsx';
@@ -154,8 +159,230 @@ function loadAbandonedTiers(abandonedCoords, getStorageKey) {
  * @param {(x: number, y: number) => string} getKeyFn - Resolves target territory storageKey by coordinates.
  * @returns {object} Callback bundle wired into `useStoneAgeVillage`.
  */
-function createSettlementTransferCallbacks(getKeyFn) {
+function createSettlementTransferCallbacks(getKeyFn, warContext = null) {
+  const mode = warContext?.mode ?? 'sandbox';
+  const seed = warContext?.seed ?? '';
+  const commitOwnerProfile = warContext?.commitProfile ?? null;
+
+  const transferOwnershipOnConquest = ({ x, y, defenderUsername, attackerUsername }) => {
+    if (!seed || !attackerUsername) return;
+    // Remove tile from defender's profile if persisted.
+    if (defenderUsername && defenderUsername !== attackerUsername) {
+      const defProfile = loadUserProfile(mode, defenderUsername, seed);
+      if (defProfile.ownedCoords.some((c) => c.x === x && c.y === y)) {
+        saveUserProfile(mode, defenderUsername, seed, {
+          ...defProfile,
+          ownedCoords: defProfile.ownedCoords.filter((c) => !(c.x === x && c.y === y)),
+        });
+      }
+    }
+    // Add tile to attacker's profile via commitProfile.
+    commitOwnerProfile?.((p) => ({
+      ...p,
+      ownedCoords: p.ownedCoords.some((c) => c.x === x && c.y === y)
+        ? p.ownedCoords
+        : [...p.ownedCoords, { x, y }],
+    }));
+  };
+
   return {
+    onRegisterIncomingAttack: ({ id, fromX, fromY, toX, toY, attackerUsername, missionType, arrivesAtMs }) => {
+      patchTerritoryStorage(getKeyFn(toX, toY), (parsed) => {
+        const list = Array.isArray(parsed.incomingAttacks) ? parsed.incomingAttacks : [];
+        if (list.some((a) => a.id === id)) return parsed;
+        return {
+          ...parsed,
+          incomingAttacks: [
+            ...list,
+            { id, fromX, fromY, attackerUsername, missionType, arrivesAtMs },
+          ],
+        };
+      });
+    },
+    onClearIncomingAttack: ({ id, toX, toY }) => {
+      patchTerritoryStorage(getKeyFn(toX, toY), (parsed) => ({
+        ...parsed,
+        incomingAttacks: (parsed.incomingAttacks ?? []).filter((a) => a.id !== id),
+      }));
+    },
+    onSpyMissionArrive: ({ taskId, fromX, fromY, toX, toY, attackerUsername, attackingSpies, nowMs }) => {
+      let result = null;
+      patchTerritoryStorage(getKeyFn(toX, toY), (parsed) => {
+        const defenderUsername = parsed.ownerUsername ?? 'Unknown';
+        const outcome = resolveSpyMission({
+          attackingSpies,
+          defenderState: parsed,
+          nowMs,
+        });
+        result = { ...outcome, defenderUsername };
+        const nextUnits = { ...(parsed.units ?? {}) };
+        if (outcome.homeSpyLost > 0) {
+          nextUnits.spy = Math.max(0, (nextUnits.spy ?? 0) - outcome.homeSpyLost);
+        }
+        const nextSupport = (parsed.stationedSupport ?? []).map((entry) => {
+          const lost = outcome.supportLostById?.[entry.id]?.spy ?? 0;
+          if (lost <= 0) return entry;
+          const u = { ...(entry.units ?? {}) };
+          u.spy = Math.max(0, (u.spy ?? 0) - lost);
+          return { ...entry, units: u };
+        });
+        const defReport = {
+          id: `rep-spy-def-${taskId}-${nowMs}`,
+          kind: 'spy',
+          createdAtMs: nowMs,
+          role: 'defender',
+          fromX,
+          fromY,
+          toX,
+          toY,
+          attackerUsername,
+          defenderUsername,
+          success: outcome.success,
+          intelTier: outcome.intelTier,
+          survivalRatio: outcome.survivalRatio,
+          attackingSpies: outcome.attackingSpies,
+          survivingSpies: outcome.survivingSpies,
+          attackerLost: outcome.attackerLost,
+          defenderLost: outcome.defenderLost,
+          intel: outcome.intel,
+        };
+        return {
+          ...parsed,
+          units: nextUnits,
+          stationedSupport: nextSupport,
+          battleReports: [defReport, ...(parsed.battleReports ?? [])].slice(0, 40),
+          logs: [
+            `Enemy Spies from @${attackerUsername} (${fromX},${fromY}) detected — caught ${outcome.attackerLost}/${outcome.attackingSpies}.`,
+            ...(parsed.logs ?? []),
+          ].slice(0, 24),
+        };
+      });
+      return result;
+    },
+    onWarAttackArrive: ({
+      taskId,
+      fromX,
+      fromY,
+      toX,
+      toY,
+      attackerUsername,
+      attackerUnits,
+      attackerUnitTiers,
+      attackerUnitGear,
+      attackerUnitMythicSteels,
+      attackerUnlockedTechs,
+      targetBuildingInstanceId,
+      useKnightConquest,
+      seed: battleSeed,
+      nowMs,
+    }) => {
+      let result = null;
+      let conqueredInfo = null;
+      patchTerritoryStorage(getKeyFn(toX, toY), (parsed) => {
+        const defenderUsername = parsed.ownerUsername ?? 'Unknown';
+        const rng = createPrng(hashCoords(battleSeed || seed || 'war', toX, toY, nowMs % 100000));
+        const outcome = resolveWarBattle({
+          attackerUnits,
+          attackerUnitTiers,
+          attackerUnitGear,
+          attackerUnitMythicSteels,
+          attackerUnlockedTechs,
+          targetBuildingInstanceId,
+          useKnightConquest,
+          defenderState: parsed,
+          rng,
+        });
+        result = { ...outcome, defenderUsername };
+
+        const nextUnits = { ...(parsed.units ?? {}) };
+        for (const [uId, lost] of Object.entries(outcome.defenderHomeLost ?? {})) {
+          if (lost > 0) nextUnits[uId] = Math.max(0, (nextUnits[uId] ?? 0) - lost);
+        }
+        const nextSupport = (parsed.stationedSupport ?? [])
+          .map((entry) => {
+            const lostMap = outcome.supportLostById?.[entry.id];
+            if (!lostMap) return entry;
+            const u = { ...(entry.units ?? {}) };
+            for (const [uId, lost] of Object.entries(lostMap)) {
+              if (lost > 0) u[uId] = Math.max(0, (u[uId] ?? 0) - lost);
+            }
+            return { ...entry, units: u };
+          })
+          .filter((entry) => Object.values(entry.units ?? {}).some((q) => q > 0));
+
+        const nextInv = { ...(parsed.inventory ?? {}) };
+        for (const [resId, stolen] of Object.entries(outcome.lootStolen ?? {})) {
+          nextInv[resId] = Math.max(0, (nextInv[resId] ?? 0) - stolen);
+          if (nextInv[resId] <= 0) delete nextInv[resId];
+        }
+
+        const nextBuildings = (parsed.buildings ?? []).map((b) =>
+          outcome.buildingDamage && b.instanceId === outcome.buildingDamage.instanceId
+            ? { ...b, condition: outcome.buildingDamage.conditionAfter }
+            : b,
+        );
+        const nextWall = parsed.wall
+          ? { ...parsed.wall, condition: outcome.wallConditionAfter }
+          : parsed.wall;
+
+        // Enforce 1-Capital rule on capture: auto-demote captured Capital if attacker already owns one.
+        let nextIsCapital = Boolean(parsed.isCapital);
+        if (outcome.conquered) {
+          const attackerProfile = loadUserProfile(mode, attackerUsername, seed);
+          const attackerHasCapital = checkExistingCapitalInStorage(
+            attackerProfile.ownedCoords,
+            { x: toX, y: toY },
+            getKeyFn,
+          );
+          if (nextIsCapital && attackerHasCapital) {
+            nextIsCapital = false;
+          }
+          conqueredInfo = { x: toX, y: toY, defenderUsername, attackerUsername };
+        }
+
+        const defReport = {
+          id: `rep-war-def-${taskId}-${nowMs}`,
+          kind: 'battle',
+          createdAtMs: nowMs,
+          role: 'defender',
+          fromX,
+          fromY,
+          toX,
+          toY,
+          attackerUsername,
+          defenderUsername,
+          ...outcome,
+        };
+
+        return {
+          ...parsed,
+          ownerUsername: outcome.conquered ? attackerUsername : parsed.ownerUsername,
+          isCapital: nextIsCapital,
+          isAbandoned: outcome.conquered ? false : parsed.isAbandoned,
+          units: nextUnits,
+          stationedSupport: nextSupport,
+          inventory: nextInv,
+          buildings: nextBuildings,
+          wall: nextWall,
+          loyalty: outcome.loyaltyAfter,
+          incomingAttacks: (parsed.incomingAttacks ?? []).filter((a) => a.id !== taskId),
+          battleReports: [defReport, ...(parsed.battleReports ?? [])].slice(0, 40),
+          logs: [
+            outcome.conquered
+              ? `Territory conquered by @${attackerUsername} (${fromX},${fromY})!`
+              : outcome.attackerWon
+                ? `Defeated by attack from @${attackerUsername} (${fromX},${fromY}).`
+                : `Repelled attack from @${attackerUsername} (${fromX},${fromY})!`,
+            ...(parsed.logs ?? []),
+          ].slice(0, 24),
+        };
+      });
+
+      if (conqueredInfo) {
+        transferOwnershipOnConquest(conqueredInfo);
+      }
+      return result;
+    },
     onSupportArrive: ({ id, fromX, fromY, toX, toY, units, unitTiers, unitGear, unitMythicSteels }) => {
       patchTerritoryStorage(getKeyFn(toX, toY), (parsed) => {
         const existing = Array.isArray(parsed.stationedSupport) ? parsed.stationedSupport : [];
@@ -294,10 +521,15 @@ function PlayableVillageWorkspace({
   onResourcesArrive = null,
   onRecallSupportFromTarget = null,
   onSendBackSupportToOrigin = null,
+  onRegisterIncomingAttack = null,
+  onClearIncomingAttack = null,
+  onSpyMissionArrive = null,
+  onWarAttackArrive = null,
   onStartNewVillage = null,
   onReviveVillage = null,
   onResetSeed = null,
   onTestCreateSettlement = null,
+  onSetDiplomacy = null,
   controlsLayout = 'top',
   topControls = null,
 }) {
@@ -321,6 +553,10 @@ function PlayableVillageWorkspace({
     onResourcesArrive,
     onRecallSupportFromTarget,
     onSendBackSupportToOrigin,
+    onRegisterIncomingAttack,
+    onClearIncomingAttack,
+    onSpyMissionArrive,
+    onWarAttackArrive,
   });
 
   const villageWithCapitalFlag = useMemo(
@@ -668,6 +904,7 @@ function PlayableVillageWorkspace({
         preselectedCargo={sendPreselectedCargo}
         onClearPreselectedCargo={() => setSendPreselectedCargo(null)}
         onTestCreateSettlement={onTestCreateSettlement}
+        onSetDiplomacy={onSetDiplomacy}
         onClose={() => {
           setContinentMenuTile(null);
           setSendPreselectedCargo(null);
@@ -694,6 +931,12 @@ function PlayableVillageWorkspace({
       <VillageLogModal
         isOpen={activeHudModal === 'logs'}
         logs={village.state.logs}
+        onClose={() => setActiveHudModal(null)}
+      />
+
+      <ReportsModal
+        isOpen={activeHudModal === 'reports'}
+        reports={village.state.battleReports ?? []}
         onClose={() => setActiveHudModal(null)}
       />
 
@@ -817,8 +1060,9 @@ function OnlinePage() {
         ownedTerritories: [...ownedTerritories, activeCoords],
         abandonedCoords: abandonedVillages,
         activeUsername: username,
+        diplomacyMap: rawProfile.diplomacy ?? {},
       }),
-    [seed, continent, ownedTerritories, activeCoords, abandonedVillages, username],
+    [seed, continent, ownedTerritories, activeCoords, abandonedVillages, username, rawProfile.diplomacy],
   );
 
   const handleColonizeComplete = ({ x, y }) => {
@@ -940,7 +1184,22 @@ function OnlinePage() {
 
   const hasExistingCapital = checkExistingCapitalInStorage(ownedTerritories, activeCoords, getStorageKey);
   const abandonedTiers = loadAbandonedTiers(abandonedVillages, getStorageKey);
-  const transferCallbacks = createSettlementTransferCallbacks(getStorageKey);
+  const transferCallbacks = createSettlementTransferCallbacks(getStorageKey, {
+    mode: 'online',
+    seed,
+    commitProfile,
+  });
+
+  const handleSetDiplomacy = (targetUsername, relation) => {
+    if (!targetUsername || !['neutral', 'ally', 'enemy'].includes(relation)) return;
+    commitProfile((p) => ({
+      ...p,
+      diplomacy: {
+        ...(p.diplomacy ?? {}),
+        [targetUsername]: relation,
+      },
+    }));
+  };
 
   return (
     <PlayableVillageWorkspace
@@ -975,6 +1234,11 @@ function OnlinePage() {
       onResourcesArrive={transferCallbacks.onResourcesArrive}
       onRecallSupportFromTarget={transferCallbacks.onRecallSupportFromTarget}
       onSendBackSupportToOrigin={transferCallbacks.onSendBackSupportToOrigin}
+      onRegisterIncomingAttack={transferCallbacks.onRegisterIncomingAttack}
+      onClearIncomingAttack={transferCallbacks.onClearIncomingAttack}
+      onSpyMissionArrive={transferCallbacks.onSpyMissionArrive}
+      onWarAttackArrive={transferCallbacks.onWarAttackArrive}
+      onSetDiplomacy={handleSetDiplomacy}
       onStartNewVillage={handleStartNewVillage}
       onResetSeed={handleResetSeed}
     />
@@ -1241,7 +1505,72 @@ function SandboxPage() {
     getSandboxStorageKey,
   );
   const abandonedTiers = loadAbandonedTiers(abandonedVillages, getSandboxStorageKey);
-  const transferCallbacks = createSettlementTransferCallbacks(getSandboxStorageKey);
+  const transferCallbacks = createSettlementTransferCallbacks(getSandboxStorageKey, {
+    mode: 'sandbox',
+    seed: config.seed,
+    commitProfile,
+  });
+
+  const handleSetDiplomacy = (targetUsername, relation) => {
+    if (!targetUsername || !['neutral', 'ally', 'enemy'].includes(relation)) return;
+    commitProfile((p) => ({
+      ...p,
+      diplomacy: {
+        ...(p.diplomacy ?? {}),
+        [targetUsername]: relation,
+      },
+    }));
+  };
+
+  const handleSpawnAbandoned = () => {
+    const exclude = [...abandonedVillages, ...ownedTerritories, ...existingForeignCoords];
+    const target = pickStarterSpawnTile(
+      continent,
+      `${spawnBaseSeed}:abandoned:${abandonedVillages.length}`,
+      exclude,
+    );
+    if (
+      !target?.buildable ||
+      target.isObelisk ||
+      target.isRuin ||
+      exclude.some((t) => t.x === target.x && t.y === target.y)
+    ) {
+      return;
+    }
+    const tier = 2 + (abandonedVillages.length % 3); // T2, T3, T4 cycle
+    const targetKey = getSandboxStorageKey(target.x, target.y);
+    try {
+      const abState = createInitialVillageState({
+        sessionKey: `${targetKey}|${config.seed}|${target.x},${target.y}|${continent.size}|${config.territorySize}`,
+        seed: config.seed,
+        spawnTile: { x: target.x, y: target.y },
+        continentSize: continent.size,
+        territorySize: config.territorySize,
+        ownerUsername: 'Bandits',
+        startAsCopperColony: true,
+      });
+      abState.isAbandoned = true;
+      abState.buildings = abState.buildings.map((b) =>
+        b.buildingId === 'main' ? { ...b, tier, condition: 65 } : { ...b, condition: 60 },
+      );
+      abState.wall = { tier, level: 1, status: 'active', condition: 80, graceDaysRemaining: 0 };
+      abState.inventory = {
+        ...abState.inventory,
+        wood_logs: 120 * tier,
+        stone_blocks: 80 * tier,
+        berries: 100 * tier,
+      };
+      window.localStorage.setItem(targetKey, JSON.stringify(abState));
+    } catch {
+      // Ignore storage errors cleanly.
+    }
+    commitProfile((p) => ({
+      ...p,
+      abandonedCoords: (p.abandonedCoords ?? []).some((c) => c.x === target.x && c.y === target.y)
+        ? p.abandonedCoords
+        : [...(p.abandonedCoords ?? []), { x: target.x, y: target.y }],
+    }));
+  };
 
   const selectedTile = continent.tiles[activeCoords.y * continent.size + activeCoords.x];
   const rockInfo = ROCK_TYPES.find((r) => r.id === selectedTile.rockType) ?? ROCK_TYPES[0];
@@ -1312,6 +1641,7 @@ function SandboxPage() {
       onUnlockTerritory={village.unlockAllTerritoryFog}
       onUnlockContinent={village.unlockAllContinentFog}
       onSpawnColony={handleSpawnColony}
+      onSpawnAbandoned={handleSpawnAbandoned}
       onJumpDays={village.jumpSimulationDays}
       onGrantResource={village.grantSandboxResource}
       testMode={Boolean(village.state.testMode)}
@@ -1342,8 +1672,9 @@ function SandboxPage() {
         ownedTerritories: [...ownedTerritories, activeCoords],
         abandonedCoords: abandonedVillages,
         activeUsername: username,
+        diplomacyMap: rawProfile.diplomacy ?? {},
       }),
-    [config.seed, continent, ownedTerritories, activeCoords, abandonedVillages, username],
+    [config.seed, continent, ownedTerritories, activeCoords, abandonedVillages, username, rawProfile.diplomacy],
   );
 
   const handleColonizeComplete = ({ x, y }) => {
@@ -1458,10 +1789,15 @@ function SandboxPage() {
       onResourcesArrive={transferCallbacks.onResourcesArrive}
       onRecallSupportFromTarget={transferCallbacks.onRecallSupportFromTarget}
       onSendBackSupportToOrigin={transferCallbacks.onSendBackSupportToOrigin}
+      onRegisterIncomingAttack={transferCallbacks.onRegisterIncomingAttack}
+      onClearIncomingAttack={transferCallbacks.onClearIncomingAttack}
+      onSpyMissionArrive={transferCallbacks.onSpyMissionArrive}
+      onWarAttackArrive={transferCallbacks.onWarAttackArrive}
       onStartNewVillage={handleStartNewVillage}
       onReviveVillage={handleReviveVillage}
       onResetSeed={handleResetSeed}
       onTestCreateSettlement={handleTestCreateSettlement}
+      onSetDiplomacy={handleSetDiplomacy}
       controlsLayout={config.controlsLayout ?? 'top'}
       topControls={controls}
     />

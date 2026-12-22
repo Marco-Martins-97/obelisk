@@ -1483,7 +1483,7 @@ describe('Stage 7 Steel Age UI: Smithy Mythic Infusion, Barracks Mythic Refits, 
     fireEvent.click(screen.getByRole('button', { name: 'Send Back' }));
     expect(sendBackStationedSupport).toHaveBeenCalledWith('sup-2');
 
-    expect(screen.getByText('Ruin Blueprints Decrypted (1/3)')).toBeInTheDocument();
+    expect(screen.getByText('Ruin Blueprints Decrypted (1/5)')).toBeInTheDocument();
     expect(screen.getByText('Obelisk Blueprints Decrypted (1/3)')).toBeInTheDocument();
   });
 

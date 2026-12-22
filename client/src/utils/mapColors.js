@@ -188,4 +188,5 @@ export const BUILDING_COLORS = Object.freeze({
   barracks: { fill: '#be123c', badge: 'BK' },
   windmill: { fill: '#38bdf8', badge: 'WM' },
   watermill: { fill: '#0369a1', badge: 'WTM' },
+  siege_workshop: { fill: '#9f1239', badge: 'SGY' },
 });

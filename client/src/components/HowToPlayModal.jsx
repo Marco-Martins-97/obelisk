@@ -178,7 +178,10 @@ export default function HowToPlayModal({ isOpen, onClose }) {
                     death). Use <strong>Harvest Field / Orchard</strong> for a 1:1 crop or fruit collect that empties
                     the plot (preserving N/P/K). Open the <strong>Farmstead</strong> to inspect combined output incl.{' '}
                     <strong>Stables + Barn Manure</strong> (Seed Vault removed). <strong>Windmills</strong> &amp;{' '}
-                    <strong>Watermills</strong> run up to <strong>5</strong> parallel recipe slots.
+                    <strong>Watermills</strong> run up to <strong>5</strong> parallel recipe slots and auto-switch
+                    grains/fuels seamlessly. Flexible recipes auto-pick and mix ores, nuggets, grains, and fuels (raw
+                    wood/sticks fuel up to <strong>Bronze</strong>; Iron/Glass/Steel+ require Coal/Charcoal), with
+                    optional per-slot <code>Auto</code>/pin overrides.
                   </p>
                 </section>
                 <section>
@@ -200,6 +203,9 @@ export default function HowToPlayModal({ isOpen, onClose }) {
                     <strong>idle Fishing Boats</strong> within a combined vessel cap (<strong>6/12/20/30</strong>).{' '}
                     <strong>Regional Caravan Trade</strong> supports resources, Water Barrels, and live livestock
                     across all players (<code>@username</code>). Local <code>sizeClass</code> Barter is Sandbox-only.
+                    <strong>Warehouse</strong> stores non-food goods (+ overflow food at 100% spoil);{' '}
+                    <strong>Granaries</strong> store food only with tier preservation (<code>-45%</code> T2 →{' '}
+                    <code>-75%</code> T5). Villagers and Rats eat Warehouse overflow food first.
                   </p>
                 </section>
               </>
@@ -258,6 +264,8 @@ export default function HowToPlayModal({ isOpen, onClose }) {
                   <p>
                     Switch to <strong>Sandbox</strong> to test custom seeds, <strong>Top &amp; Deep Stone</strong>{' '}
                     Dev layers, <strong>Username</strong>-scoped saves (other usernames show as Neutral villages),{' '}
+                    and <strong>Test Mode</strong> (right-click any empty buildable Continent tile to spawn a free,
+                    instant Copper Age settlement; left-click switches owned towns only),{' '}
                     <strong>1×–3600×</strong> speed, <strong>Test Mode</strong> (free/instant), time jumps, resource
                     grants, <strong>Climate Event</strong> triggers, Colony spawning, and <strong>Revive Village</strong>.
                   </p>
