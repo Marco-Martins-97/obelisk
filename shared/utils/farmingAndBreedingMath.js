@@ -20,9 +20,8 @@ import {
 } from '../config/worldConstants.js';
 import {
   calculateScaledActionHours,
-  calculateStorageCapacity,
-  calculateStorageUsed,
   calculateTierLevelValue,
+  getFitQuantityInSplitStorage,
 } from './stoneAgeMath.js';
 import { RESOURCES } from '../config/resources.js';
 
@@ -515,17 +514,18 @@ export function advanceCropFieldsAndOrchards({
   const nextInventory = { ...inventory };
   const produced = {};
   const size = territory?.size ?? 25;
-  const maxStorage = calculateStorageCapacity(buildings).totalCapacity;
-  let usedStorage = calculateStorageUsed(nextInventory);
 
   const creditItem = (resId, qty) => {
     const whole = Math.max(0, Math.floor(qty));
     if (!resId || whole <= 0) return;
-    const bulk = RESOURCES[resId]?.sizeClass ?? 1;
-    const fit = Math.min(whole, Math.floor(Math.max(0, maxStorage - usedStorage) / bulk));
+    const fit = getFitQuantityInSplitStorage({
+      inventory: nextInventory,
+      resourceId: resId,
+      desiredQty: whole,
+      buildings,
+    });
     if (fit <= 0) return;
     nextInventory[resId] = (nextInventory[resId] ?? 0) + fit;
-    usedStorage += fit * bulk;
     produced[resId] = (produced[resId] ?? 0) + fit;
   };
 
@@ -923,8 +923,6 @@ export function advanceContinuousFarming({
   const nextCarry = { ...(productionCarry ?? {}) };
   const produced = {};
   const size = territory?.size ?? 25;
-  const maxStorage = calculateStorageCapacity(buildings, nextInventory).totalCapacity;
-  let usedStorage = calculateStorageUsed(nextInventory);
   const climMult = Math.max(0.25, Number(cropGrowthMult) || 1);
 
   const creditWholeFromCarry = (carryKey, resId, ratePerDay, activeDays) => {
@@ -933,11 +931,14 @@ export function advanceContinuousFarming({
     const whole = Math.floor(acc + 1e-9);
     let deposited = 0;
     if (whole > 0) {
-      const bulk = Math.max(1, RESOURCES[resId]?.sizeClass ?? 1);
-      const fit = Math.min(whole, Math.floor(Math.max(0, maxStorage - usedStorage) / bulk));
+      const fit = getFitQuantityInSplitStorage({
+        inventory: nextInventory,
+        resourceId: resId,
+        desiredQty: whole,
+        buildings,
+      });
       if (fit > 0) {
         nextInventory[resId] = (nextInventory[resId] ?? 0) + fit;
-        usedStorage += fit * bulk;
         produced[resId] = (produced[resId] ?? 0) + fit;
         deposited = fit;
       }

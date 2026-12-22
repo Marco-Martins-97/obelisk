@@ -85,16 +85,17 @@ import {
   splitDaylightAndNightMs,
 } from './farmingAndBreedingMath.js';
 import {
+  addItemsToSplitStorage,
   calculateMaxPopulation,
   calculatePopUsed,
   calculateScaledActionHours,
-  calculateStorageCapacity,
   calculateStorageUsed,
   calculateTierLevelValue,
   getBestUnlockedTool,
   getBuildingCraftLines,
   revealBox3x3,
 } from './stoneAgeMath.js';
+import { resolveRecipeInputs } from './flexibleRecipeMath.js';
 
 export {
   ANIMAL_PEN_SPECIES,
@@ -1858,13 +1859,10 @@ export function groupBuildingRecipesByOutput({
   unlockedTechs = [],
   inventory = {},
   water = 0,
+  slotPreferences = {},
 }) {
   const unlockedSet = new Set(unlockedTechs);
   const groupsMap = new Map();
-
-  const canCraftOne = (recipe) =>
-    water >= (recipe.waterCostBowls ?? 0) &&
-    Object.entries(recipe.inputs ?? {}).every(([id, q]) => (inventory[id] ?? 0) >= q);
 
   for (const recipeId of recipeIds ?? []) {
     const recipe = RECIPES[recipeId];
@@ -1880,10 +1878,21 @@ export function groupBuildingRecipesByOutput({
   }
 
   return Array.from(groupsMap.entries()).map(([primaryOutputId, recipes]) => {
-    const craftable = recipes.filter(canCraftOne);
+    const resolvedByRecipe = recipes.map((recipe) => ({
+      recipe,
+      resolved: resolveRecipeInputs({
+        recipe,
+        inventory,
+        water,
+        quantity: 1,
+        slotPreferences: slotPreferences?.[recipe.id] ?? {},
+      }),
+    }));
+    const craftable = resolvedByRecipe.filter((entry) => entry.resolved.canCraft);
     const scoreVariant = (r) => {
-      const keys = Object.keys(r.inputs ?? {});
       let score = 0;
+      if (Array.isArray(r.inputSlots) && r.inputSlots.length > 0) score += 200;
+      const keys = Object.keys(r.inputs ?? {});
       if (keys.some((id) => id.endsWith('_ore'))) score += 100;
       if (keys.includes('coal')) score += 50;
       else if (keys.includes('charcoal')) score += 30;
@@ -1893,13 +1902,16 @@ export function groupBuildingRecipesByOutput({
       if (keys.includes('flax')) score += 15;
       return score;
     };
-    const sortedCraftable = [...craftable].sort((a, b) => scoreVariant(b) - scoreVariant(a));
-    const activeRecipe = sortedCraftable[0] ?? recipes[0];
+    const sortedCraftable = [...craftable].sort(
+      (a, b) => scoreVariant(b.recipe) - scoreVariant(a.recipe),
+    );
+    const picked = sortedCraftable[0] ?? resolvedByRecipe[0];
     return {
       primaryOutputId,
-      outputName: RESOURCES[primaryOutputId]?.name ?? activeRecipe.name,
+      outputName: RESOURCES[primaryOutputId]?.name ?? picked.recipe.name,
       recipes,
-      activeRecipe,
+      activeRecipe: picked.recipe,
+      resolvedPlan: picked.resolved,
       hasAnyCraftable: craftable.length > 0,
     };
   });
@@ -2057,31 +2069,31 @@ export function advanceMillAutoCrafting({
   const nextCarry = { ...autoCraftCarry };
   const batchCounts = new Map();
 
-  const maxStorage = calculateStorageCapacity(buildings).totalCapacity;
-  let usedStorage = calculateStorageUsed(nextInventory);
+  const tryResolveStart = (recipe, reservedOutputsMap) => {
+    if (!recipe || !(recipe.craftTimeHours > 0)) return null;
+    if (!MILL_ALLOWED_RECIPE_BUILDINGS.includes(recipe.buildingId)) return null;
+    if (recipe.requiredTech && !unlockedSet.has(recipe.requiredTech)) return null;
 
-  const getRecipeBulk = (itemsMap) => {
-    let total = 0;
-    for (const [id, q] of Object.entries(itemsMap ?? {})) {
-      total += q * (RESOURCES[id]?.sizeClass ?? 1);
+    const resolved = resolveRecipeInputs({
+      recipe,
+      inventory: nextInventory,
+      water: nextWater,
+      quantity: 1,
+    });
+    if (!resolved.canCraft) return null;
+
+    const probeInv = { ...nextInventory };
+    for (const [id, q] of Object.entries(resolved.inputs)) {
+      probeInv[id] = (probeInv[id] ?? 0) - q;
+      if (probeInv[id] <= 0) delete probeInv[id];
     }
-    return total;
-  };
-
-  const canStartRecipe = (recipe, reservedOutputBulk) => {
-    if (!recipe || !(recipe.craftTimeHours > 0)) return false;
-    if (!MILL_ALLOWED_RECIPE_BUILDINGS.includes(recipe.buildingId)) return false;
-    if (recipe.requiredTech && !unlockedSet.has(recipe.requiredTech)) return false;
-    const wCost = recipe.waterCostBowls ?? 0;
-    if (nextWater < wCost) return false;
-    const hasInputs = Object.entries(recipe.inputs ?? {}).every(
-      ([id, q]) => (nextInventory[id] ?? 0) >= q,
-    );
-    if (!hasInputs) return false;
-
-    const inputBulk = getRecipeBulk(recipe.inputs);
-    const outputBulk = getRecipeBulk(recipe.outputs);
-    return usedStorage + reservedOutputBulk - inputBulk + outputBulk <= maxStorage;
+    const pendingPlusOut = { ...(reservedOutputsMap ?? {}) };
+    for (const [id, q] of Object.entries(resolved.outputs)) {
+      pendingPlusOut[id] = (pendingPlusOut[id] ?? 0) + q;
+    }
+    const fitCheck = addItemsToSplitStorage(probeInv, pendingPlusOut, buildings);
+    if (fitCheck.dropped) return null;
+    return resolved;
   };
 
   for (const bld of buildings ?? []) {
@@ -2097,7 +2109,11 @@ export function advanceMillAutoCrafting({
     const assigned = Array.isArray(bld.autoRecipes) ? bld.autoRecipes.slice(0, slotCount) : [];
 
     const prevEntry = nextCarry[bld.instanceId];
-    const slots = Array.from({ length: slotCount }, () => ({ activeRecipeId: null, progress: 0 }));
+    const slots = Array.from({ length: slotCount }, () => ({
+      activeRecipeId: null,
+      progress: 0,
+      activeOutputs: null,
+    }));
     if (prevEntry && Array.isArray(prevEntry.slots)) {
       for (let idx = 0; idx < slotCount; idx += 1) {
         const s = prevEntry.slots[idx];
@@ -2105,6 +2121,7 @@ export function advanceMillAutoCrafting({
           slots[idx] = {
             activeRecipeId: s.activeRecipeId,
             progress: Number.isFinite(s.progress) ? Math.max(0, Math.min(0.9999, s.progress)) : 0,
+            activeOutputs: s.activeOutputs ?? null,
           };
         }
       }
@@ -2120,14 +2137,29 @@ export function advanceMillAutoCrafting({
           progress: Number.isFinite(prevEntry.progress)
             ? Math.max(0, Math.min(0.9999, prevEntry.progress))
             : 0,
+          activeOutputs: prevEntry.activeOutputs ?? null,
         };
       }
     }
 
-    let reservedOutputBulk = 0;
+    const reservedOutputs = {};
+    const addReserved = (outputsMap) => {
+      for (const [id, q] of Object.entries(outputsMap ?? {})) {
+        if (q > 0) reservedOutputs[id] = (reservedOutputs[id] ?? 0) + q;
+      }
+    };
+    const subReserved = (outputsMap) => {
+      for (const [id, q] of Object.entries(outputsMap ?? {})) {
+        if (q > 0) {
+          const left = (reservedOutputs[id] ?? 0) - q;
+          if (left > 0) reservedOutputs[id] = left;
+          else delete reservedOutputs[id];
+        }
+      }
+    };
     for (const slot of slots) {
       if (slot.activeRecipeId && RECIPES[slot.activeRecipeId]) {
-        reservedOutputBulk += getRecipeBulk(RECIPES[slot.activeRecipeId].outputs);
+        addReserved(slot.activeOutputs ?? RECIPES[slot.activeRecipeId].outputs);
       }
     }
 
@@ -2138,21 +2170,24 @@ export function advanceMillAutoCrafting({
     while (elapsedEffectiveHours < totalEffectiveHours - 1e-9 && guard < 50000) {
       guard += 1;
 
-      // Start any idle slot whose assigned recipe currently meets input, water, and storage guards
+      // Start any idle slot whose assigned recipe currently meets input, water, and split-storage guards
       for (let idx = 0; idx < slotCount; idx += 1) {
         if (slots[idx].activeRecipeId) continue;
         const candidate = assigned[idx] ? RECIPES[assigned[idx]] : null;
-        if (!canStartRecipe(candidate, reservedOutputBulk)) continue;
+        const resolved = tryResolveStart(candidate, reservedOutputs);
+        if (!resolved) continue;
 
-        const wCost = candidate.waterCostBowls ?? 0;
-        nextWater -= wCost;
-        for (const [id, q] of Object.entries(candidate.inputs ?? {})) {
+        nextWater -= resolved.waterCost;
+        for (const [id, q] of Object.entries(resolved.inputs)) {
           nextInventory[id] = (nextInventory[id] ?? 0) - q;
           if (nextInventory[id] <= 0) delete nextInventory[id];
-          usedStorage -= q * (RESOURCES[id]?.sizeClass ?? 1);
         }
-        reservedOutputBulk += getRecipeBulk(candidate.outputs);
-        slots[idx] = { activeRecipeId: candidate.id, progress: 0 };
+        addReserved(resolved.outputs);
+        slots[idx] = {
+          activeRecipeId: candidate.id,
+          progress: 0,
+          activeOutputs: resolved.outputs,
+        };
       }
 
       // Find earliest completion across all active slots
@@ -2164,7 +2199,7 @@ export function advanceMillAutoCrafting({
         const recipe = RECIPES[s.activeRecipeId];
         const scaledHours = getMillSlotScaledCraftHours({ recipe, building: bld, isCapital });
         if (scaledHours <= 0) {
-          slots[idx] = { activeRecipeId: null, progress: 0 };
+          slots[idx] = { activeRecipeId: null, progress: 0, activeOutputs: null };
           continue;
         }
         slotScaledHours[idx] = scaledHours;
@@ -2186,19 +2221,24 @@ export function advanceMillAutoCrafting({
           const nextProg = s.progress + dtNext / scaledHours;
           if (nextProg >= 1 - 1e-9) {
             const activeRecipe = RECIPES[s.activeRecipeId];
-            reservedOutputBulk = Math.max(0, reservedOutputBulk - getRecipeBulk(activeRecipe.outputs));
-            for (const [id, q] of Object.entries(activeRecipe.outputs ?? {})) {
-              const bulk = q * (RESOURCES[id]?.sizeClass ?? 1);
-              if (usedStorage + bulk <= maxStorage) {
-                nextInventory[id] = (nextInventory[id] ?? 0) + q;
-                usedStorage += bulk;
-              }
+            const outMap = s.activeOutputs ?? activeRecipe.outputs ?? {};
+            subReserved(outMap);
+            const addedStep = addItemsToSplitStorage(nextInventory, outMap, buildings);
+            for (const [k] of Object.keys(nextInventory)) {
+              delete nextInventory[k];
+            }
+            Object.assign(nextInventory, addedStep.inventory);
+            for (const [id, q] of Object.entries(outMap)) {
               nextCraftedCounts[id] = (nextCraftedCounts[id] ?? 0) + q;
             }
             batchCounts.set(activeRecipe.id, (batchCounts.get(activeRecipe.id) ?? 0) + 1);
-            slots[idx] = { activeRecipeId: null, progress: 0 };
+            slots[idx] = { activeRecipeId: null, progress: 0, activeOutputs: null };
           } else {
-            slots[idx] = { activeRecipeId: s.activeRecipeId, progress: nextProg };
+            slots[idx] = {
+              activeRecipeId: s.activeRecipeId,
+              progress: nextProg,
+              activeOutputs: s.activeOutputs,
+            };
           }
         }
       } else {
@@ -2209,6 +2249,7 @@ export function advanceMillAutoCrafting({
           slots[idx] = {
             activeRecipeId: s.activeRecipeId,
             progress: Math.min(0.9999, s.progress + remainingWindow / scaledHours),
+            activeOutputs: s.activeOutputs,
           };
         }
         elapsedEffectiveHours = totalEffectiveHours;

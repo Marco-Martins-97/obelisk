@@ -22,10 +22,9 @@ import {
   getAnimalHousingStatus,
 } from './farmingAndBreedingMath.js';
 import {
-  calculateStorageCapacity,
-  calculateStorageUsed,
   calculateTierLevelValue,
   getBestUnlockedTool,
+  getFitQuantityInSplitStorage,
 } from './stoneAgeMath.js';
 import {
   getExtractionAoeTileCount,
@@ -575,9 +574,6 @@ export function advanceContinuousProduction({
   let nextWater = water;
   let nextTileDetails = { ...tileDetails };
   const nextCarry = { ...productionCarry };
-
-  const maxStorage = calculateStorageCapacity(buildings).totalCapacity;
-  let usedStorage = calculateStorageUsed(nextInventory);
   const size = territory?.size ?? 25;
 
   // Allocate idle Fishing Boats evenly across active Ports so boats are never double-counted.
@@ -631,18 +627,20 @@ export function advanceContinuousProduction({
         continue;
       }
 
-      const unitBulk = RESOURCES[stream.resourceId]?.sizeClass ?? 1;
-      if (usedStorage + unitBulk > maxStorage) continue;
-
       const sharedKey = stream.depositKey
         ? stream.oreId
           ? `${stream.depositKey}:${stream.oreId}`
           : stream.depositKey
         : null;
       const alreadyTaken = sharedKey ? (sharedRemainingTaken[sharedKey] ?? 0) : 0;
-      const maxBySpace = Math.floor((maxStorage - usedStorage) / unitBulk);
       const maxByDeposit =
         stream.remaining !== null ? Math.max(0, stream.remaining - alreadyTaken) : Infinity;
+      const maxBySpace = getFitQuantityInSplitStorage({
+        inventory: nextInventory,
+        resourceId: stream.resourceId,
+        desiredQty: Number.isFinite(maxByDeposit) ? maxByDeposit : 1000000,
+        buildings,
+      });
       const cap = Math.min(maxBySpace, maxByDeposit);
       if (cap <= 0) continue;
 
@@ -651,7 +649,6 @@ export function advanceContinuousProduction({
 
       if (whole > 0) {
         nextInventory[stream.resourceId] = (nextInventory[stream.resourceId] ?? 0) + whole;
-        usedStorage += whole * unitBulk;
 
         if (sharedKey && stream.depositKey) {
           sharedRemainingTaken[sharedKey] = alreadyTaken + whole;

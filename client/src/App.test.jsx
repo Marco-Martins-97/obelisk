@@ -439,9 +439,9 @@ describe('Stage 3B: Continent Full Page Toggle, Top-Right Sidebar & Team Action 
       />,
     );
 
-    // leather_working was researched -> no Leatherworking Research button; Leather crafting active instead.
+    // leather_working was researched -> no Leatherworking Research button; flexible Tan Leather crafting active instead.
     expect(screen.queryByRole('heading', { name: 'Technology Research' })).not.toBeInTheDocument();
-    expect(screen.getByText('Leather')).toBeInTheDocument();
+    expect(screen.getByText('Tan Leather')).toBeInTheDocument();
 
     rerender(
       <BuildingModal
@@ -464,23 +464,24 @@ describe('Stage 3B: Continent Full Page Toggle, Top-Right Sidebar & Team Action 
       />,
     );
 
-    // Copper Ingot has grouped variants (Ore+Charcoal vs Nuggets) under ONE Craft button defaulting to Ore.
-    expect(screen.getAllByText('Copper Ingot')).toHaveLength(1);
-    const viaNuggets = screen.getAllByRole('button', { name: 'via Nuggets' })[0];
+    // Copper Ingot uses a single flexible recipe with Auto + per-slot preference dropdowns.
+    expect(screen.getAllByText('Smelt Copper Ingot')).toHaveLength(1);
     const craftBtns = screen.getAllByRole('button', { name: 'Craft' });
     fireEvent.click(craftBtns[0]);
     expect(onStartCraft).toHaveBeenCalledWith({
       buildingInstanceId: 'fdy-1',
-      recipeId: 'smelt_copper_ore',
+      recipeId: 'smelt_copper_ingot',
       quantity: 1,
     });
 
-    fireEvent.click(viaNuggets);
+    const copperPrefSelect = screen.getByLabelText('Smelt Copper Ingot Copper preference');
+    fireEvent.change(copperPrefSelect, { target: { value: 'copper_nugget' } });
     fireEvent.click(screen.getAllByRole('button', { name: 'Craft' })[0]);
     expect(onStartCraft).toHaveBeenCalledWith({
       buildingInstanceId: 'fdy-1',
       recipeId: 'smelt_copper_ingot',
       quantity: 1,
+      slotPreferences: { copper: 'copper_nugget' },
     });
 
     // Repair button restores condition 75% -> 100%, Destroy Building requires confirmation.

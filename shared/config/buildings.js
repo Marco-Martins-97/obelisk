@@ -64,19 +64,31 @@ export function createBuilding(config) {
   );
 
   const normalizedTiers = Object.fromEntries(
-    Object.entries(config.tiers ?? {}).map(([tierKey, entry]) => [
-      tierKey,
-      Object.freeze({
-        ...entry,
-        cost: entry.cost ? Object.freeze({ ...entry.cost }) : undefined,
-        craftsRecipes: Array.isArray(entry.craftsRecipes)
-          ? Object.freeze([...entry.craftsRecipes])
-          : undefined,
-        researchesTechs: Array.isArray(entry.researchesTechs)
-          ? Object.freeze([...entry.researchesTechs])
-          : undefined,
-      }),
-    ]),
+    Object.entries(config.tiers ?? {}).map(([tierKey, entry]) => {
+      if (
+        entry.spoilageMultiplier !== undefined &&
+        (!Number.isFinite(entry.spoilageMultiplier) ||
+          entry.spoilageMultiplier < 0 ||
+          entry.spoilageMultiplier > 1)
+      ) {
+        throw new RangeError(
+          `Building "${config.id}" tier ${tierKey} spoilageMultiplier must be within 0..1.`,
+        );
+      }
+      return [
+        tierKey,
+        Object.freeze({
+          ...entry,
+          cost: entry.cost ? Object.freeze({ ...entry.cost }) : undefined,
+          craftsRecipes: Array.isArray(entry.craftsRecipes)
+            ? Object.freeze([...entry.craftsRecipes])
+            : undefined,
+          researchesTechs: Array.isArray(entry.researchesTechs)
+            ? Object.freeze([...entry.researchesTechs])
+            : undefined,
+        }),
+      ];
+    }),
   );
 
   return Object.freeze({
@@ -201,6 +213,7 @@ export function getBuildingTierConfig(buildingId, tier) {
     maxLevel: resolved.maxLevel ?? def.maxLevel,
     cost: resolved.cost ?? def.cost,
     buildTimeHours: resolved.buildTimeHours ?? def.buildTimeHours,
+    spoilageMultiplier: resolved.spoilageMultiplier ?? def.spoilageMultiplier,
     displayTier: Math.max(1, targetTier - (def.tier ?? 1) + 1),
     maxDisplayTier: Math.max(1, (def.maxTier ?? 5) - (def.tier ?? 1) + 1),
   };
@@ -447,9 +460,6 @@ export const BUILDINGS = Object.freeze({
       'salt_meat',
       'salt_fish',
       'mill_flour',
-      'mill_flour_rye',
-      'mill_flour_rice',
-      'mill_flour_millet',
       'press_honeycomb',
       'make_cheese',
       'wax_cheese',
@@ -457,16 +467,12 @@ export const BUILDINGS = Object.freeze({
       'cook_cabbage_soup',
       'press_olive_oil',
       'make_oil_preserves_veg',
-      'make_oil_preserves_fish',
       'make_honey_preserves_apples',
-      'make_honey_preserves_pears',
-      'make_honey_preserves_oranges',
       'bake_bread',
       'bake_honey_bread',
       'smoke_meat',
       'smoke_fish',
       'cook_hunters_stew',
-      'cook_hunters_stew_veg',
       'bake_meat_pie',
       'cook_seafood_platter',
       'prepare_royal_banquet',
@@ -500,14 +506,9 @@ export const BUILDINGS = Object.freeze({
     buildTimeHours: 1.5,
     craftsRecipes: [
       'craft_charcoal',
-      'craft_charcoal_logs',
       'fire_bricks_wood',
-      'fire_bricks_charcoal',
-      'fire_bricks_coal',
       'mix_mortar',
       'boil_tar_charcoal',
-      'boil_tar_coal',
-      'smelt_glass_charcoal',
       'smelt_glass_coal',
     ],
     levelEffect: 'T1 has maxLevel 2; T2+ has maxLevel 3. Each level reduces firing duration by 10%.',
@@ -539,22 +540,12 @@ export const BUILDINGS = Object.freeze({
     buildTimeHours: 2.0,
     craftsRecipes: [
       'smelt_copper_ingot',
-      'smelt_copper_ore',
-      'smelt_copper_ore_coal',
       'smelt_bronze_ingot',
-      'smelt_bronze_from_ore',
-      'smelt_bronze_from_ore_coal',
       'smelt_iron_ore',
-      'smelt_iron_ore_coal',
-      'smelt_iron_nuggets',
-      'smelt_steel_ingot_charcoal',
       'smelt_steel_ingot_coal',
       'smelt_black_steel_coal',
-      'smelt_black_steel_nuggets',
       'smelt_red_steel_coal',
-      'smelt_red_steel_nuggets',
       'smelt_blue_steel_coal',
-      'smelt_blue_steel_nuggets',
     ],
     levelEffect: 'T1 has maxLevel 1; T2+ has maxLevel 3, reducing smelting duration by 10% per level.',
     tierEffect: 'Reduces smelting duration and unlocks Copper Ore/Bronze (T2), Iron (T3), Steel (T4), and Mythic Steels (T5).',
@@ -1019,18 +1010,18 @@ export const BUILDINGS = Object.freeze({
     placementRule: 'any_land',
     preservedStorageBonusPerLevel: 600,
     preservedStorageTierBases: { 2: 600, 3: 5000, 4: 25000, 5: 80000, 6: 160000 },
-    spoilageMultiplier: 0.4,
+    spoilageMultiplier: 0.55,
     cost: { sticks: 12, clay: 10, straw: 8, reeds: 4 },
     buildTimeHours: 2.0,
-    levelEffect: 'Each level scales preserved food capacity (60% spoilage reduction) smoothly toward next Tier base.',
-    tierEffect: 'Expands preserved food capacity tier.',
+    levelEffect: 'Each level scales preserved food capacity smoothly toward next Tier base.',
+    tierEffect: 'Expands preserved food capacity & cuts spoilage per tier (T2 -45% / T3 -55% / T4 -65% / T5 -75%).',
     tiers: {
-      2: { name: 'Root Cellar', maxLevel: 3, buildTimeHours: 2.0, cost: { sticks: 12, clay: 10, straw: 8, reeds: 4 } },
-      3: { name: 'Timber Granary', maxLevel: 3, buildTimeHours: 4.0, cost: { wood_logs: 24, planks: 16, clay: 14 } },
-      4: { name: 'Stone Granary', maxLevel: 3, buildTimeHours: 8.0, cost: { stone_blocks: 52, planks: 38, mortar: 28 } },
-      5: { name: 'Vaulted Granary', maxLevel: 3, buildTimeHours: 16.0, cost: { bricks: 150, planks: 110, mortar: 96 } },
+      2: { name: 'Root Cellar', maxLevel: 3, buildTimeHours: 2.0, spoilageMultiplier: 0.55, cost: { sticks: 12, clay: 10, straw: 8, reeds: 4 } },
+      3: { name: 'Timber Granary', maxLevel: 3, buildTimeHours: 4.0, spoilageMultiplier: 0.45, cost: { wood_logs: 24, planks: 16, clay: 14 } },
+      4: { name: 'Stone Granary', maxLevel: 3, buildTimeHours: 8.0, spoilageMultiplier: 0.35, cost: { stone_blocks: 52, planks: 38, mortar: 28 } },
+      5: { name: 'Vaulted Granary', maxLevel: 3, buildTimeHours: 16.0, spoilageMultiplier: 0.25, cost: { bricks: 150, planks: 110, mortar: 96 } },
     },
-    description: 'Dedicated preserved food warehouse cutting daily spoilage by -60% on fastest-spoiling food first.',
+    description: 'Dedicated food-only storage cutting daily spoilage by tier (-45% to -75%) on fastest-spoiling food first.',
   }),
 
   // 21. MARKET
@@ -1109,12 +1100,8 @@ export const BUILDINGS = Object.freeze({
       'crush_bone_meal',
       'saw_planks',
       'craft_leather',
-      'craft_leather_ash',
-      'craft_leather_bark',
       'braid_rope_flax',
-      'braid_rope_straw',
       'craft_cloth_wool',
-      'craft_cloth_cotton',
       'fill_water_barrel',
     ],
     levelEffect: 'Each level reduces Plank, Leather, Rope, Cloth, Water Barrel & Bone Meal crafting duration by 10%.',

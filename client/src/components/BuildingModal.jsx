@@ -41,6 +41,7 @@ import {
   groupBuildingRecipesByOutput,
   isTechTriggerSatisfied,
   resolveActiveUnitGear,
+  resolveRecipeInputs,
 } from '@obelisk/shared';
 import CopperAgeBuildingPanels from './CopperAgeBuildingPanels.jsx';
 import CostInline from './CostInline.jsx';
@@ -92,6 +93,7 @@ export default function BuildingModal({
   const titleId = useId();
   const [craftQuantities, setCraftQuantities] = useState({});
   const [selectedVariants, setSelectedVariants] = useState({});
+  const [slotPreferencesByRecipe, setSlotPreferencesByRecipe] = useState({});
   const [confirmDestroy, setConfirmDestroy] = useState(false);
 
   const handleModalClose = () => {
@@ -283,6 +285,7 @@ export default function BuildingModal({
         unlockedTechs: state.unlockedTechs,
         inventory: state.inventory,
         water: state.water ?? 0,
+        slotPreferences: slotPreferencesByRecipe,
       })
     : [];
 
@@ -1133,26 +1136,32 @@ export default function BuildingModal({
                       const displayLabel =
                         group.recipes.length === 1 ? chosenRecipe.name : group.outputName;
 
-                      const waterCost = chosenRecipe.waterCostBowls ?? 0;
-                      const inputLimits = Object.entries(chosenRecipe.inputs).map(([id, q]) =>
-                        q > 0 ? Math.floor((state.inventory[id] ?? 0) / q) : 999,
-                      );
-                      const waterLimit =
-                        waterCost > 0 ? Math.floor((state.water ?? 0) / waterCost) : 999;
-                      const maxCraftable = isTestMode
-                        ? 999
-                        : Math.max(0, Math.min(999, ...inputLimits, waterLimit));
+                      const activePrefs = slotPreferencesByRecipe[chosenRecipe.id] ?? {};
+                      const probeResolved = resolveRecipeInputs({
+                        recipe: chosenRecipe,
+                        inventory: state.inventory,
+                        water: state.water ?? 0,
+                        quantity: 1,
+                        slotPreferences: activePrefs,
+                      });
+                      const maxCraftable = isTestMode ? 999 : Math.min(999, probeResolved.maxCraftable);
                       const rawQty = craftQuantities[group.primaryOutputId] ?? 1;
                       const selectedQty =
                         maxCraftable > 0
                           ? Math.max(1, Math.min(maxCraftable, Math.floor(rawQty) || 1))
                           : 1;
-                      const canCraft = !isAbandoned && (isTestMode || maxCraftable >= 1);
+                      const qtyResolved = resolveRecipeInputs({
+                        recipe: chosenRecipe,
+                        inventory: state.inventory,
+                        water: state.water ?? 0,
+                        quantity: selectedQty,
+                        slotPreferences: activePrefs,
+                      });
+                      const canCraft = !isAbandoned && (isTestMode || (maxCraftable >= 1 && qtyResolved.canCraft));
 
-                      const scaledInputs = Object.fromEntries(
-                        Object.entries(chosenRecipe.inputs).map(([id, q]) => [id, q * selectedQty]),
-                      );
-                      const scaledWater = waterCost * selectedQty;
+                      const scaledInputs = qtyResolved.inputs;
+                      const scaledWater = qtyResolved.waterCost;
+                      const scaledOutputs = qtyResolved.outputs;
 
                       return (
                         <div
@@ -1167,8 +1176,8 @@ export default function BuildingModal({
                                 const outRes = RESOURCES[group.primaryOutputId];
                                 if (!outRes || !(outRes.foodValue > 0)) return null;
                                 const outQty = chosenRecipe.outputs?.[group.primaryOutputId] ?? 1;
-                                const spoilPct = outRes.spoilageRate
-                                  ? Math.round(outRes.spoilageRate * 100)
+                                const spoilPct = outRes.spoilRatePerDay
+                                  ? Math.round(outRes.spoilRatePerDay * 100)
                                   : 0;
                                 return (
                                   <>
@@ -1233,6 +1242,44 @@ export default function BuildingModal({
                                   );
                                 })}
                             </div>
+                            {Array.isArray(chosenRecipe.inputSlots) &&
+                              chosenRecipe.inputSlots.length > 0 && (
+                                <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px]">
+                                  {chosenRecipe.inputSlots.map((slot) => {
+                                    const pinned = activePrefs[slot.id] ?? 'auto';
+                                    return (
+                                      <label
+                                        key={slot.id}
+                                        className="inline-flex items-center gap-1 text-slate-400"
+                                      >
+                                        <span>{slot.label}:</span>
+                                        <select
+                                          aria-label={`${displayLabel} ${slot.label} preference`}
+                                          value={pinned}
+                                          onChange={(e) => {
+                                            const nextVal = e.target.value;
+                                            setSlotPreferencesByRecipe((prev) => ({
+                                              ...prev,
+                                              [chosenRecipe.id]: {
+                                                ...(prev[chosenRecipe.id] ?? {}),
+                                                [slot.id]: nextVal === 'auto' ? null : nextVal,
+                                              },
+                                            }));
+                                          }}
+                                          className="rounded border border-slate-700 bg-slate-950 px-1 py-0.5 text-[10px] text-slate-200"
+                                        >
+                                          <option value="auto">Auto</option>
+                                          {slot.options.map((opt) => (
+                                            <option key={opt.id} value={opt.id}>
+                                              {RESOURCES[opt.id]?.name ?? opt.id}
+                                            </option>
+                                          ))}
+                                        </select>
+                                      </label>
+                                    );
+                                  })}
+                                </div>
+                              )}
                             <div className="text-[11px] text-slate-400">
                               <CostInline
                                 cost={scaledInputs}
@@ -1241,8 +1288,8 @@ export default function BuildingModal({
                                 currentWater={state.water ?? 0}
                               />{' '}
                               →{' '}
-                              {Object.entries(chosenRecipe.outputs)
-                                .map(([id, q]) => `${q * selectedQty} ${RESOURCES[id]?.name ?? id}`)
+                              {Object.entries(scaledOutputs)
+                                .map(([id, q]) => `${q} ${RESOURCES[id]?.name ?? id}`)
                                 .join(', ')}{' '}
                               (
                               {formatRealHoursHMS(
@@ -1328,10 +1375,12 @@ export default function BuildingModal({
                               type="button"
                               disabled={!canCraft}
                               onClick={() => {
+                                const hasPinnedPref = Object.values(activePrefs).some(Boolean);
                                 onStartCraft({
                                   buildingInstanceId: building.instanceId,
                                   recipeId: chosenRecipe.id,
                                   quantity: selectedQty,
+                                  ...(hasPinnedPref ? { slotPreferences: activePrefs } : {}),
                                 });
                                 setCraftQuantities((prev) => ({
                                   ...prev,

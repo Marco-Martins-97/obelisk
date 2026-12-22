@@ -29,6 +29,7 @@ import {
   TEAM_ELIGIBLE_UNIT_IDS,
   TECHNOLOGIES,
   UNITS,
+  addItemsToSplitStorage,
   advanceContinuousFarming,
   advanceContinuousProduction,
   advanceDailyBreedingJobs,
@@ -58,9 +59,8 @@ import {
   calculateRepairAllCost,
   calculateScaledActionHours,
   calculateSendResourcesPlan,
+  calculateSplitStorageUsage,
   calculateStablesCapacity,
-  calculateStorageCapacity,
-  calculateStorageUsed,
   calculateSupportPlan,
   calculateTeamActionTimestamps,
   calculateTotalStoredFood,
@@ -94,7 +94,9 @@ import {
   getBuildingWorkersRequired,
   getCalendarState,
   getCapitalPromotionRule,
+  getDefaultSlotDisplayInputs,
   getMainTierChangeRule,
+  resolveRecipeInputs,
   getStarvationStageInfo,
   getTaskCancelInfo,
   getTerritoryClimateModifiers,
@@ -355,31 +357,17 @@ function spendResources(inventory, cost) {
 }
 
 /**
- * Adds produced or gathered items to inventory respecting remaining bulk capacity.
+ * Returns true if two flat resource maps contain identical positive keys and quantities.
  *
- * @param {Record<string, number>} inventory - Existing items.
- * @param {Record<string, number>} additions - Items to add.
- * @param {number} maxCapacity - Storage bulk limit.
- * @returns {{ inventory: Record<string, number>, dropped: boolean }} Updated inventory and overflow flag.
+ * @param {Record<string, number> | null | undefined} a
+ * @param {Record<string, number> | null | undefined} b
+ * @returns {boolean}
  */
-function addItemsWithinCapacity(inventory, additions, maxCapacity) {
-  const next = { ...inventory };
-  let used = calculateStorageUsed(next);
-  let dropped = false;
-
-  for (const [id, qty] of Object.entries(additions ?? {})) {
-    const unitBulk = RESOURCES[id]?.sizeClass ?? 1;
-    for (let i = 0; i < qty; i += 1) {
-      if (used + unitBulk <= maxCapacity) {
-        next[id] = (next[id] ?? 0) + 1;
-        used += unitBulk;
-      } else {
-        dropped = true;
-      }
-    }
-  }
-
-  return { inventory: next, dropped };
+function areResourceMapsEqual(a, b) {
+  const keysA = Object.keys(a ?? {}).filter((k) => (a[k] ?? 0) > 0);
+  const keysB = Object.keys(b ?? {}).filter((k) => (b[k] ?? 0) > 0);
+  if (keysA.length !== keysB.length) return false;
+  return keysA.every((k) => a[k] === b[k]);
 }
 
 /**
@@ -486,8 +474,7 @@ function creditMarketDeliveryAsset({ inventory, animals, buildings, itemId, qty 
       dropped: accepted < cleanQty,
     };
   }
-  const maxCap = calculateStorageCapacity(buildings ?? [], inventory ?? {}).totalCapacity;
-  const added = addItemsWithinCapacity(inventory ?? {}, { [itemId]: cleanQty }, maxCap);
+  const added = addItemsToSplitStorage(inventory ?? {}, { [itemId]: cleanQty }, buildings ?? []);
   return {
     inventory: added.inventory,
     animals,
@@ -997,8 +984,7 @@ function advanceVillageSimulation(
 
       while (remQty > 0 && nextVirtualTimeMs >= (task.nextItemCompletedAtMs ?? task.completedAtMs)) {
         const doneAt = task.nextItemCompletedAtMs ?? task.completedAtMs;
-        const maxStorage = calculateStorageCapacity(buildings, inventory).totalCapacity;
-        const added = addItemsWithinCapacity(inventory, unitOut, maxStorage);
+        const added = addItemsToSplitStorage(inventory, unitOut, buildings);
         inventory = added.inventory;
         if (added.dropped) anyDropped = true;
 
@@ -1183,8 +1169,7 @@ function advanceVillageSimulation(
             );
           }
           if (Object.keys(outcome.itemsBroughtBack).length > 0) {
-            const maxStorage = calculateStorageCapacity(buildings, inventory).totalCapacity;
-            const added = addItemsWithinCapacity(inventory, outcome.itemsBroughtBack, maxStorage);
+            const added = addItemsToSplitStorage(inventory, outcome.itemsBroughtBack, buildings);
             inventory = added.inventory;
             const lootText = Object.entries(outcome.itemsBroughtBack)
               .map(([id, q]) => `+${q} ${RESOURCES[id]?.name ?? id}`)
@@ -1227,8 +1212,7 @@ function advanceVillageSimulation(
           );
         }
         if (!outcome.intelOnly && Object.keys(outcome.itemsBroughtBack).length > 0) {
-          const maxStorage = calculateStorageCapacity(buildings, inventory).totalCapacity;
-          const added = addItemsWithinCapacity(inventory, outcome.itemsBroughtBack, maxStorage);
+          const added = addItemsToSplitStorage(inventory, outcome.itemsBroughtBack, buildings);
           inventory = added.inventory;
           const lootText = Object.entries(outcome.itemsBroughtBack)
             .map(([id, q]) => `+${q} ${RESOURCES[id]?.name ?? id}`)
@@ -1290,8 +1274,7 @@ function advanceVillageSimulation(
         logParts.push(`+${outcome.waterBowls} water jars (${water}/${maxWater})`);
       }
       if (Object.keys(outcome.items).length > 0) {
-        const maxStorage = calculateStorageCapacity(buildings, inventory).totalCapacity;
-        const added = addItemsWithinCapacity(inventory, outcome.items, maxStorage);
+        const added = addItemsToSplitStorage(inventory, outcome.items, buildings);
         inventory = added.inventory;
         const summary = Object.entries(outcome.items)
           .map(([id, q]) => `+${q} ${RESOURCES[id]?.name ?? id}`)
@@ -1346,8 +1329,7 @@ function advanceVillageSimulation(
         if (outcome.terrain === 'forest') {
           const beeCaptured = rollQueenBeeCapture({ unlockedTechs, rng });
           if (beeCaptured) {
-            const maxStorage = calculateStorageCapacity(buildings, inventory).totalCapacity;
-            inventory = addItemsWithinCapacity(inventory, { queen_bee: 1 }, maxStorage).inventory;
+            inventory = addItemsToSplitStorage(inventory, { queen_bee: 1 }, buildings).inventory;
             logParts.push('captured 1 Queen Bee');
           }
         }
@@ -1409,8 +1391,7 @@ function advanceVillageSimulation(
     const doneTask = nextTasks[earliestIdx];
     const recipe = RECIPES[doneTask.recipeId];
     const unitOut = doneTask.unitOutputs ?? recipe?.outputs ?? doneTask.outputs ?? {};
-    const maxStorage = calculateStorageCapacity(buildings, inventory).totalCapacity;
-    const added = addItemsWithinCapacity(inventory, unitOut, maxStorage);
+    const added = addItemsToSplitStorage(inventory, unitOut, buildings);
     inventory = added.inventory;
 
     for (const [outId, outQty] of Object.entries(unitOut)) {
@@ -1606,8 +1587,7 @@ function advanceVillageSimulation(
       inventory = livestockTick.inventory;
       water = livestockTick.water;
       if (Object.keys(livestockTick.produced).length > 0) {
-        const maxStorage = calculateStorageCapacity(buildings, inventory).totalCapacity;
-        inventory = addItemsWithinCapacity(inventory, livestockTick.produced, maxStorage).inventory;
+        inventory = addItemsToSplitStorage(inventory, livestockTick.produced, buildings).inventory;
       }
 
       const timberDiscoveries = rollDailyTimberForestDiscoveries({
@@ -1620,11 +1600,10 @@ function advanceVillageSimulation(
         dayIndex,
       });
       if (Object.keys(timberDiscoveries.inventoryLoot).length > 0) {
-        const maxStorage = calculateStorageCapacity(buildings, inventory).totalCapacity;
-        inventory = addItemsWithinCapacity(
+        inventory = addItemsToSplitStorage(
           inventory,
           timberDiscoveries.inventoryLoot,
-          maxStorage,
+          buildings,
         ).inventory;
       }
       for (const [aId, aQty] of Object.entries(timberDiscoveries.capturedAnimals)) {
@@ -1648,6 +1627,7 @@ function advanceVillageSimulation(
           inventory,
           foodCarry,
           foodNeeded: popUsed,
+          buildings,
         });
         inventory = feed.inventory;
         foodCarry = feed.foodCarry;
@@ -2295,10 +2275,10 @@ export function useStoneAgeVillage({
   const continentFogMask = useMemo(() => new Uint8Array(state.continentFog), [state.continentFog]);
 
   const mainBuilding = state.buildings.find((b) => b.buildingId === 'main') ?? state.buildings[0];
-  const storageProfile = calculateStorageCapacity(state.buildings, state.inventory);
-  const storageCapacity = storageProfile.totalCapacity;
-  const preservedFoodCapacity = storageProfile.preservedFoodCapacity;
-  const storageUsed = calculateStorageUsed(state.inventory);
+  const storageBreakdown = calculateSplitStorageUsage(state.inventory, state.buildings);
+  const storageCapacity = storageBreakdown.totalCapacity;
+  const preservedFoodCapacity = storageBreakdown.granaryCapacity;
+  const storageUsed = storageBreakdown.totalUsed;
   const storedFood = calculateTotalStoredFood(state.inventory, state.foodCarry ?? 0);
   const waterCapacity = calculateWaterCapacity(state.buildings, state.inventory);
   const effectiveSpeedFactor = fixedSpeedFactor ?? state.speedFactor;
@@ -3521,27 +3501,44 @@ export function useStoneAgeVillage({
   );
 
   const startCraftRecipe = useCallback(
-    ({ buildingInstanceId, recipeId, quantity = 1 }) => {
+    ({ buildingInstanceId, recipeId, quantity = 1, slotPreferences = {} }) => {
       updateSessionState((prev) => {
         if (prev.isAbandoned) return prev;
         const building = prev.buildings.find((b) => b.instanceId === buildingInstanceId);
         const recipe = RECIPES[recipeId];
         if (!building || building.status !== 'active' || !recipe) return prev;
-        if (!BUILDINGS[building.buildingId]?.craftsRecipes?.includes(recipeId)) return prev;
+        const bldDef = BUILDINGS[building.buildingId];
+        const allowedRecipe =
+          bldDef?.craftsRecipes?.includes(recipeId) || recipe.buildingId === building.buildingId;
+        if (!allowedRecipe) return prev;
         if ((recipe.minBuildingTier ?? 1) > (building.tier ?? 1)) return prev;
         if (recipe.requiredTech && !prev.unlockedTechs.includes(recipe.requiredTech)) return prev;
         const isTestMode = Boolean(prev.testMode);
         const batchQty = Math.max(1, Math.floor(Number(quantity) || 1));
-        const unitWater = recipe.waterCostBowls ?? 0;
-        const waterCost = unitWater * batchQty;
-        if (!isTestMode && (prev.water ?? 0) < waterCost) return prev;
-        const scaledInputs = scaleCostMap(recipe.inputs, batchQty);
-        if (!isTestMode && !hasEnoughResources(prev.inventory, scaledInputs)) return prev;
-        const scaledOutputs = scaleCostMap(recipe.outputs, batchQty);
+
+        const resolved = isTestMode
+          ? {
+              canCraft: true,
+              ...getDefaultSlotDisplayInputs(recipe, batchQty, slotPreferences),
+            }
+          : resolveRecipeInputs({
+              recipe,
+              inventory: prev.inventory,
+              water: prev.water ?? 0,
+              quantity: batchQty,
+              slotPreferences,
+            });
+        if (!isTestMode && !resolved.canCraft) return prev;
+
+        const scaledInputs = resolved.inputs;
+        const waterCost = resolved.waterCost;
+        const scaledOutputs = resolved.outputs;
+        const unitCost = scaleCostMap(scaledInputs, 1 / batchQty);
+        const unitWater = waterCost / batchQty;
+        const unitOutputs = scaleCostMap(scaledOutputs, 1 / batchQty);
 
         if (isTestMode) {
-          const maxStorage = calculateStorageCapacity(prev.buildings, prev.inventory).totalCapacity;
-          const added = addItemsWithinCapacity(prev.inventory, scaledOutputs, maxStorage);
+          const added = addItemsToSplitStorage(prev.inventory, scaledOutputs, prev.buildings);
           const nextCraftedCounts = { ...prev.craftedCounts };
           for (const [itemId, q] of Object.entries(scaledOutputs)) {
             nextCraftedCounts[itemId] = (nextCraftedCounts[itemId] ?? 0) + q;
@@ -3576,7 +3573,7 @@ export function useStoneAgeVillage({
         const craftHours = calculateScaledActionHours({
           baseHours: recipe.craftTimeHours ?? 0.5,
           buildingTier: building.tier ?? 1,
-          minTier: recipe.minBuildingTier ?? BUILDINGS[building.buildingId]?.tier ?? 1,
+          minTier: recipe.minBuildingTier ?? bldDef?.tier ?? 1,
           buildingLevel: building.level ?? 1,
           isCapital: Boolean(prev.isCapital),
         });
@@ -3588,6 +3585,14 @@ export function useStoneAgeVillage({
         const craftLines = getBuildingCraftLines(building.buildingId, building.tier ?? 1);
         let nextTasks;
         const seqBox = { next: prev.nextSeq };
+        const canMergePerUnit =
+          areResourceMapsEqual(
+            scaleCostMap(unitCost, batchQty),
+            scaledInputs,
+          ) &&
+          Number.isInteger(unitWater) &&
+          Object.values(unitCost).every(Number.isInteger) &&
+          Object.values(unitOutputs).every(Number.isInteger);
 
         if (craftLines > 1) {
           const lastQueuedIdx = prev.tasks.findLastIndex(
@@ -3599,13 +3604,20 @@ export function useStoneAgeVillage({
           );
           const lastQueued = lastQueuedIdx >= 0 ? prev.tasks[lastQueuedIdx] : null;
           let workingTasks;
-          if (lastQueued && lastQueued.recipeId === recipeId) {
+          if (
+            lastQueued &&
+            lastQueued.recipeId === recipeId &&
+            canMergePerUnit &&
+            areResourceMapsEqual(lastQueued.unitCost, unitCost) &&
+            areResourceMapsEqual(lastQueued.unitOutputs, unitOutputs) &&
+            (lastQueued.unitWaterCost ?? 0) === unitWater
+          ) {
             const merged = {
               ...lastQueued,
               quantity: (lastQueued.quantity ?? 1) + batchQty,
-              unitCost: lastQueued.unitCost ?? { ...recipe.inputs },
+              unitCost: lastQueued.unitCost ?? { ...unitCost },
               unitWaterCost: lastQueued.unitWaterCost ?? unitWater,
-              unitOutputs: lastQueued.unitOutputs ?? { ...recipe.outputs },
+              unitOutputs: lastQueued.unitOutputs ?? { ...unitOutputs },
               cost: mergeCostMaps(lastQueued.cost, scaledInputs),
               waterSpent: (lastQueued.waterSpent ?? 0) + waterCost,
               outputs: mergeCostMaps(lastQueued.outputs, scaledOutputs),
@@ -3622,9 +3634,9 @@ export function useStoneAgeVillage({
                 buildingInstanceId,
                 recipeId,
                 quantity: batchQty,
-                unitCost: { ...recipe.inputs },
+                unitCost: { ...unitCost },
                 unitWaterCost: unitWater,
-                unitOutputs: { ...recipe.outputs },
+                unitOutputs: { ...unitOutputs },
                 cost: scaledInputs,
                 waterSpent: waterCost,
                 outputs: scaledOutputs,
@@ -3650,13 +3662,21 @@ export function useStoneAgeVillage({
             prev.virtualTimeMs,
           );
 
-          if (lastTask && lastTask.kind === 'craft' && lastTask.recipeId === recipeId) {
+          if (
+            lastTask &&
+            lastTask.kind === 'craft' &&
+            lastTask.recipeId === recipeId &&
+            canMergePerUnit &&
+            areResourceMapsEqual(lastTask.unitCost, unitCost) &&
+            areResourceMapsEqual(lastTask.unitOutputs, unitOutputs) &&
+            (lastTask.unitWaterCost ?? 0) === unitWater
+          ) {
             const updated = {
               ...lastTask,
               quantity: (lastTask.quantity ?? 1) + batchQty,
-              unitCost: lastTask.unitCost ?? { ...recipe.inputs },
+              unitCost: lastTask.unitCost ?? { ...unitCost },
               unitWaterCost: lastTask.unitWaterCost ?? unitWater,
-              unitOutputs: lastTask.unitOutputs ?? { ...recipe.outputs },
+              unitOutputs: lastTask.unitOutputs ?? { ...unitOutputs },
               cost: mergeCostMaps(lastTask.cost, scaledInputs),
               waterSpent: (lastTask.waterSpent ?? 0) + waterCost,
               outputs: mergeCostMaps(lastTask.outputs, scaledOutputs),
@@ -3673,9 +3693,9 @@ export function useStoneAgeVillage({
                 buildingInstanceId,
                 recipeId,
                 quantity: batchQty,
-                unitCost: { ...recipe.inputs },
+                unitCost: { ...unitCost },
                 unitWaterCost: unitWater,
-                unitOutputs: { ...recipe.outputs },
+                unitOutputs: { ...unitOutputs },
                 cost: scaledInputs,
                 waterSpent: waterCost,
                 outputs: scaledOutputs,
@@ -4197,6 +4217,7 @@ export function useStoneAgeVillage({
           inventory: afterCostInv,
           foodCarry: prev.foodCarry ?? 0,
           foodNeeded: plan.foodNeeded,
+          buildings: prev.buildings,
         });
         if (feed.isStarving) return prev;
 
@@ -4382,10 +4403,9 @@ export function useStoneAgeVillage({
           const refundCost = scaleCostMap(unitC, waitingCount);
           const refundWater = Math.max(0, Math.round(unitW * waitingCount));
           const refundAnimals = scaleCostMap(unitA, waitingCount);
-          const maxStorage = calculateStorageCapacity(prev.buildings, prev.inventory).totalCapacity;
           const refundedInv =
             Object.keys(refundCost).length > 0
-              ? addItemsWithinCapacity(prev.inventory, refundCost, maxStorage).inventory
+              ? addItemsToSplitStorage(prev.inventory, refundCost, prev.buildings).inventory
               : prev.inventory;
 
           const nextAnimals = { ...(prev.animals ?? {}) };
@@ -4435,10 +4455,9 @@ export function useStoneAgeVillage({
             ? { ...(prev.wall ?? {}), status: (prev.wall?.level ?? 0) > 0 ? 'active' : 'none' }
             : prev.wall;
 
-        const maxStorage = calculateStorageCapacity(nextBuildings, prev.inventory).totalCapacity;
         const refundedInv =
           task.cost && Object.keys(task.cost).length > 0
-            ? addItemsWithinCapacity(prev.inventory, task.cost, maxStorage).inventory
+            ? addItemsToSplitStorage(prev.inventory, task.cost, nextBuildings).inventory
             : prev.inventory;
 
         const nextAnimals = { ...(prev.animals ?? {}) };
@@ -4573,15 +4592,14 @@ export function useStoneAgeVillage({
         let nextInv = prev.inventory;
         let harvestNote = 'plot emptied';
         if (harvested.itemId && harvested.quantity > 0) {
-          const maxStorage = calculateStorageCapacity(prev.buildings, prev.inventory).totalCapacity;
-          const added = addItemsWithinCapacity(
+          const added = addItemsToSplitStorage(
             prev.inventory,
             { [harvested.itemId]: harvested.quantity },
-            maxStorage,
+            prev.buildings,
           );
           nextInv = added.inventory;
           const itemName = RESOURCES[harvested.itemId]?.name ?? harvested.itemId;
-          const gotQty = harvested.quantity - (added.dropped ?? 0);
+          const gotQty = added.added[harvested.itemId] ?? 0;
           harvestNote = `collected +${gotQty} ${itemName}${added.dropped ? ' (storage capped)' : ''}`;
         }
         return {
@@ -4615,15 +4633,14 @@ export function useStoneAgeVillage({
         let nextInv = prev.inventory;
         let harvestNote = 'grove emptied';
         if (harvested.itemId && harvested.quantity > 0) {
-          const maxStorage = calculateStorageCapacity(prev.buildings, prev.inventory).totalCapacity;
-          const added = addItemsWithinCapacity(
+          const added = addItemsToSplitStorage(
             prev.inventory,
             { [harvested.itemId]: harvested.quantity },
-            maxStorage,
+            prev.buildings,
           );
           nextInv = added.inventory;
           const fruitName = RESOURCES[harvested.itemId]?.name ?? harvested.itemId;
-          const gotQty = harvested.quantity - (added.dropped ?? 0);
+          const gotQty = added.added[harvested.itemId] ?? 0;
           harvestNote = `collected +${gotQty} ${fruitName}${added.dropped ? ' (storage capped)' : ''}`;
         }
         return {
@@ -4683,8 +4700,7 @@ export function useStoneAgeVillage({
 
         const spent = spendResources(prev.inventory, { [giveId]: exchange.usedGiveQty });
         if ((spent[giveId] ?? 0) <= 0) delete spent[giveId];
-        const maxStorage = calculateStorageCapacity(prev.buildings, prev.inventory).totalCapacity;
-        const added = addItemsWithinCapacity(spent, { [receiveId]: exchange.receiveQty }, maxStorage);
+        const added = addItemsToSplitStorage(spent, { [receiveId]: exchange.receiveQty }, prev.buildings);
 
         return {
           ...prev,
@@ -4814,8 +4830,7 @@ export function useStoneAgeVillage({
           activeMythicSteel: prev.activeMythicSteel ?? null,
         });
         if (res.slaughtered <= 0) return prev;
-        const maxStorage = calculateStorageCapacity(prev.buildings, prev.inventory).totalCapacity;
-        const added = addItemsWithinCapacity(prev.inventory, res.yields, maxStorage);
+        const added = addItemsToSplitStorage(prev.inventory, res.yields, prev.buildings);
         const yieldSummary = Object.entries(res.yields)
           .map(([id, q]) => `+${q} ${RESOURCES[id]?.name ?? id}`)
           .join(', ');
@@ -5107,11 +5122,10 @@ export function useStoneAgeVillage({
             ].slice(0, 24),
           };
         }
-        const maxCap = calculateStorageCapacity(prev.buildings, prev.inventory).totalCapacity;
-        const refunded = addItemsWithinCapacity(
+        const refunded = addItemsToSplitStorage(
           prev.inventory,
           { [target.offerId]: target.offerQty },
-          maxCap,
+          prev.buildings,
         );
         return {
           ...prev,
@@ -5529,6 +5543,7 @@ export function useStoneAgeVillage({
     storageUsed,
     storageCapacity,
     preservedFoodCapacity,
+    storageBreakdown,
     farmSeedCapacity,
     farmAttachmentsUsed,
     farmMaxAttachments,

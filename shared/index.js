@@ -13,6 +13,7 @@ export * from './generators/continentGenerator.js';
 export * from './generators/territoryGenerator.js';
 export * from './utils/tileMasks.js';
 export * from './utils/unitGearMath.js';
+export * from './utils/flexibleRecipeMath.js';
 export * from './utils/stoneAgeMath.js';
 export * from './utils/extractionMath.js';
 export * from './utils/farmingAndBreedingMath.js';

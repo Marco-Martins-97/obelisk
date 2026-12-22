@@ -291,61 +291,412 @@ export function calculateTierLevelValue(tierBases, tier = 1, level = 1, maxLevel
 }
 
 /**
- * Calculates pooled village storage capacity across all active buildings (Warehouses).
- * Excludes specialized Farmstead seed vaults (`calculateFarmSeedCapacity`) and separates
- * general capacity from preserved food capacity (Granaries).
+ * Returns true if the resource belongs to the strict Granary food bucket (`category === 'food'`).
+ * Includes all raw and cooked food ingredients (meat, fish, flour, olive oil, grain, meals) and
+ * excludes non-food items like salt, water barrels, ore, wood, textiles, gear, and livestock.
  *
- * @param {Array<{ buildingId: string, tier?: number, level?: number, status?: string }>} buildings - Placed buildings.
+ * @param {string} resourceId
+ * @returns {boolean}
+ */
+export function isFoodResource(resourceId) {
+  return RESOURCES[resourceId]?.category === 'food';
+}
+
+/**
+ * Calculates split village storage capacities across all active buildings (Warehouses/Main vs Granaries).
+ * Excludes specialized Farmstead seed vaults (`calculateFarmSeedCapacity`) and returns per-building
+ * buckets so multi-tier Granaries apply their exact tier spoilage multiplier independently.
+ *
+ * @param {Array<{ instanceId?: string, buildingId: string, tier?: number, level?: number, status?: string }>} buildings - Placed buildings.
  * @returns {{
  *   generalCapacity: number,
  *   preservedFoodCapacity: number,
  *   totalCapacity: number,
  *   preservedSpoilageMultiplier: number,
- * }} Pooled storage capacities and preservation modifier.
+ *   granaryBuckets: Array<{ instanceId: string | null, buildingId: string, tier: number, level: number, capacity: number, spoilageMultiplier: number }>,
+ *   warehouseBuildings: Array<{ instanceId: string | null, buildingId: string, tier: number, level: number, capacity: number }>,
+ * }} Pooled & per-building storage capacities and preservation modifiers.
  */
 export function calculateStorageCapacity(buildings) {
   let generalCapacity = 0;
   let preservedFoodCapacity = 0;
   let bestSpoilageMultiplier = 1;
+  const granaryBuckets = [];
+  const warehouseBuildings = [];
 
   for (const instance of buildings ?? []) {
     if (instance.status && instance.status !== 'active') continue;
     const def = BUILDINGS[instance.buildingId];
     if (!def || def.id === 'farm') continue;
     const tier = instance.tier ?? def.tier;
-    const maxLv = getBuildingTierConfig(def.id, tier).maxLevel;
+    const tierCfg = getBuildingTierConfig(def.id, tier);
+    const maxLv = tierCfg.maxLevel;
     const level = Math.max(1, Math.min(instance.level ?? 1, maxLv));
 
+    let genCap = 0;
     if (def.storageTierBases) {
-      generalCapacity += calculateTierLevelValue(def.storageTierBases, tier, level, maxLv);
+      genCap = calculateTierLevelValue(def.storageTierBases, tier, level, maxLv);
     } else if (def.storageBonusPerLevel > 0) {
-      generalCapacity += def.storageBonusPerLevel * level;
+      genCap = def.storageBonusPerLevel * level;
+    }
+    if (genCap > 0) {
+      generalCapacity += genCap;
+      warehouseBuildings.push({
+        instanceId: instance.instanceId ?? null,
+        buildingId: def.id,
+        tier,
+        level,
+        capacity: genCap,
+      });
     }
 
+    let presCap = 0;
     if (def.preservedStorageTierBases) {
-      preservedFoodCapacity += calculateTierLevelValue(
+      presCap = calculateTierLevelValue(
         def.preservedStorageTierBases,
         tier,
         level,
         maxLv,
       );
-      if (def.spoilageMultiplier < bestSpoilageMultiplier) {
-        bestSpoilageMultiplier = def.spoilageMultiplier;
-      }
     } else if (def.preservedStorageBonusPerLevel > 0) {
-      preservedFoodCapacity += def.preservedStorageBonusPerLevel * level;
-      if (def.spoilageMultiplier < bestSpoilageMultiplier) {
-        bestSpoilageMultiplier = def.spoilageMultiplier;
+      presCap = def.preservedStorageBonusPerLevel * level;
+    }
+    if (presCap > 0) {
+      const mult =
+        def.tiers?.[tier]?.spoilageMultiplier ??
+        tierCfg.spoilageMultiplier ??
+        def.spoilageMultiplier ??
+        1;
+      preservedFoodCapacity += presCap;
+      if (mult < bestSpoilageMultiplier) {
+        bestSpoilageMultiplier = mult;
       }
+      granaryBuckets.push({
+        instanceId: instance.instanceId ?? null,
+        buildingId: def.id,
+        tier,
+        level,
+        capacity: presCap,
+        spoilageMultiplier: mult,
+      });
     }
   }
+
+  // Sort best preservation (lowest spoilageMultiplier) first; tie-break by larger capacity then instanceId.
+  granaryBuckets.sort(
+    (a, b) =>
+      a.spoilageMultiplier - b.spoilageMultiplier ||
+      b.capacity - a.capacity ||
+      String(a.instanceId ?? '').localeCompare(String(b.instanceId ?? '')),
+  );
 
   return {
     generalCapacity,
     preservedFoodCapacity,
     totalCapacity: generalCapacity + preservedFoodCapacity,
     preservedSpoilageMultiplier: bestSpoilageMultiplier,
+    granaryBuckets,
+    warehouseBuildings,
   };
+}
+
+/**
+ * Computes strict Warehouse vs Granary bulk usage (Option S1).
+ * Granary holds strictly `category === 'food'` items. Warehouse holds all non-food items
+ * plus any overflow food that exceeds total Granary capacity.
+ *
+ * @param {Record<string, number> | Map<string, number>} inventory
+ * @param {Array<object>} [buildings=[]]
+ * @returns {{
+ *   nonFoodUsed: number,
+ *   foodUsed: number,
+ *   warehouseCapacity: number,
+ *   granaryCapacity: number,
+ *   granaryUsed: number,
+ *   foodOverflowInWarehouse: number,
+ *   warehouseUsed: number,
+ *   totalUsed: number,
+ *   totalCapacity: number,
+ *   warehouseFree: number,
+ *   granaryFree: number,
+ *   preservedSpoilageMultiplier: number,
+ * }}
+ */
+export function calculateSplitStorageUsage(inventory, buildings = []) {
+  const cap = calculateStorageCapacity(buildings);
+  const entries = inventory instanceof Map ? inventory.entries() : Object.entries(inventory ?? {});
+  let nonFoodUsed = 0;
+  let foodUsed = 0;
+
+  for (const [resourceId, quantity] of entries) {
+    if (!quantity || quantity <= 0) continue;
+    const resource = RESOURCES[resourceId];
+    if (!resource) continue;
+    const bulk = quantity * resource.sizeClass;
+    if (isFoodResource(resourceId)) {
+      foodUsed += bulk;
+    } else {
+      nonFoodUsed += bulk;
+    }
+  }
+
+  const granaryCapacity = cap.preservedFoodCapacity;
+  const warehouseCapacity = cap.generalCapacity;
+  const granaryUsed = Math.min(foodUsed, granaryCapacity);
+  const foodOverflowInWarehouse = Math.max(0, foodUsed - granaryCapacity);
+  const warehouseUsed = nonFoodUsed + foodOverflowInWarehouse;
+
+  return {
+    nonFoodUsed,
+    foodUsed,
+    warehouseCapacity,
+    granaryCapacity,
+    granaryUsed,
+    foodOverflowInWarehouse,
+    warehouseUsed,
+    totalUsed: nonFoodUsed + foodUsed,
+    totalCapacity: cap.totalCapacity,
+    warehouseFree: Math.max(0, warehouseCapacity - warehouseUsed),
+    granaryFree: Math.max(0, granaryCapacity - granaryUsed),
+    preservedSpoilageMultiplier: cap.preservedSpoilageMultiplier,
+  };
+}
+
+/**
+ * Deterministically assigns stored food items across individual Granary buckets (best tier /
+ * lowest `spoilageMultiplier` first, protecting fastest-spoiling foods first). Any excess food
+ * spills into `warehouseFood` at full `1.0x` spoilage.
+ *
+ * @param {Record<string, number> | Map<string, number>} inventory
+ * @param {Array<object>} [buildings=[]]
+ * @returns {{
+ *   granaryBuckets: Array<object>,
+ *   granaryAllocations: Record<string, Array<{ bucketIndex: number, instanceId: string | null, count: number, spoilageMultiplier: number }>>,
+ *   warehouseFood: Record<string, number>,
+ *   bucketUsedBulk: Array<number>,
+ * }}
+ */
+export function allocateFoodAcrossStorage(inventory, buildings = []) {
+  const cap = calculateStorageCapacity(buildings);
+  const granaryBuckets = cap.granaryBuckets;
+  const bucketRemaining = granaryBuckets.map((b) => b.capacity);
+  const bucketUsedBulk = granaryBuckets.map(() => 0);
+  const granaryAllocations = {};
+  const warehouseFood = {};
+
+  const entries = inventory instanceof Map ? inventory.entries() : Object.entries(inventory ?? {});
+  const foodItems = [];
+  for (const [id, rawQty] of entries) {
+    const qty = Math.floor(Number(rawQty) || 0);
+    if (qty <= 0 || !isFoodResource(id)) continue;
+    const def = RESOURCES[id];
+    if (!def) continue;
+    foodItems.push({ id, qty, def });
+  }
+
+  // Fastest-spoiling food receives highest-tier Granary protection first.
+  foodItems.sort(
+    (a, b) =>
+      (b.def.spoilRatePerDay ?? 0) - (a.def.spoilRatePerDay ?? 0) ||
+      a.id.localeCompare(b.id),
+  );
+
+  for (const { id, qty, def } of foodItems) {
+    const unitBulk = Math.max(1, def.sizeClass ?? 1);
+    let left = qty;
+    const allocs = [];
+
+    for (let i = 0; i < granaryBuckets.length && left > 0; i += 1) {
+      const fit = Math.min(left, Math.floor(bucketRemaining[i] / unitBulk));
+      if (fit <= 0) continue;
+      bucketRemaining[i] -= fit * unitBulk;
+      bucketUsedBulk[i] += fit * unitBulk;
+      left -= fit;
+      allocs.push({
+        bucketIndex: i,
+        instanceId: granaryBuckets[i].instanceId,
+        count: fit,
+        spoilageMultiplier: granaryBuckets[i].spoilageMultiplier,
+      });
+    }
+
+    if (allocs.length > 0) {
+      granaryAllocations[id] = allocs;
+    }
+    if (left > 0) {
+      warehouseFood[id] = left;
+    }
+  }
+
+  return { granaryBuckets, granaryAllocations, warehouseFood, bucketUsedBulk };
+}
+
+/**
+ * Computes how many units of `resourceId` (up to `desiredQty`) fit under strict split storage:
+ * non-food items can ONLY use free Warehouse space; food items fill free Granary space first
+ * then overflow into free Warehouse space.
+ *
+ * @param {object} params
+ * @param {Record<string, number>} params.inventory
+ * @param {string} params.resourceId
+ * @param {number} params.desiredQty
+ * @param {Array<object>} [params.buildings=[]]
+ * @returns {number} Integer quantity accepted (`0..desiredQty`).
+ */
+export function getFitQuantityInSplitStorage({ inventory, resourceId, desiredQty, buildings = [] }) {
+  const want = Math.max(0, Math.floor(Number(desiredQty) || 0));
+  if (want <= 0 || !resourceId || !RESOURCES[resourceId]) return 0;
+  const usage = calculateSplitStorageUsage(inventory, buildings);
+  const unitBulk = Math.max(1, RESOURCES[resourceId].sizeClass ?? 1);
+  if (isFoodResource(resourceId)) {
+    const freeBulk = usage.granaryFree + usage.warehouseFree;
+    return Math.min(want, Math.floor(freeBulk / unitBulk));
+  }
+  return Math.min(want, Math.floor(usage.warehouseFree / unitBulk));
+}
+
+/**
+ * Adds items to `inventory` while strictly enforcing Warehouse vs Granary buckets (Option S1):
+ * - Non-food items (`category !== 'food'`) never enter Granary space.
+ * - Food items (`category === 'food'`) fill Granary first, then overflow into Warehouse.
+ *
+ * @param {Record<string, number>} inventory - Existing items.
+ * @param {Record<string, number>} additions - Items to add.
+ * @param {Array<object>} [buildings=[]] - Placed buildings.
+ * @returns {{
+ *   inventory: Record<string, number>,
+ *   added: Record<string, number>,
+ *   dropped: boolean,
+ *   storageUsage: ReturnType<typeof calculateSplitStorageUsage>,
+ * }}
+ */
+export function addItemsToSplitStorage(inventory, additions, buildings = []) {
+  const next = { ...(inventory ?? {}) };
+  const added = {};
+  let dropped = false;
+  const cap = calculateStorageCapacity(buildings);
+
+  let nonFoodUsed = 0;
+  let foodUsed = 0;
+  for (const [id, rawQty] of Object.entries(next)) {
+    const q = Math.floor(Number(rawQty) || 0);
+    if (q <= 0 || !RESOURCES[id]) continue;
+    const bulk = q * RESOURCES[id].sizeClass;
+    if (isFoodResource(id)) foodUsed += bulk;
+    else nonFoodUsed += bulk;
+  }
+
+  for (const [id, rawQty] of Object.entries(additions ?? {})) {
+    const qty = Math.max(0, Math.floor(Number(rawQty) || 0));
+    if (qty <= 0 || !RESOURCES[id]) continue;
+    const unitBulk = Math.max(1, RESOURCES[id].sizeClass ?? 1);
+    const granaryFree = Math.max(0, cap.preservedFoodCapacity - Math.min(foodUsed, cap.preservedFoodCapacity));
+    const foodOverflow = Math.max(0, foodUsed - cap.preservedFoodCapacity);
+    const warehouseFree = Math.max(0, cap.generalCapacity - (nonFoodUsed + foodOverflow));
+
+    const freeBulk = isFoodResource(id) ? granaryFree + warehouseFree : warehouseFree;
+    const fit = Math.min(qty, Math.floor(freeBulk / unitBulk));
+    if (fit > 0) {
+      next[id] = (next[id] ?? 0) + fit;
+      added[id] = (added[id] ?? 0) + fit;
+      if (isFoodResource(id)) foodUsed += fit * unitBulk;
+      else nonFoodUsed += fit * unitBulk;
+    }
+    if (fit < qty) {
+      dropped = true;
+    }
+  }
+
+  const granaryUsed = Math.min(foodUsed, cap.preservedFoodCapacity);
+  const foodOverflowInWarehouse = Math.max(0, foodUsed - cap.preservedFoodCapacity);
+  const warehouseUsed = nonFoodUsed + foodOverflowInWarehouse;
+
+  return {
+    inventory: next,
+    added,
+    dropped,
+    storageUsage: {
+      nonFoodUsed,
+      foodUsed,
+      warehouseCapacity: cap.generalCapacity,
+      granaryCapacity: cap.preservedFoodCapacity,
+      granaryUsed,
+      foodOverflowInWarehouse,
+      warehouseUsed,
+      totalUsed: nonFoodUsed + foodUsed,
+      totalCapacity: cap.totalCapacity,
+      warehouseFree: Math.max(0, cap.generalCapacity - warehouseUsed),
+      granaryFree: Math.max(0, cap.preservedFoodCapacity - granaryUsed),
+      preservedSpoilageMultiplier: cap.preservedSpoilageMultiplier,
+    },
+  };
+}
+
+/**
+ * Computes the virtual capacity-weighted lootable/destructible share of a specific storage building
+ * (Option S1) so raiding a Granary steals strictly from its food slice while raiding a Warehouse
+ * steals proportionally from non-food goods and unpreserved overflow food.
+ *
+ * @param {object} params
+ * @param {string} params.buildingInstanceId
+ * @param {Record<string, number>} [params.inventory={}]
+ * @param {Array<object>} [params.buildings=[]]
+ * @returns {{
+ *   buildingType: 'granary' | 'warehouse' | 'main' | 'none',
+ *   shareRatio: number,
+ *   capacity: number,
+ *   items: Record<string, number>,
+ * }}
+ */
+export function calculateBuildingStorageShare({
+  buildingInstanceId,
+  inventory = {},
+  buildings = [],
+} = {}) {
+  const cap = calculateStorageCapacity(buildings);
+  const granaryIdx = cap.granaryBuckets.findIndex((b) => b.instanceId === buildingInstanceId);
+  if (granaryIdx >= 0) {
+    const bucket = cap.granaryBuckets[granaryIdx];
+    const { granaryAllocations } = allocateFoodAcrossStorage(inventory, buildings);
+    const items = {};
+    for (const [id, allocs] of Object.entries(granaryAllocations)) {
+      const count = allocs
+        .filter((a) => a.bucketIndex === granaryIdx)
+        .reduce((s, a) => s + a.count, 0);
+      if (count > 0) items[id] = count;
+    }
+    return {
+      buildingType: 'granary',
+      shareRatio: cap.preservedFoodCapacity > 0 ? bucket.capacity / cap.preservedFoodCapacity : 0,
+      capacity: bucket.capacity,
+      items,
+    };
+  }
+
+  const wh = cap.warehouseBuildings.find((b) => b.instanceId === buildingInstanceId);
+  if (wh) {
+    const shareRatio = cap.generalCapacity > 0 ? wh.capacity / cap.generalCapacity : 0;
+    const { warehouseFood } = allocateFoodAcrossStorage(inventory, buildings);
+    const items = {};
+    for (const [id, rawQty] of Object.entries(inventory ?? {})) {
+      const qty = Math.floor(Number(rawQty) || 0);
+      if (qty <= 0 || isFoodResource(id)) continue;
+      const share = Math.floor(qty * shareRatio);
+      if (share > 0) items[id] = share;
+    }
+    for (const [id, qty] of Object.entries(warehouseFood)) {
+      const share = Math.floor(qty * shareRatio);
+      if (share > 0) items[id] = (items[id] ?? 0) + share;
+    }
+    return {
+      buildingType: wh.buildingId === 'main' ? 'main' : 'warehouse',
+      shareRatio,
+      capacity: wh.capacity,
+      items,
+    };
+  }
+
+  return { buildingType: 'none', shareRatio: 0, capacity: 0, items: {} };
 }
 
 /**
@@ -371,14 +722,17 @@ export function calculateTotalStoredFood(inventory, foodCarry = 0) {
 }
 
 /**
- * Automatically feeds `foodNeeded` units from stored edible items using FEFO order
- * (highest `spoilRatePerDay` eaten first; ties break toward lower `foodValue`).
+ * Automatically feeds `foodNeeded` units from stored edible items using **Warehouse-first FEFO**:
+ * 1) Consumes unpreserved overflow food sitting in the Warehouse first (highest `spoilRatePerDay` first).
+ * 2) Then consumes food inside Granary buckets, draining the **highest `spoilageMultiplier`
+ *    (lowest-tier Granary) first** so best-tier Granary reserves stay protected longest.
  * Multi-ration items (e.g., Cooked Meat = 3) retain leftover nutrition in `foodCarry`.
  *
  * @param {object} params
  * @param {Record<string, number>} [params.inventory={}] - Source inventory map.
  * @param {number} [params.foodCarry=0] - Existing fractional ration carry.
  * @param {number} [params.foodNeeded=0] - Total daily food rations required.
+ * @param {Array<object>} [params.buildings=[]] - Placed buildings (used for Warehouse vs Granary order).
  * @returns {{
  *   inventory: Record<string, number>,
  *   foodCarry: number,
@@ -387,7 +741,12 @@ export function calculateTotalStoredFood(inventory, foodCarry = 0) {
  *   isStarving: boolean,
  * }} Updated inventory, leftover carry, consumed counts, and deficit status.
  */
-export function consumeStoredFoodFEFO({ inventory = {}, foodCarry = 0, foodNeeded = 0 } = {}) {
+export function consumeStoredFoodFEFO({
+  inventory = {},
+  foodCarry = 0,
+  foodNeeded = 0,
+  buildings = [],
+} = {}) {
   if (foodNeeded < 0 || foodCarry < 0) {
     throw new RangeError('foodNeeded and foodCarry must be non-negative.');
   }
@@ -404,31 +763,60 @@ export function consumeStoredFoodFEFO({ inventory = {}, foodCarry = 0, foodNeede
   }
 
   if (needed > 1e-9) {
-    const edibleItems = Object.entries(nextInventory)
-      .filter(([id, qty]) => qty > 0 && RESOURCES[id]?.edible && RESOURCES[id].foodValue > 0)
-      .map(([id]) => RESOURCES[id])
-      .sort(
-        (a, b) =>
-          b.spoilRatePerDay - a.spoilRatePerDay ||
-          a.foodValue - b.foodValue ||
-          a.id.localeCompare(b.id),
-      );
+    const { granaryAllocations, warehouseFood } = allocateFoodAcrossStorage(nextInventory, buildings);
+    const consumePool = [];
 
-    for (const item of edibleItems) {
+    // Pool A: Warehouse overflow food (effective spoilageMultiplier = 1.0) — always eaten FIRST.
+    for (const [id, count] of Object.entries(warehouseFood)) {
+      const def = RESOURCES[id];
+      if (count > 0 && def?.edible && def.foodValue > 0) {
+        consumePool.push({ id, count, def, spoilageMultiplier: 1, inWarehouse: true });
+      }
+    }
+
+    // Pool B: Granary food slices (eaten after Warehouse; weakest-tier Granary first).
+    for (const [id, allocs] of Object.entries(granaryAllocations)) {
+      const def = RESOURCES[id];
+      if (!def?.edible || !(def.foodValue > 0)) continue;
+      for (const alloc of allocs) {
+        if (alloc.count > 0) {
+          consumePool.push({
+            id,
+            count: alloc.count,
+            def,
+            spoilageMultiplier: alloc.spoilageMultiplier,
+            inWarehouse: false,
+          });
+        }
+      }
+    }
+
+    consumePool.sort(
+      (a, b) =>
+        Number(b.inWarehouse) - Number(a.inWarehouse) ||
+        b.spoilageMultiplier - a.spoilageMultiplier ||
+        (b.def.spoilRatePerDay ?? 0) - (a.def.spoilRatePerDay ?? 0) ||
+        a.def.foodValue - b.def.foodValue ||
+        a.id.localeCompare(b.id),
+    );
+
+    for (const slice of consumePool) {
       if (needed <= 1e-9) break;
-      const availQty = nextInventory[item.id] ?? 0;
-      const unitsToConsume = Math.min(availQty, Math.ceil(needed / item.foodValue));
+      const availInInv = nextInventory[slice.id] ?? 0;
+      const maxSlice = Math.min(slice.count, availInInv);
+      if (maxSlice <= 0) continue;
+      const unitsToConsume = Math.min(maxSlice, Math.ceil(needed / slice.def.foodValue));
       if (unitsToConsume <= 0) continue;
 
-      const remaining = availQty - unitsToConsume;
+      const remaining = availInInv - unitsToConsume;
       if (remaining <= 0) {
-        delete nextInventory[item.id];
+        delete nextInventory[slice.id];
       } else {
-        nextInventory[item.id] = remaining;
+        nextInventory[slice.id] = remaining;
       }
-      consumed[item.id] = (consumed[item.id] ?? 0) + unitsToConsume;
+      consumed[slice.id] = (consumed[slice.id] ?? 0) + unitsToConsume;
 
-      const gained = unitsToConsume * item.foodValue;
+      const gained = unitsToConsume * slice.def.foodValue;
       if (gained >= needed) {
         carry += gained - needed;
         needed = 0;
@@ -453,13 +841,15 @@ export function consumeStoredFoodFEFO({ inventory = {}, foodCarry = 0, foodNeede
 /**
  * Applies fractional per-type daily food spoilage (`S1`), carrying partial losses across
  * days in `spoilageCarry` so small stacks do not vanish prematurely yet still converge cleanly.
- * Preserved storage slots (e.g., future Granaries) protect highest-spoil food stacks first.
+ * Multi-tier Granary buckets each apply their own tier `spoilageMultiplier` strictly to the food
+ * stored inside their capacity (best-tier Granary filled first with fastest-spoiling food);
+ * overflow food in the Warehouse spoils at full `1.0x`.
  *
  * @param {object} params
  * @param {Record<string, number>} [params.inventory={}] - Source inventory counts.
  * @param {Record<string, number>} [params.spoilageCarry={}] - Fractional spoilage accumulators per resourceId.
  * @param {number} [params.elapsedDays=1] - Whole in-game days elapsed.
- * @param {Array<{ buildingId: string, level?: number, status?: string }>} [params.buildings=[]] - Placed buildings.
+ * @param {Array<{ instanceId?: string, buildingId: string, tier?: number, level?: number, status?: string }>} [params.buildings=[]] - Placed buildings.
  * @returns {{
  *   inventory: Record<string, number>,
  *   spoilageCarry: Record<string, number>,
@@ -484,13 +874,8 @@ export function applyDailySpoilage({
     return { inventory: nextInventory, spoilageCarry: nextCarry, spoiled };
   }
 
-  const { preservedFoodCapacity, preservedSpoilageMultiplier } = calculateStorageCapacity(
-    buildings,
-    inventory,
-  );
-
   for (let day = 0; day < wholeDays; day += 1) {
-    let remainingPreservedBulk = preservedFoodCapacity;
+    const { granaryAllocations, warehouseFood } = allocateFoodAcrossStorage(nextInventory, buildings);
     const perishableItems = Object.entries(nextInventory)
       .filter(([id, qty]) => qty > 0 && (RESOURCES[id]?.spoilRatePerDay ?? 0) > 0)
       .map(([id]) => RESOURCES[id])
@@ -500,17 +885,18 @@ export function applyDailySpoilage({
       const qty = nextInventory[def.id] ?? 0;
       if (qty <= 0) continue;
 
-      // Fastest-spoiling items receive Granary/preserved capacity protection first.
-      const protectedCount =
-        remainingPreservedBulk > 0
-          ? Math.min(qty, Math.floor(remainingPreservedBulk / def.sizeClass))
-          : 0;
-      remainingPreservedBulk = Math.max(0, remainingPreservedBulk - protectedCount * def.sizeClass);
-      const unprotectedCount = qty - protectedCount;
+      let rawDailyLoss = 0;
+      if (isFoodResource(def.id)) {
+        const allocs = granaryAllocations[def.id] ?? [];
+        for (const alloc of allocs) {
+          rawDailyLoss += alloc.count * def.spoilRatePerDay * alloc.spoilageMultiplier;
+        }
+        const inWh = warehouseFood[def.id] ?? 0;
+        rawDailyLoss += inWh * def.spoilRatePerDay;
+      } else {
+        rawDailyLoss = qty * def.spoilRatePerDay;
+      }
 
-      const rawDailyLoss =
-        protectedCount * def.spoilRatePerDay * preservedSpoilageMultiplier +
-        unprotectedCount * def.spoilRatePerDay;
       const accumulated = (nextCarry[def.id] ?? 0) + rawDailyLoss;
       const lost = Math.min(qty, Math.floor(accumulated + 1e-9));
 
@@ -598,6 +984,7 @@ export function advanceDailyRats({
     inventory,
     foodCarry,
     foodNeeded,
+    buildings,
   });
   return {
     rats: nextRats,

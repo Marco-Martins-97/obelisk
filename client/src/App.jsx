@@ -297,6 +297,7 @@ function PlayableVillageWorkspace({
   onStartNewVillage = null,
   onReviveVillage = null,
   onResetSeed = null,
+  onTestCreateSettlement = null,
   controlsLayout = 'top',
   topControls = null,
 }) {
@@ -666,6 +667,7 @@ function PlayableVillageWorkspace({
         showFog={isOnline || showFog}
         preselectedCargo={sendPreselectedCargo}
         onClearPreselectedCargo={() => setSendPreselectedCargo(null)}
+        onTestCreateSettlement={onTestCreateSettlement}
         onClose={() => {
           setContinentMenuTile(null);
           setSendPreselectedCargo(null);
@@ -1098,6 +1100,32 @@ function SandboxPage() {
     setSelectedCoords(null);
   };
 
+  const initializeCopperColonyAt = (x, y) => {
+    const targetKey = getSandboxStorageKey(x, y);
+    try {
+      if (!window.localStorage.getItem(targetKey)) {
+        const techsRaw = window.localStorage.getItem(`${sandboxTechKey}:techs`);
+        const bpsRaw = window.localStorage.getItem(`${sandboxTechKey}:blueprints`);
+        const fogRaw = window.localStorage.getItem(`${sandboxTechKey}:continentFog`);
+        const colonyState = createInitialVillageState({
+          sessionKey: `${targetKey}|${config.seed}|${x},${y}|${continent.size}|${config.territorySize}`,
+          seed: config.seed,
+          spawnTile: { x, y },
+          continentSize: continent.size,
+          territorySize: config.territorySize,
+          ownerUsername: username,
+          globalUnlockedTechs: techsRaw ? JSON.parse(techsRaw) : null,
+          globalUnlockedBlueprints: bpsRaw ? JSON.parse(bpsRaw) : null,
+          globalContinentFogIndices: fogRaw ? JSON.parse(fogRaw) : null,
+          startAsCopperColony: true,
+        });
+        window.localStorage.setItem(targetKey, JSON.stringify(colonyState));
+      }
+    } catch {
+      // Ignore storage errors cleanly.
+    }
+  };
+
   const handleSpawnColony = () => {
     const exclude = [...abandonedVillages, ...ownedTerritories, ...existingForeignCoords];
     const nextColony = pickStarterSpawnTile(
@@ -1113,6 +1141,7 @@ function SandboxPage() {
     ) {
       return;
     }
+    initializeCopperColonyAt(nextColony.x, nextColony.y);
     commitProfile((p) => ({
       ...p,
       ownedCoords: p.ownedCoords.some((c) => c.x === nextColony.x && c.y === nextColony.y)
@@ -1328,26 +1357,55 @@ function SandboxPage() {
     ) {
       return;
     }
-    const targetKey = getSandboxStorageKey(x, y);
+    initializeCopperColonyAt(x, y);
+    commitProfile((p) => ({
+      ...p,
+      ownedCoords: p.ownedCoords.some((c) => c.x === x && c.y === y)
+        ? p.ownedCoords
+        : [...p.ownedCoords, { x, y }],
+    }));
+  };
+
+  const handleTestCreateSettlement = ({ x, y }) => {
+    const targetTile = continent.tiles?.[y * continent.size + x];
+    if (
+      !targetTile?.buildable ||
+      targetTile?.isObelisk ||
+      targetTile?.isRuin ||
+      ownedTerritories.some((t) => t.x === x && t.y === y) ||
+      abandonedVillages.some((a) => a.x === x && a.y === y) ||
+      existingForeignCoords.some((f) => f.x === x && f.y === y)
+    ) {
+      return;
+    }
+    initializeCopperColonyAt(x, y);
+    // Reveal the 3x3 fog ring around the new Test Mode settlement in the user's shared continent fog.
     try {
-      if (!window.localStorage.getItem(targetKey)) {
-        const techsRaw = window.localStorage.getItem(`${sandboxTechKey}:techs`);
-        const bpsRaw = window.localStorage.getItem(`${sandboxTechKey}:blueprints`);
-        const fogRaw = window.localStorage.getItem(`${sandboxTechKey}:continentFog`);
-        const colonyState = createInitialVillageState({
-          sessionKey: `${targetKey}|${config.seed}|${x},${y}|${continent.size}|${config.territorySize}`,
-          seed: config.seed,
-          spawnTile: { x, y },
-          continentSize: continent.size,
-          territorySize: config.territorySize,
-          ownerUsername: username,
-          globalUnlockedTechs: techsRaw ? JSON.parse(techsRaw) : null,
-          globalUnlockedBlueprints: bpsRaw ? JSON.parse(bpsRaw) : null,
-          globalContinentFogIndices: fogRaw ? JSON.parse(fogRaw) : null,
-          startAsCopperColony: true,
-        });
-        window.localStorage.setItem(targetKey, JSON.stringify(colonyState));
+      const fogKey = `${sandboxTechKey}:continentFog`;
+      const fogRaw = window.localStorage.getItem(fogKey);
+      const mask = new Uint8Array(continent.size * continent.size);
+      if (fogRaw) {
+        const parsed = JSON.parse(fogRaw);
+        if (Array.isArray(parsed)) {
+          for (const idx of parsed) {
+            if (idx >= 0 && idx < mask.length) mask[idx] = 1;
+          }
+        }
       }
+      for (let dy = -1; dy <= 1; dy += 1) {
+        for (let dx = -1; dx <= 1; dx += 1) {
+          const nx = x + dx;
+          const ny = y + dy;
+          if (nx >= 0 && nx < continent.size && ny >= 0 && ny < continent.size) {
+            mask[ny * continent.size + nx] = 1;
+          }
+        }
+      }
+      const indices = [];
+      for (let i = 0; i < mask.length; i += 1) {
+        if (mask[i] === 1) indices.push(i);
+      }
+      window.localStorage.setItem(fogKey, JSON.stringify(indices));
     } catch {
       // Ignore storage errors cleanly.
     }
@@ -1357,6 +1415,7 @@ function SandboxPage() {
         ? p.ownedCoords
         : [...p.ownedCoords, { x, y }],
     }));
+    setSelectedCoords({ x, y });
   };
 
   return (
@@ -1383,8 +1442,8 @@ function SandboxPage() {
       onHoverSubTile={setHoveredSubTile}
       onSelectContinentTile={(coords) => {
         if (!coords) return;
-        const clickedTile = continent.tiles?.[coords.y * continent.size + coords.x];
-        if (!clickedTile?.buildable || clickedTile.isObelisk || clickedTile.isRuin) return;
+        // Left-click only switches between already-owned settlements; never spawns a new village.
+        if (!ownedTerritories.some((t) => t.x === coords.x && t.y === coords.y)) return;
         setSelectedCoords(coords);
       }}
       abandonedCoords={abandonedVillages}
@@ -1402,6 +1461,7 @@ function SandboxPage() {
       onStartNewVillage={handleStartNewVillage}
       onReviveVillage={handleReviveVillage}
       onResetSeed={handleResetSeed}
+      onTestCreateSettlement={handleTestCreateSettlement}
       controlsLayout={config.controlsLayout ?? 'top'}
       topControls={controls}
     />

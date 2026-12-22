@@ -170,7 +170,8 @@ describe('Stone Age templates, starter pools & linear sizeClass', () => {
     expect(BUILDINGS.house.cost.pelts).toBeLessThanOrEqual(STARTER_INVENTORY.pelts);
     expect(BUILDINGS.house.cost.straw).toBe(4);
     expect(BUILDINGS.main.prePlaced).toBe(true);
-    expect(RECIPES.smelt_copper_ingot.inputs).toEqual({ copper_nugget: 10, charcoal: 2 });
+    expect(RECIPES.smelt_copper_ingot.inputSlots.map((s) => s.id)).toEqual(['copper', 'fuel']);
+    expect(RECIPES.smelt_copper_ingot.woodAshOnWoodFuel).toBe(true);
     expect(RECIPES.smelt_copper_ingot.unlocksAge).toBe('copper');
     expect(RECIPES.smelt_copper_ingot.unlocksTech).toBe('copper_age');
   });
@@ -712,6 +713,10 @@ describe('Storage pooling (M1), FEFO auto-eating (C1), fractional spoilage (S1),
       preservedFoodCapacity: 0,
       totalCapacity: 488,
       preservedSpoilageMultiplier: 1,
+      granaryBuckets: [],
+      warehouseBuildings: [
+        { instanceId: null, buildingId: 'warehouse', tier: 1, level: 2, capacity: 488 },
+      ],
     });
 
     expect(BUILDINGS.warehouse.requiredTechs).toEqual([]);
@@ -1047,7 +1052,7 @@ describe('Stage 4 Copper Age: Smithy tools, fractional Tier scaling, auto-produc
     expect(afterP.nutrients.P).toBe(75);
     const afterK = fertilizeCropPlot({ ...createEmptyCropPlot(), nutrients: { N: 50, P: 50, K: 50 } }, 'wood_ash');
     expect(afterK.nutrients.K).toBe(75);
-    expect(RECIPES.smelt_copper_ingot.outputs.wood_ash).toBe(1);
+    expect(RECIPES.smelt_copper_ingot.woodAshOnWoodFuel).toBe(true);
 
     // Orchard produces daily per planted tree immediately (no 336-day wait!).
     const orchardPlanted = plantOrchardPlot({ plot: createEmptyOrchardPlot(), availableSaplings: 5 });
@@ -1305,8 +1310,9 @@ describe('Stage 4 Copper Age: Smithy tools, fractional Tier scaling, auto-produc
       inventory: { copper_ore: 10, copper_nugget: 20, charcoal: 5, coal: 2, clay: 4, sticks: 4 },
     });
     const copperGroup = foundryGroups.find((g) => g.primaryOutputId === 'copper_ingot');
-    expect(copperGroup.recipes).toHaveLength(3);
-    expect(copperGroup.activeRecipe.id).toBe('smelt_copper_ore_coal');
+    expect(copperGroup.recipes).toHaveLength(1);
+    expect(copperGroup.activeRecipe.id).toBe('smelt_copper_ingot');
+    expect(copperGroup.resolvedPlan.inputs).toEqual({ copper_ore: 5, coal: 1 });
   });
 
   it('implements multi-tier building evolution, Watchtower 3x3 aura, Option B Refits, Leather/Tools, Ships & Caravan Trade', () => {
@@ -1425,11 +1431,18 @@ describe('Stage 4 Copper Age: Smithy tools, fractional Tier scaling, auto-produc
       water: 10,
     });
     const leatherGroup = workshopGroups.find((g) => g.primaryOutputId === 'leather');
-    expect(leatherGroup.recipes).toHaveLength(3);
+    expect(leatherGroup.recipes).toHaveLength(1);
+    expect(leatherGroup.activeRecipe.inputSlots[0].options.map((o) => o.id)).toEqual([
+      'tree_bark',
+      'salt',
+      'wood_ash',
+    ]);
     const clothGroup = workshopGroups.find((g) => g.primaryOutputId === 'cloth');
-    expect(clothGroup.recipes).toHaveLength(2);
-    expect(RECIPES.craft_cloth_wool.inputs).toEqual({ wool: 1 });
-    expect(RECIPES.craft_cloth_cotton.inputs).toEqual({ cotton: 10 });
+    expect(clothGroup.recipes).toHaveLength(1);
+    expect(clothGroup.activeRecipe.inputSlots[0].options.map((o) => [o.id, o.units])).toEqual([
+      ['wool', 10],
+      ['cotton', 1],
+    ]);
     expect(UNITS.fishing_boat.trainingCost.cloth).toBeGreaterThan(0);
     expect(UNITS.transport_ship.trainingCost.cloth).toBeGreaterThan(0);
     expect(UNITS.merchant_ship.trainingCost.cloth).toBeGreaterThan(0);
@@ -1940,10 +1953,18 @@ describe('Stage 7 Steel Age: Tier 5 evolution, Mythic Steels, 3-Depth Obelisk & 
     expect(BUILDINGS.watermill.maxTier).toBe(5);
     expect(BUILDINGS.wall.maxTier).toBe(5);
 
-    expect(RECIPES.smelt_black_steel_coal.inputs.nickel_ore).toBeGreaterThan(0);
-    expect(RECIPES.smelt_black_steel_coal.inputs.gems).toBeGreaterThan(0);
-    expect(RECIPES.smelt_red_steel_coal.inputs.gold_ore).toBeGreaterThan(0);
-    expect(RECIPES.smelt_blue_steel_coal.inputs.silver_ore).toBeGreaterThan(0);
+    expect(
+      RECIPES.smelt_black_steel_coal.inputSlots.find((s) => s.id === 'nickel').options.map((o) => o.id),
+    ).toEqual(['nickel_ore', 'nickel_nugget']);
+    expect(
+      RECIPES.smelt_black_steel_coal.inputSlots.find((s) => s.id === 'catalyst').options.map((o) => o.id),
+    ).toEqual(['gems', 'gems_nugget']);
+    expect(
+      RECIPES.smelt_red_steel_coal.inputSlots.find((s) => s.id === 'catalyst').options.map((o) => o.id),
+    ).toEqual(['gold_ore', 'gold_nugget']);
+    expect(
+      RECIPES.smelt_blue_steel_coal.inputSlots.find((s) => s.id === 'catalyst').options.map((o) => o.id),
+    ).toEqual(['silver_ore', 'silver_nugget']);
     expect(RECIPES.smelt_black_steel_coal.minBuildingTier).toBe(5);
 
     const ironUnlocked = ['wood_tools', 'stone_tools', 'copper_age', 'bronze_age', 'iron_age', 'stone_axe', 'copper_axe', 'bronze_axe', 'iron_axe'];

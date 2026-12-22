@@ -71,6 +71,7 @@ export default function ContinentExpeditionModal({
   showFog = true,
   preselectedCargo = null,
   onClearPreselectedCargo = null,
+  onTestCreateSettlement = null,
   onClose,
 }) {
   const dialogRef = useRef(null);
@@ -132,6 +133,15 @@ export default function ContinentExpeditionModal({
   const canColonizeTile =
     Boolean(targetTile.buildable) &&
     isTargetExplored &&
+    !targetTile.isObelisk &&
+    !targetTile.isRuin &&
+    !isOwnedTarget &&
+    !isAbandonedTarget &&
+    !otherVillageTarget;
+  const canTestCreateSettlement =
+    Boolean(state.testMode) &&
+    Boolean(onTestCreateSettlement) &&
+    Boolean(targetTile.buildable) &&
     !targetTile.isObelisk &&
     !targetTile.isRuin &&
     !isOwnedTarget &&
@@ -379,6 +389,19 @@ export default function ContinentExpeditionModal({
             </strong>{' '}
             Occupied territory cannot be colonized. Send scouts or raiders to interact.
           </div>
+        )}
+
+        {canTestCreateSettlement && (
+          <button
+            type="button"
+            onClick={() => {
+              onTestCreateSettlement({ x: targetTile.x, y: targetTile.y });
+              onClose();
+            }}
+            className="w-full rounded border border-amber-500/80 bg-amber-500/20 px-3 py-2 text-xs font-semibold text-amber-200 hover:bg-amber-500/30"
+          >
+            Create Settlement (Test Mode — Free &amp; Instant, Copper Age)
+          </button>
         )}
 
         <div className="flex flex-wrap gap-1.5 text-[11px]">

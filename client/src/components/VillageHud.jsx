@@ -126,6 +126,7 @@ export function VillageHeaderBar({
     mainBuilding,
     storageUsed,
     storageCapacity,
+    storageBreakdown,
     storedFood,
     waterCapacity,
     maxPop,
@@ -330,12 +331,63 @@ export function VillageHeaderBar({
         </div>
 
         <div className="flex flex-wrap items-center gap-3 font-mono text-[11px]">
-          <span className="text-slate-200">
-            Storage:{' '}
-            <strong className={getCapacityHighColorClass(storageUsed, storageCapacity, 'text-amber-300')}>
-              {storageUsed}/{storageCapacity}
-            </strong>
-          </span>
+          {storageBreakdown ? (
+            <>
+              <span
+                className="text-slate-200"
+                title={
+                  storageBreakdown.foodOverflowInWarehouse > 0
+                    ? `Warehouse holds ${storageBreakdown.nonFoodUsed} non-food + ${storageBreakdown.foodOverflowInWarehouse} overflow food (no spoilage reduction)`
+                    : 'Warehouse stores non-food resources (+ overflow food if Granary is full)'
+                }
+              >
+                Warehouse:{' '}
+                <strong
+                  className={getCapacityHighColorClass(
+                    storageBreakdown.warehouseUsed,
+                    storageBreakdown.warehouseCapacity,
+                    'text-amber-300',
+                  )}
+                >
+                  {storageBreakdown.warehouseUsed}/{storageBreakdown.warehouseCapacity}
+                </strong>
+                {storageBreakdown.foodOverflowInWarehouse > 0 && (
+                  <span
+                    className="ml-1 rounded bg-amber-500/20 px-1 py-0.5 text-[9px] text-amber-300"
+                    title="Food overflowing into Warehouse spoils at 100% rate"
+                  >
+                    +{storageBreakdown.foodOverflowInWarehouse} food
+                  </span>
+                )}
+              </span>
+              <span
+                className="text-slate-200"
+                title="Granary stores food only (raw + cooked) with tier-based spoilage reduction"
+              >
+                Granary:{' '}
+                <strong
+                  className={
+                    storageBreakdown.granaryCapacity <= 0
+                      ? 'text-slate-500'
+                      : getCapacityHighColorClass(
+                          storageBreakdown.granaryUsed,
+                          storageBreakdown.granaryCapacity,
+                          'text-lime-300',
+                        )
+                  }
+                >
+                  {storageBreakdown.granaryUsed}/{storageBreakdown.granaryCapacity}
+                </strong>
+              </span>
+            </>
+          ) : (
+            <span className="text-slate-200">
+              Storage:{' '}
+              <strong className={getCapacityHighColorClass(storageUsed, storageCapacity, 'text-amber-300')}>
+                {storageUsed}/{storageCapacity}
+              </strong>
+            </span>
+          )}
           <span className="inline-flex items-center gap-1 text-slate-200">
             Food:{' '}
             <strong className={getReserveLowColorClass(storedFood, popUsed, 'text-emerald-300')}>
@@ -812,7 +864,7 @@ export function StockpileModal({
     return undefined;
   }, [isOpen]);
 
-  const { state, removeResource, storageUsed, storageCapacity } = village;
+  const { state, removeResource, storageUsed, storageCapacity, storageBreakdown } = village;
   const hasActiveMarket = (state.buildings ?? []).some(
     (b) => b.buildingId === 'market' && b.status === 'active',
   );
@@ -878,6 +930,21 @@ export function StockpileModal({
               <h2 id={titleId} className="text-base font-bold text-amber-300">
                 Stockpile ({storageUsed}/{storageCapacity})
               </h2>
+              {storageBreakdown && (
+                <div className="mt-1 flex flex-wrap items-center gap-2 font-mono text-[10px]">
+                  <span className="rounded border border-amber-700/60 bg-amber-950/40 px-1.5 py-0.5 text-amber-200">
+                    Warehouse: {storageBreakdown.warehouseUsed}/{storageBreakdown.warehouseCapacity}
+                  </span>
+                  <span className="rounded border border-lime-700/60 bg-lime-950/40 px-1.5 py-0.5 text-lime-200">
+                    Granary: {storageBreakdown.granaryUsed}/{storageBreakdown.granaryCapacity}
+                  </span>
+                  {storageBreakdown.foodOverflowInWarehouse > 0 && (
+                    <span className="rounded border border-rose-700/60 bg-rose-950/40 px-1.5 py-0.5 text-rose-200">
+                      +{storageBreakdown.foodOverflowInWarehouse} overflow food in Warehouse (no preservation)
+                    </span>
+                  )}
+                </div>
+              )}
               <p className="text-[11px] text-slate-400">
                 Left-click or right-click any card for actions (Use, Destroy, Trade, Send).
               </p>
@@ -942,8 +1009,8 @@ export function StockpileModal({
             const inspectedRes = inspectedId ? RESOURCES[inspectedId] : null;
             const iSize = inspectedRes?.sizeClass ?? 1;
             const iBulk = inspectedQty * iSize;
-            const iSpoilPct = inspectedRes?.spoilageRate
-              ? Math.round(inspectedRes.spoilageRate * 100)
+            const iSpoilPct = inspectedRes?.spoilRatePerDay
+              ? Math.round(inspectedRes.spoilRatePerDay * 100)
               : 0;
             return (
               <div

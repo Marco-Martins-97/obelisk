@@ -9,6 +9,7 @@ import {
   GREENHOUSE_BALANCE,
   LIVESTOCK,
   MILL_ALLOWED_RECIPE_BUILDINGS,
+  resolveRecipeInputs,
   ORCHARD_TREES,
   RECIPES,
   RESOURCES,
@@ -1423,11 +1424,18 @@ export default function CopperAgeBuildingPanels({
     const millEff = getMillEfficiencyMultiplier(building, tile, village.climateModifiers);
     const effPct = Math.round(millEff * 100);
     const unlockedSet = new Set(state.unlockedTechs ?? []);
-    const availableRecipes = Object.values(RECIPES).filter(
-      (r) =>
-        MILL_ALLOWED_RECIPE_BUILDINGS.includes(r.buildingId) &&
-        (!r.requiredTech || unlockedSet.has(r.requiredTech)),
-    );
+    const availableByOutput = new Map();
+    for (const r of Object.values(RECIPES)) {
+      if (!MILL_ALLOWED_RECIPE_BUILDINGS.includes(r.buildingId)) continue;
+      if (r.requiredTech && !unlockedSet.has(r.requiredTech)) continue;
+      const outId = r.primaryOutputId ?? Object.keys(r.outputs ?? {})[0];
+      const existing = availableByOutput.get(outId);
+      const isFlexible = Array.isArray(r.inputSlots) && r.inputSlots.length > 0;
+      if (!existing || (isFlexible && !(Array.isArray(existing.inputSlots) && existing.inputSlots.length > 0))) {
+        availableByOutput.set(outId, r);
+      }
+    }
+    const availableRecipes = Array.from(availableByOutput.values());
     const assigned = Array.isArray(building.autoRecipes) ? building.autoRecipes : [];
 
     return (
@@ -1461,10 +1469,12 @@ export default function CopperAgeBuildingPanels({
               rate && primaryOutId ? Math.round((rate.outputsPerDay[primaryOutId] ?? 0) * 10) / 10 : 0;
             const primaryOutName = primaryOutId ? (RESOURCES[primaryOutId]?.name ?? primaryOutId) : '';
             const canCurrentlyRun = activeRecipe
-              ? (state.water ?? 0) >= (activeRecipe.waterCostBowls ?? 0) &&
-                Object.entries(activeRecipe.inputs ?? {}).every(
-                  ([id, q]) => (state.inventory?.[id] ?? 0) >= q,
-                )
+              ? resolveRecipeInputs({
+                  recipe: activeRecipe,
+                  inventory: state.inventory ?? {},
+                  water: state.water ?? 0,
+                  quantity: 1,
+                }).canCraft
               : false;
             return (
               <div
