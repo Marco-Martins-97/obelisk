@@ -20,3 +20,4 @@ export * from './utils/farmingAndBreedingMath.js';
 export * from './utils/climateEvents.js';
 export * from './utils/copperAgeMath.js';
 export * from './utils/warCombatMath.js';
+export * from './utils/villageLogs.js';

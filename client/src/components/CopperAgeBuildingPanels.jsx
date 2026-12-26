@@ -215,10 +215,12 @@ export default function CopperAgeBuildingPanels({
       building,
       tile,
       tileDetail,
+      tileDetails: state.tileDetails ?? {},
       territory,
       unlockedTechs: state.unlockedTechs,
       activeMythicSteel: state.activeMythicSteel ?? null,
       efficiencyPenalty: state.efficiencyPenalty ?? 0,
+      climateModifiers: village.climateModifiers ?? {},
       idleFishingBoats: village.idleFishingBoats ?? 0,
     });
 

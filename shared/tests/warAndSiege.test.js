@@ -2,21 +2,33 @@ import { describe, expect, it } from 'vitest';
 import {
   ACADEMY_BALANCE,
   BUILDINGS,
+  LOG_CATEGORIES,
+  MAX_VILLAGE_LOGS,
   REAL_MS_PER_INGAME_HOUR,
   SIEGE_UNIT_IDS,
   TECHNOLOGIES,
   UNITS,
   WAR_BALANCE,
   advanceDailyBuildingDegradation,
+  buildAttackerBattleReport,
+  calculateColonizationPlan,
   calculateLoyaltyRegen,
+  calculateObeliskExpeditionPlan,
   calculateRepairAllCost,
   calculateSelectedRepairCost,
+  calculateSendResourcesPlan,
   calculateSpyMissionPlan,
+  calculateSupportPlan,
   calculateWallRepairCost,
   calculateWarAttackPlan,
+  classifyLogCategory,
+  getTaskCancelInfo,
   getWallBonuses,
   getWatchtowerTileDefense,
+  isSpyOnlySquad,
+  normalizeVillageLogs,
   resolveSpyMission,
+  resolveTeamActionYield,
   resolveWarBattle,
 } from '../index.js';
 
@@ -336,5 +348,246 @@ describe('Stage 10 Phase 2 — Wall Decay, Option A1 Abandonment & Repair Helper
 
     const selWallOnly = calculateSelectedRepairCost(blds, ['__wall__'], wall);
     expect(selWallOnly).toEqual(wallCost);
+  });
+});
+
+describe('Stage 10 Phase 2 Fixes — Spy-Only Detection, Mixed Attacks & Village Log Categories', () => {
+  it('detects pure-Spy squads via isSpyOnlySquad and allows attached Spies in War Attacks', () => {
+    expect(isSpyOnlySquad({ spy: 4 })).toBe(true);
+    expect(isSpyOnlySquad({ spy: 4, spearman: 0 })).toBe(true);
+    expect(isSpyOnlySquad({ spy: 4, spearman: 1 })).toBe(false);
+    expect(isSpyOnlySquad({ spearman: 10 })).toBe(false);
+    expect(isSpyOnlySquad({})).toBe(false);
+
+    const mixedPlan = calculateWarAttackPlan({
+      from: { x: 10, y: 10 },
+      to: { x: 12, y: 10 },
+      units: { spearman: 10, spy: 5 },
+      storedFood: 500,
+      water: 500,
+    });
+    expect(mixedPlan.allowed).toBe(true);
+    expect(mixedPlan.plan.spyCount).toBe(5);
+    expect(mixedPlan.plan.totalUnits).toBe(15);
+
+    const spyOnlyPlan = calculateWarAttackPlan({
+      from: { x: 10, y: 10 },
+      to: { x: 12, y: 10 },
+      units: { spy: 5 },
+      storedFood: 500,
+      water: 500,
+    });
+    expect(spyOnlyPlan.allowed).toBe(false);
+  });
+
+  it('resolves attached Spy recon alongside combat damage and loot in resolveWarBattle', () => {
+    const res = resolveWarBattle({
+      attackerUnits: { swordsman: 60, catapult: 5, spy: 12 },
+      targetBuildingInstanceId: 'wh-1',
+      defenderState: {
+        units: { spearman: 5, spy: 2 },
+        wall: { tier: 2, level: 2, status: 'active', condition: 100 },
+        loyalty: 100,
+        buildings: [
+          { instanceId: 'wh-1', buildingId: 'warehouse', tier: 2, level: 1, x: 12, y: 12, condition: 100, status: 'active' },
+        ],
+        inventory: { berries: 200, wood_logs: 200 },
+      },
+      nowMs: 5000,
+    });
+    expect(res.attackerWon).toBe(true);
+    expect(res.buildingDamage.conditionAfter).toBeLessThan(100);
+    expect(Object.values(res.lootStolen).reduce((s, q) => s + q, 0)).toBeGreaterThan(0);
+    expect(res.spyOutcome).not.toBeNull();
+    expect(res.spyOutcome.success).toBe(true);
+    expect(res.spyOutcome.intelTier).toBe(3);
+    expect(res.spyOutcome.intel.buildings).toHaveLength(1);
+    expect(res.defenderHomeLost.spy).toBe(2);
+  });
+
+  it('classifies and normalizes structured Village Logs up to MAX_VILLAGE_LOGS (100)', () => {
+    expect(LOG_CATEGORIES.map((c) => c.id)).toEqual(['all', 'war', 'economy', 'build', 'survival']);
+    expect(classifyLogCategory('Victory raiding (12, 14)')).toBe('war');
+    expect(classifyLogCategory('Built Timber Camp at (8, 9)')).toBe('build');
+    expect(classifyLogCategory('Food shortage — Warning (-20% eff)')).toBe('survival');
+    expect(classifyLogCategory('Crafted Bread.')).toBe('economy');
+
+    const raw = Array.from({ length: 130 }, (_, i) => `Crafted Bread #${i}`);
+    const normalized = normalizeVillageLogs(raw, 999);
+    expect(normalized).toHaveLength(MAX_VILLAGE_LOGS);
+    expect(normalized[0]).toMatchObject({ text: 'Crafted Bread #0', category: 'economy', ts: 999 });
+  });
+
+  it('enforces Tribal Wars fog rules on buildAttackerBattleReport', () => {
+    const defenderState = {
+      units: { spearman: 80 },
+      wall: { tier: 2, level: 3, status: 'active', condition: 100 },
+      buildings: [
+        { instanceId: 'main-1', buildingId: 'main', tier: 2, level: 4, x: 12, y: 12, condition: 100, status: 'active' },
+      ],
+      inventory: { berries: 500 },
+    };
+
+    // 1. Wiped out with no surviving Spies -> hides ALL defender info.
+    const wiped = resolveWarBattle({
+      attackerUnits: { spearman: 2 },
+      defenderState,
+    });
+    expect(wiped.attackerWipedOut).toBe(true);
+    const scrubbedWiped = buildAttackerBattleReport(wiped);
+    expect(scrubbedWiped.intelHidden).toBe(true);
+    expect(scrubbedWiped.defenderSent).toBeNull();
+    expect(scrubbedWiped.defenderBuildingsSnapshot).toBeNull();
+    expect(scrubbedWiped.wallConditionAfter).toBeNull();
+    expect(scrubbedWiped.lootStolen).toEqual({});
+
+    // 2. Victory without Spies -> shows defender units, hides full building list.
+    const wonNoSpy = resolveWarBattle({
+      attackerUnits: { swordsman: 120, catapult: 4 },
+      defenderState: { ...defenderState, units: { spearman: 5 } },
+    });
+    expect(wonNoSpy.attackerWon).toBe(true);
+    const scrubbedWon = buildAttackerBattleReport(wonNoSpy);
+    expect(scrubbedWon.intelHidden).toBe(false);
+    expect(scrubbedWon.defenderSent.spearman).toBe(5);
+    expect(scrubbedWon.defenderBuildingsSnapshot).toBeNull();
+
+    // 3. Victory with Tier 3 Spies -> reveals defenderBuildingsSnapshot.
+    const wonWithSpy = resolveWarBattle({
+      attackerUnits: { swordsman: 120, spy: 10 },
+      defenderState: { ...defenderState, units: { spearman: 5 } },
+    });
+    const scrubbedSpy = buildAttackerBattleReport(wonWithSpy);
+    expect(scrubbedSpy.defenderBuildingsSnapshot).toHaveLength(1);
+    expect(scrubbedSpy.defenderBuildingsSnapshot[0]).toMatchObject({ buildingId: 'main', tier: 2, level: 4 });
+  });
+
+  it('reserves march food rations in calculateSendResourcesPlan and applies travelSpeedMult across planners', () => {
+    const blockedFood = calculateSendResourcesPlan({
+      from: { x: 10, y: 10 },
+      to: { x: 12, y: 10 },
+      units: { caravan: 1 },
+      cargoResources: { berries: 10 }, // foodValue 10 => leaves 0 < foodNeeded
+      inventory: { berries: 10 },
+      storedFood: 10,
+      water: 50,
+    });
+    expect(blockedFood.allowed).toBe(false);
+    expect(blockedFood.reason).toMatch(/march rations/i);
+
+    const fastSup = calculateSupportPlan({
+      from: { x: 10, y: 10 },
+      to: { x: 15, y: 10 },
+      units: { spearman: 2 },
+      storedFood: 100,
+      water: 100,
+      travelSpeedMult: 1,
+    });
+    const slowSup = calculateSupportPlan({
+      from: { x: 10, y: 10 },
+      to: { x: 15, y: 10 },
+      units: { spearman: 2 },
+      storedFood: 100,
+      water: 100,
+      travelSpeedMult: 0.5,
+    });
+    expect(slowSup.plan.oneWayTravelMs).toBeGreaterThan(fastSup.plan.oneWayTravelMs);
+
+    const slowObelisk = calculateObeliskExpeditionPlan({
+      from: { x: 10, y: 10 },
+      to: { x: 15, y: 10 },
+      units: { swordsman: 10 },
+      storedFood: 500,
+      water: 500,
+      travelSpeedMult: 0.5,
+    });
+    const fastObelisk = calculateObeliskExpeditionPlan({
+      from: { x: 10, y: 10 },
+      to: { x: 15, y: 10 },
+      units: { swordsman: 10 },
+      storedFood: 500,
+      water: 500,
+      travelSpeedMult: 1,
+    });
+    expect(slowObelisk.plan.oneWayTravelMs).toBeGreaterThan(fastObelisk.plan.oneWayTravelMs);
+
+    const colCheck = calculateColonizationPlan({
+      from: { x: 10, y: 10 },
+      to: { x: 15, y: 10 },
+      targetTile: { x: 15, y: 10, buildable: true },
+      units: { builder: 1, caravan: 2 },
+      inventory: { wood_logs: 100, stone_blocks: 100, small_stones: 100, sticks: 100, clay: 100, berries: 100 },
+      storedFood: 500,
+      water: 500,
+      travelSpeedMult: 0.5,
+    });
+    expect(colCheck.plan.oneWayTravelMs).toBeGreaterThan(0);
+  });
+
+  it('treats drained forest tiles as fields and tracks depositDeductions in resolveTeamActionYield', () => {
+    const forestTile = { x: 5, y: 5, isWater: false, buildable: true, forestDensity: 0.8, ores: {} };
+    const drained = resolveTeamActionYield({
+      units: { gatherer: 2 },
+      action: 'gather',
+      tile: forestTile,
+      tileDetail: { forestLeft: 0, stoneLeft: 5 },
+      climateYieldMult: 1.5,
+      rng: () => 0.25,
+    });
+    expect(drained.terrain).toBe('fields');
+    expect(drained.depositDeductions.forest).toBe(0);
+    expect(drained.depositDeductions.stone).toBeLessThanOrEqual(5);
+  });
+
+  it('reports post-battle REMAINING village state (not arrival state) in embedded Spy intel', () => {
+    const defenderState = {
+      units: { spearman: 2, spy: 0 },
+      stationedSupport: [{ id: 'sup-1', units: { spearman: 1 } }],
+      wall: { tier: 2, level: 2, status: 'active', condition: 100 },
+      buildings: [
+        { instanceId: 'wh-1', buildingId: 'warehouse', tier: 2, level: 1, x: 12, y: 12, condition: 100, status: 'active' },
+      ],
+      inventory: { wood_logs: 100, berries: 100 },
+      loyalty: 100,
+    };
+    const res = resolveWarBattle({
+      attackerUnits: { swordsman: 50, ram: 10, catapult: 8, knight: 1, spy: 5 },
+      attackerUnitTiers: { swordsman: 2, knight: 4 },
+      attackerUnlockedTechs: ['copper_age'],
+      targetBuildingInstanceId: 'wh-1',
+      useKnightConquest: true,
+      defenderState,
+      rng: () => 0.5,
+      nowMs: 5000,
+    });
+
+    expect(res.attackerWon).toBe(true);
+    expect(res.spyOutcome?.success).toBe(true);
+    expect(res.spyOutcome.intelTier).toBe(3);
+
+    const intel = res.spyOutcome.intel;
+    // All defending spearmen (home + support) died in Phase 2.
+    expect(intel.troops.spearman ?? 0).toBe(0);
+    // Remaining wall & loyalty match post-battle values.
+    expect(intel.wall.condition).toBe(res.wallConditionAfter);
+    expect(intel.loyalty).toBe(res.loyaltyAfter);
+    // Remaining resources reflect lootStolen subtracted from arrival inventory.
+    const expectedWoodLeft = Math.max(0, 100 - (res.lootStolen.wood_logs ?? 0));
+    const expectedBerriesLeft = Math.max(0, 100 - (res.lootStolen.berries ?? 0));
+    expect(intel.resources.wood_logs ?? 0).toBe(expectedWoodLeft);
+    expect(intel.resources.berries ?? 0).toBe(expectedBerriesLeft);
+    expect(expectedWoodLeft + expectedBerriesLeft).toBeLessThan(200);
+    // Remaining building condition reflects post-catapult damage.
+    const intelWh = intel.buildings.find((b) => b.instanceId === 'wh-1');
+    expect(intelWh.condition).toBe(res.buildingDamage.conditionAfter);
+    expect(intelWh.condition).toBeLessThan(100);
+  });
+
+  it('blocks task cancellation once resolvedArrive or resolvedWork is true', () => {
+    const baseTask = { startedAtMs: 0, completedAtMs: 1000, returnsAtMs: 2000 };
+    expect(getTaskCancelInfo(baseTask, 50).allowed).toBe(true);
+    expect(getTaskCancelInfo({ ...baseTask, resolvedArrive: true }, 50).allowed).toBe(false);
+    expect(getTaskCancelInfo({ ...baseTask, resolvedWork: true }, 50).allowed).toBe(false);
+    expect(getTaskCancelInfo({ ...baseTask, resolvedBuild: true }, 50).allowed).toBe(false);
   });
 });

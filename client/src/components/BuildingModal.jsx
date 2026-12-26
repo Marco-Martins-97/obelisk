@@ -283,7 +283,7 @@ export default function BuildingModal({
       closedby="any"
       aria-labelledby={titleId}
       onClose={handleModalClose}
-      className="m-auto w-full max-w-lg rounded-xl border border-slate-700 bg-slate-900 p-5 text-slate-100 shadow-2xl backdrop:bg-slate-950/75"
+      className={`m-auto w-full ${building?.buildingId === 'main' ? 'max-w-3xl' : 'max-w-lg'} rounded-xl border border-slate-700 bg-slate-900 p-5 text-slate-100 shadow-2xl backdrop:bg-slate-950/75`}
     >
       {building && def ? (
         <>

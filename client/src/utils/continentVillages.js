@@ -46,6 +46,47 @@ export function getTileVillageKey(mode, seed, x, y) {
 }
 
 /**
+ * Resolves the actual `localStorage` key for a village at `(x, y)` on `mode` + `seed`,
+ * checking the canonical tile key first and falling back to legacy per-user/village keys
+ * so deliveries, support, and attacks never fail silently against older saves.
+ *
+ * @param {'online' | 'sandbox'} mode
+ * @param {string} seed
+ * @param {number} x
+ * @param {number} y
+ * @param {Storage | null} [storage]
+ * @returns {string}
+ */
+export function resolveVillageStorageKey(
+  mode,
+  seed,
+  x,
+  y,
+  storage = typeof window !== 'undefined' ? window.localStorage : null,
+) {
+  const canonical = getTileVillageKey(mode, seed, x, y);
+  if (!storage || !seed) return canonical;
+  try {
+    if (storage.getItem(canonical) !== null) return canonical;
+    const ns = mode === 'sandbox' ? 'sandbox' : 'online';
+    const userPrefix = `obelisk_${ns}_u_`;
+    const userVillageSuffix = `_village_${SAVE_STORAGE_VERSION}_${seed}_${x}_${y}`;
+    const coordKey = `obelisk_${ns}_village_${SAVE_STORAGE_VERSION}_${seed}_${x}_${y}`;
+    if (storage.getItem(coordKey) !== null) return coordKey;
+    const len = typeof storage.length === 'number' ? storage.length : 0;
+    for (let i = 0; i < len; i += 1) {
+      const k = typeof storage.key === 'function' ? storage.key(i) : null;
+      if (k && k.startsWith(userPrefix) && k.endsWith(userVillageSuffix)) {
+        return k;
+      }
+    }
+  } catch {
+    // Fall back to canonical key cleanly.
+  }
+  return canonical;
+}
+
+/**
  * Loads a user's persisted profile (`ownedCoords`, `abandonedCoords`, `unlockedTechs`,
  * `unlockedBlueprints`, `continentFogIndices`) for a given `mode` + `seed`.
  *

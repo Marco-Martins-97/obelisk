@@ -2406,6 +2406,7 @@ export function calculateColonizationPlan({
   occupiedCoords = [],
   nowMs = 0,
   efficiencyPenalty = 0,
+  travelSpeedMult = 1,
 }) {
   if (!targetTile?.buildable || targetTile?.isObelisk || targetTile?.isRuin) {
     return {
@@ -2434,6 +2435,7 @@ export function calculateColonizationPlan({
     units,
     nowMs,
     efficiencyPenalty,
+    travelSpeedMult,
   });
   const requiredCarry = calculateStorageUsed(COLONY_STARTER_COST);
   const foodNeeded = basePlan.foodNeeded * 2;
@@ -2488,6 +2490,7 @@ export function calculateConquerAbandonedPlan({
   water = 0,
   nowMs = 0,
   efficiencyPenalty = 0,
+  travelSpeedMult = 1,
 }) {
   const tier = Math.max(1, Math.min(5, Math.floor(Number(abandonedMainTier) || 1)));
   const banditPower =
@@ -2515,6 +2518,7 @@ export function calculateConquerAbandonedPlan({
     units,
     nowMs,
     efficiencyPenalty,
+    travelSpeedMult,
   });
 
   let reason = null;
@@ -2614,6 +2618,7 @@ export function calculateObeliskExpeditionPlan({
   water = 0,
   nowMs = 0,
   efficiencyPenalty = 0,
+  travelSpeedMult = 1,
 }) {
   const depth = OBELISK_DEPTHS[depthId] ?? OBELISK_DEPTHS.outer_ring;
   const plan = calculateContinentExpeditionPlan({
@@ -2623,6 +2628,7 @@ export function calculateObeliskExpeditionPlan({
     unitMythicSteels,
     nowMs,
     efficiencyPenalty,
+    travelSpeedMult,
   });
 
   let combatAttack = 0;
@@ -2818,6 +2824,7 @@ export function calculateSupportPlan({
   water = 0,
   nowMs = 0,
   efficiencyPenalty = 0,
+  travelSpeedMult = 1,
 }) {
   const basePlan = calculateContinentExpeditionPlan({
     from,
@@ -2826,8 +2833,12 @@ export function calculateSupportPlan({
     unitMythicSteels,
     nowMs,
     efficiencyPenalty,
+    travelSpeedMult,
   });
-  const oneWayHours = basePlan.distanceKm / (basePlan.slowestSpeedKmPerHour * Math.max(0.2, 1 - efficiencyPenalty));
+  const safeTravelMult = Math.max(0.2, Number(travelSpeedMult) || 1);
+  const oneWayHours =
+    basePlan.distanceKm /
+    (basePlan.slowestSpeedKmPerHour * Math.max(0.2, 1 - efficiencyPenalty) * safeTravelMult);
   const oneWayDays = Math.max(1, Math.ceil(oneWayHours / HOURS_PER_INGAME_DAY));
   const foodNeeded = basePlan.totalPop * oneWayDays;
   const waterNeeded = basePlan.totalPop * oneWayDays;
@@ -2873,6 +2884,7 @@ export function calculateSendResourcesPlan({
   water = 0,
   nowMs = 0,
   efficiencyPenalty = 0,
+  travelSpeedMult = 1,
 }) {
   const plan = calculateContinentExpeditionPlan({
     from,
@@ -2882,6 +2894,7 @@ export function calculateSendResourcesPlan({
     unlockedTechs,
     nowMs,
     efficiencyPenalty,
+    travelSpeedMult,
   });
   const cleanCargo = Object.fromEntries(
     Object.entries(cargoResources ?? {})
@@ -2890,6 +2903,11 @@ export function calculateSendResourcesPlan({
   );
   const cargoBulk = calculateStorageUsed(cleanCargo);
   const hasCargo = Object.entries(cleanCargo).every(([id, q]) => (inventory[id] ?? 0) >= q);
+  const cargoFoodValue = Object.entries(cleanCargo).reduce((sum, [id, qty]) => {
+    const def = RESOURCES[id];
+    if (!def || def.category !== 'food') return sum;
+    return sum + qty * (def.foodValue ?? 1);
+  }, 0);
 
   let reason = null;
   if (from.x === to.x && from.y === to.y) {
@@ -2902,6 +2920,8 @@ export function calculateSendResourcesPlan({
     reason = 'Insufficient cargo resources in Stockpile.';
   } else if (storedFood < plan.foodNeeded || water < plan.waterNeeded) {
     reason = `Needs ${plan.foodNeeded} Food and ${plan.waterNeeded} Water.`;
+  } else if (storedFood - cargoFoodValue < plan.foodNeeded) {
+    reason = `Keep at least ${plan.foodNeeded} Food for march rations.`;
   }
 
   return {

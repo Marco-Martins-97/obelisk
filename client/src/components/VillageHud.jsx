@@ -3,6 +3,7 @@ import {
   ACADEMY_BALANCE,
   AGES,
   BUILDINGS,
+  LOG_CATEGORIES,
   OBELISK_DEPTHS,
   RATS_BALANCE,
   RECIPES,
@@ -16,6 +17,7 @@ import {
   getTaskPhase,
   getTechnologyUnlockSummary,
   getVillageDailyProductionSummary,
+  normalizeLogEntry,
 } from '@obelisk/shared';
 import QuantitySelector from './QuantitySelector.jsx';
 import SpriteIcon from './SpriteIcon.jsx';
@@ -452,6 +454,33 @@ export function VillageHeaderBar({
         </div>
       )}
 
+      {Array.isArray(village.incomingTransit) &&
+        village.incomingTransit.some((e) => e.missionType === 'send_resources' || e.missionType === 'support') && (
+          <div
+            role="status"
+            aria-label="Incoming convoys and support"
+            className="mx-auto mt-2 flex max-w-7xl flex-wrap items-center justify-between gap-2 rounded border border-emerald-600/70 bg-emerald-950/55 px-3 py-1.5 text-[11px] text-emerald-100"
+          >
+            <div className="flex flex-wrap gap-3 font-mono">
+              {village.incomingTransit
+                .filter((e) => e.missionType === 'send_resources' || e.missionType === 'support')
+                .map((e) => (
+                  <span key={`${e.missionType}-${e.id}`}>
+                    {e.missionType === 'send_resources' ? 'Incoming Convoy' : 'Incoming Support'} from @
+                    {e.senderUsername} ({e.fromX},{e.fromY})
+                  </span>
+                ))}
+            </div>
+            <button
+              type="button"
+              onClick={() => onOpenModal('reports')}
+              className="rounded border border-emerald-500/60 bg-emerald-900/60 px-2 py-0.5 text-[10px] font-semibold text-emerald-100 hover:bg-emerald-800"
+            >
+              View Reports
+            </button>
+          </div>
+        )}
+
       {!state.isAbandoned && (state.lowConditionDays ?? 0) > 0 && (
         <div
           role="alert"
@@ -665,9 +694,17 @@ export function VillageSidebarPanels({ village, territory = null, selectedTile =
                           ? 'March Support'
                           : t.missionType === 'send_resources'
                             ? 'Supply Convoy'
-                            : t.missionType === 'obelisk'
-                              ? `Obelisk (${OBELISK_DEPTHS[t.obeliskDepth]?.name ?? 'Depth'})`
-                              : 'Continent Expedition'
+                            : t.missionType === 'war_attack'
+                              ? 'Siege Attack'
+                              : t.missionType === 'spy_mission'
+                                ? 'Spy Mission'
+                                : t.missionType === 'colonize'
+                                  ? 'Colonize'
+                                  : t.missionType === 'conquer_abandoned'
+                                    ? 'Conquer Abandoned'
+                                    : t.missionType === 'obelisk'
+                                      ? `Obelisk (${OBELISK_DEPTHS[t.obeliskDepth]?.name ?? 'Depth'})`
+                                      : 'Continent Expedition'
                         : t.kind === 'prospect'
                         ? 'Prospect Survey'
                         : t.kind === 'build'
@@ -1442,10 +1479,28 @@ export function TechnologiesModal({ isOpen, unlockedTechs, inventory = {}, onClo
  * @param {() => void} props.onClose
  * @returns {import('react').JSX.Element}
  */
+const LOG_CATEGORY_BADGE = {
+  war: { label: 'WAR', cls: 'border-rose-600/60 bg-rose-950/60 text-rose-200' },
+  economy: { label: 'ECON', cls: 'border-emerald-600/60 bg-emerald-950/60 text-emerald-200' },
+  build: { label: 'BUILD', cls: 'border-sky-600/60 bg-sky-950/60 text-sky-200' },
+  survival: { label: 'SURV', cls: 'border-amber-600/60 bg-amber-950/60 text-amber-200' },
+};
+
 export function VillageLogModal({ isOpen, logs, onClose }) {
   const dialogRef = useRef(null);
   const titleId = useId();
+  const [activeCat, setActiveCat] = useState('all');
   useNativeDialogSync(dialogRef, isOpen, onClose);
+
+  const normalized = (Array.isArray(logs) ? logs : []).map((entry, idx) =>
+    normalizeLogEntry(entry, 0, idx),
+  );
+  const counts = { all: normalized.length, war: 0, economy: 0, build: 0, survival: 0 };
+  for (const item of normalized) {
+    counts[item.category] = (counts[item.category] ?? 0) + 1;
+  }
+  const visible =
+    activeCat === 'all' ? normalized : normalized.filter((item) => item.category === activeCat);
 
   return (
     <dialog
@@ -1453,13 +1508,13 @@ export function VillageLogModal({ isOpen, logs, onClose }) {
       closedby="any"
       aria-labelledby={titleId}
       onClose={onClose}
-      className="m-auto w-full max-w-xl rounded-xl border border-slate-700 bg-slate-900 p-5 text-slate-100 shadow-2xl backdrop:bg-slate-950/75"
+      className="m-auto w-full max-w-2xl rounded-xl border border-slate-700 bg-slate-900 p-5 text-slate-100 shadow-2xl backdrop:bg-slate-950/75"
     >
       {isOpen && (
         <>
           <div className="flex items-center justify-between border-b border-slate-800 pb-3">
             <h2 id={titleId} className="text-base font-bold text-slate-200">
-              Village Log ({logs.length})
+              Village Log ({normalized.length})
             </h2>
             <button
               type="button"
@@ -1470,21 +1525,54 @@ export function VillageLogModal({ isOpen, logs, onClose }) {
             </button>
           </div>
 
+          <div
+            role="tablist"
+            aria-label="Village log categories"
+            className="mt-3 flex flex-wrap gap-1.5 text-[11px]"
+          >
+            {LOG_CATEGORIES.map((cat) => (
+              <button
+                key={cat.id}
+                type="button"
+                role="tab"
+                aria-selected={activeCat === cat.id}
+                onClick={() => setActiveCat(cat.id)}
+                className={`rounded border px-2.5 py-1 transition ${
+                  activeCat === cat.id
+                    ? 'border-amber-500/80 bg-amber-500/20 font-semibold text-amber-200'
+                    : 'border-slate-700 bg-slate-950 text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {cat.label} ({counts[cat.id] ?? 0})
+              </button>
+            ))}
+          </div>
+
           <ul
             aria-label="Village activity log"
-            className="mt-4 max-h-80 space-y-1.5 overflow-y-auto pr-1 font-mono text-[11px] text-slate-300"
+            className="mt-3 max-h-80 space-y-1.5 overflow-y-auto pr-1 font-mono text-[11px] text-slate-300"
           >
-            {logs.length === 0 ? (
-              <li className="text-slate-500">No village events recorded yet.</li>
+            {visible.length === 0 ? (
+              <li className="py-4 text-center text-slate-500">
+                No events recorded in this category yet.
+              </li>
             ) : (
-              logs.map((entry, idx) => (
-                <li
-                  key={`${idx}-${entry.slice(0, 14)}`}
-                  className="rounded border border-slate-800 bg-slate-950/70 px-2.5 py-1.5"
-                >
-                  {entry}
-                </li>
-              ))
+              visible.map((entry) => {
+                const badge = LOG_CATEGORY_BADGE[entry.category] ?? LOG_CATEGORY_BADGE.economy;
+                return (
+                  <li
+                    key={entry.id}
+                    className="flex items-start gap-2 rounded border border-slate-800 bg-slate-950/70 px-2.5 py-1.5"
+                  >
+                    <span
+                      className={`mt-0.5 shrink-0 rounded border px-1 py-0.5 text-[9px] font-bold ${badge.cls}`}
+                    >
+                      {badge.label}
+                    </span>
+                    <span className="min-w-0 flex-1 break-words">{entry.text}</span>
+                  </li>
+                );
+              })
             )}
           </ul>
         </>

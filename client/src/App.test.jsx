@@ -284,11 +284,14 @@ describe('Stage 3B: Continent Full Page Toggle, Top-Right Sidebar & Team Action 
     expect(screen.getByText(/Conclusion:\s*\d{2}:\d{2}:\d{2}/)).toBeInTheDocument();
     expect(screen.getByText(/Traveling\s+\d{2}:\d{2}:\d{2}/)).toBeInTheDocument();
 
-    // Switch to Continent Map and right-click a tile -> Continent Expedition planner modal opens.
+    // Switch to Continent Map and right-click a non-home tile -> 3x3 Continent radial menu opens FIRST,
+    // then clicking its action opens the Continent Expedition planner modal.
     fireEvent.click(screen.getByRole('button', { name: 'Continent Map' }));
     const continentCanvas = screen.getByLabelText('Continent Map Canvas');
-    fireEvent.contextMenu(continentCanvas, { clientX: 336, clientY: 336 });
-    expect(screen.getByRole('heading', { name: /Continent Expedition/i })).toBeInTheDocument();
+    fireEvent.contextMenu(continentCanvas, { clientX: 100, clientY: 100 });
+    expect(screen.getByRole('menu', { name: /Continent tile actions/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('menuitem', { name: /Explore|Send Expedition/i }));
+    expect(screen.getByRole('heading', { name: /Continent Expedition|The Obelisk/i })).toBeInTheDocument();
     expect(screen.getByText(/Distance:/i)).toBeInTheDocument();
   });
 

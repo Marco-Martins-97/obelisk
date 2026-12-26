@@ -1,5 +1,6 @@
 import {
   BUILDINGS,
+  ORES,
   TERRITORY_FOREST_THRESHOLD,
   getExtractionAoeTiles,
   getTileRemainingResources,
@@ -201,9 +202,15 @@ export function resolveForestSpriteKey(biome, subTile, tileDetail = null) {
  * @param {object} subTile - Territory sub-tile object.
  * @param {object | null} [tileDetail=null] - Sparse persistent `tileDetails["x,y"]`.
  * @param {string | null} [extractorBuildingId=null] - Active AoE extractor building ID.
+ * @param {number | null} [extractorTier=null] - Active extractor building tier (T2-T3 mines see top-layer ores only).
  * @returns {string | null} Key inside `SPRITE_SHEETS.terrain.frames`, or null.
  */
-export function resolveExcavationSpriteKey(subTile, tileDetail = null, extractorBuildingId = null) {
+export function resolveExcavationSpriteKey(
+  subTile,
+  tileDetail = null,
+  extractorBuildingId = null,
+  extractorTier = null,
+) {
   if (!subTile || subTile.isWater || !subTile.buildable) {
     return null;
   }
@@ -211,8 +218,18 @@ export function resolveExcavationSpriteKey(subTile, tileDetail = null, extractor
   const rem = getTileRemainingResources(subTile, tileDetail ?? {});
 
   if (extractorBuildingId === 'mine') {
-    if (rem.totalOreMax <= 0) return null;
-    return `mine_tile_${getDepletionStage(rem.totalOreLeft, rem.totalOreMax)}`;
+    const canMineDeep = extractorTier == null || extractorTier >= 4;
+    let mineableMax = 0;
+    let mineableLeft = 0;
+    for (const [oreId, rawDensity] of Object.entries(subTile?.ores ?? {})) {
+      if (!canMineDeep && ORES[oreId]?.layer === 'deep') continue;
+      const density = Math.max(0, Math.min(1, Number(rawDensity) || 0));
+      if (density < 0.05) continue;
+      mineableMax += rem.oreMax[oreId] ?? 0;
+      mineableLeft += rem.oreLeft[oreId] ?? 0;
+    }
+    if (mineableMax <= 0) return null;
+    return `mine_tile_${getDepletionStage(mineableLeft, mineableMax)}`;
   }
   if (extractorBuildingId === 'quarry') {
     if (rem.stoneMax <= 0) return null;

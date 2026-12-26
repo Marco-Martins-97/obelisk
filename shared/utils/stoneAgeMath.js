@@ -10,6 +10,7 @@ import {
   BUILDING_SCALING_BALANCE,
   CAPITAL_PROMOTION_BALANCE,
   CRAFT_LINES_BY_TIER,
+  EXTRACTION_BALANCE,
   RATS_BALANCE,
   SEASONS_GATHER_BALANCE,
   SPEED_BALANCE,
@@ -2213,6 +2214,15 @@ export const TASK_CANCEL_WINDOW_RATIO = 0.1;
  * }} Detailed cancellation mode & remaining cancel window.
  */
 export function getTaskCancelInfo(task, nowMs = 0) {
+  if (
+    task?.resolvedArrive ||
+    task?.resolvedWork ||
+    task?.resolvedBuild ||
+    task?.resolvedUpgrade ||
+    task?.resolvedTierReset
+  ) {
+    return { allowed: false, remainingCancelVirtualMs: 0, cancelMode: null };
+  }
   const itemStartMs = task?.currentItemStartedAtMs ?? task?.startedAtMs;
   const itemEndMs = task?.nextItemCompletedAtMs ?? task?.returnsAtMs ?? task?.completedAtMs;
   if (!Number.isFinite(itemStartMs) || !Number.isFinite(itemEndMs) || itemEndMs <= itemStartMs) {
@@ -2556,10 +2566,103 @@ export function rollForestPredatorEncounter({
  *   encounter: object | null,
  * }} Aggregated team yields and optional predator outcome.
  */
+const GATHER_FOREST_RESOURCES = new Set([
+  'wood_logs',
+  'sticks',
+  'bark',
+  'resin',
+  'sapling',
+]);
+const GATHER_STONE_RESOURCES = new Set([
+  'small_stones',
+  'stone_blocks',
+  'sand',
+  'gravel',
+]);
+
+/**
+ * Caps manually gathered items against persistent `tileDetail` deposit counters
+ * (when provided) and returns `{ items, depositDeductions }`.
+ */
+function capAndTrackDepositDeductions(items, tile, tileDetail) {
+  const emptyDeductions = { forest: 0, stone: 0, clay: 0, ores: {} };
+  if (!tileDetail || typeof tileDetail !== 'object') {
+    return { items, depositDeductions: emptyDeductions };
+  }
+  const caps = EXTRACTION_BALANCE.depositCaps;
+  const hasForestDeposit = tileDetail.forestLeft !== undefined;
+  const hasStoneDeposit = tileDetail.stoneLeft !== undefined;
+  const hasClayDeposit = tileDetail.clayLeft !== undefined;
+  const hasOreDeposit = tileDetail.oreLeft && typeof tileDetail.oreLeft === 'object';
+
+  const avail = {
+    forest: hasForestDeposit
+      ? Math.max(0, tileDetail.forestLeft)
+      : Math.round((BUILDINGS.timber_camp?.baseDepositAmount ?? caps.forest) * Math.max(0, tile?.forestDensity ?? 0)),
+    stone: hasStoneDeposit
+      ? Math.max(0, tileDetail.stoneLeft)
+      : (BUILDINGS.quarry?.baseDepositAmount ?? caps.stone),
+    clay: hasClayDeposit
+      ? Math.max(0, tileDetail.clayLeft)
+      : (BUILDINGS.clay_pit?.baseDepositAmount ?? caps.clay),
+    ores: hasOreDeposit ? { ...tileDetail.oreLeft } : {},
+  };
+
+  const deductions = { forest: 0, stone: 0, clay: 0, ores: {} };
+  const capped = {};
+
+  for (const [resId, rawQty] of Object.entries(items ?? {})) {
+    const qty = Math.max(0, Math.floor(rawQty ?? 0));
+    if (qty <= 0) continue;
+
+    if (GATHER_FOREST_RESOURCES.has(resId)) {
+      const take = Math.min(qty, avail.forest);
+      if (take > 0) {
+        avail.forest -= take;
+        deductions.forest += take;
+        capped[resId] = take;
+      }
+      continue;
+    }
+    if (GATHER_STONE_RESOURCES.has(resId)) {
+      const take = Math.min(qty, avail.stone);
+      if (take > 0) {
+        avail.stone -= take;
+        deductions.stone += take;
+        capped[resId] = take;
+      }
+      continue;
+    }
+    if (resId === 'clay') {
+      const take = Math.min(qty, avail.clay);
+      if (take > 0) {
+        avail.clay -= take;
+        deductions.clay += take;
+        capped[resId] = take;
+      }
+      continue;
+    }
+    const oreId = resId.endsWith('_ore') ? resId.slice(0, -4) : resId;
+    if (hasOreDeposit && Object.prototype.hasOwnProperty.call(avail.ores, oreId)) {
+      const take = Math.min(qty, Math.max(0, avail.ores[oreId] ?? 0));
+      if (take > 0) {
+        avail.ores[oreId] = Math.max(0, (avail.ores[oreId] ?? 0) - take);
+        deductions.ores[oreId] = (deductions.ores[oreId] ?? 0) + take;
+        capped[resId] = take;
+      }
+      continue;
+    }
+    capped[resId] = qty;
+  }
+
+  return { items: capped, depositDeductions: deductions };
+}
+
 export function resolveTeamActionYield({
   units = {},
   action,
   tile,
+  tileDetail = null,
   biome = 'grassland',
   season = 'spring',
   climateYieldMult = 1,
@@ -2583,7 +2686,14 @@ export function resolveTeamActionYield({
     return sum + Math.max(0, Math.floor(units[id] ?? 0));
   }, 0);
   const totalAssignedUnits = gatherers + hunters + otherEligible;
-  const terrain = classifyTerritoryTile(tile);
+  const rawTerrain = classifyTerritoryTile(tile);
+  const forestDrained =
+    rawTerrain === 'forest' &&
+    tileDetail &&
+    tileDetail.forestLeft !== undefined &&
+    tileDetail.forestLeft <= 0;
+  const terrain = forestDrained ? 'fields' : rawTerrain;
+  const effectiveTile = forestDrained ? { ...tile, forestDensity: 0 } : tile;
   const efficiencyMult = Math.max(0.2, 1 - efficiencyPenalty);
   const bowlsPerJar = Math.max(1, Math.round(WATER_BOWLS_PER_JAR * efficiencyMult));
 
@@ -2615,7 +2725,7 @@ export function resolveTeamActionYield({
       const res = rollTileActionYield({
         unitId,
         action: rollAction,
-        tile,
+        tile: effectiveTile,
         biome,
         season,
         climateYieldMult,
@@ -2692,9 +2802,11 @@ export function resolveTeamActionYield({
           usedCarry += take * unitBulk;
         }
       }
+      const legacyDep = capAndTrackDepositDeductions(cappedItems, effectiveTile, tileDetail);
       return {
         terrain,
-        items: cappedItems,
+        items: legacyDep.items,
+        depositDeductions: legacyDep.depositDeductions,
         waterBowls,
         rollsExecuted,
         emptyRolls,
@@ -2727,7 +2839,7 @@ export function resolveTeamActionYield({
       const res = rollTileActionYield({
         unitId,
         action: rollAction,
-        tile,
+        tile: effectiveTile,
         biome,
         season,
         climateYieldMult,
@@ -2787,9 +2899,11 @@ export function resolveTeamActionYield({
       fitLootIntoBag(encounter.bonusLoot);
     }
 
+    const dep = capAndTrackDepositDeductions(cappedItems, effectiveTile, tileDetail);
     return {
       terrain,
-      items: cappedItems,
+      items: dep.items,
+      depositDeductions: dep.depositDeductions,
       waterBowls,
       rollsExecuted,
       emptyRolls,
@@ -2820,9 +2934,11 @@ export function resolveTeamActionYield({
     hunter: actingUnitId === 'hunter' ? hunters : 0,
   });
 
+  const singleDep = capAndTrackDepositDeductions(items, effectiveTile, tileDetail);
   return {
     terrain,
-    items,
+    items: singleDep.items,
+    depositDeductions: singleDep.depositDeductions,
     waterBowls,
     rollsExecuted,
     emptyRolls,

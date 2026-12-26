@@ -290,6 +290,7 @@ export default function TerritoryCanvas({
               subTile,
               tileDetail,
               activeAoe?.buildingId ?? null,
+              activeAoe?.tier ?? null,
             );
             if (excavationKey) {
               drawAtlasSprite(ctx, 'terrain', excavationKey, dx, dy, w, h);

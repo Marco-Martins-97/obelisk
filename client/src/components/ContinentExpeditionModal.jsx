@@ -13,6 +13,7 @@ import {
   calculateSpyMissionPlan,
   calculateSupportPlan,
   calculateWarAttackPlan,
+  isSpyOnlySquad,
 } from '@obelisk/shared';
 import CostInline from './CostInline.jsx';
 import QuantitySelector from './QuantitySelector.jsx';
@@ -83,6 +84,8 @@ export default function ContinentExpeditionModal({
   onClearPreselectedCargo = null,
   onTestCreateSettlement = null,
   onSetDiplomacy = null,
+  initialMission = null,
+  initialFocusUnitId = null,
   onClose,
 }) {
   const dialogRef = useRef(null);
@@ -90,12 +93,27 @@ export default function ContinentExpeditionModal({
   const titleId = useId();
   const [unitSelection, setUnitSelection] = useState(INITIAL_SELECTION);
   const [activeUnitId, setActiveUnitId] = useState('scout');
-  const [missionType, setMissionType] = useState('explore');
+  const [missionType, setMissionType] = useState(initialMission ?? 'explore');
   const [depthId, setDepthId] = useState('outer_ring');
   const [cargoSelection, setCargoSelection] = useState({});
   const [appliedCargoNonce, setAppliedCargoNonce] = useState(null);
   const [targetBuildingInstanceId, setTargetBuildingInstanceId] = useState('');
   const [useKnightConquest, setUseKnightConquest] = useState(true);
+  const [lastTargetKey, setLastTargetKey] = useState(null);
+
+  const curTargetKey = targetTile
+    ? `${targetTile.x},${targetTile.y}|${initialMission ?? ''}|${initialFocusUnitId ?? ''}`
+    : null;
+  if (curTargetKey !== lastTargetKey) {
+    setLastTargetKey(curTargetKey);
+    if (curTargetKey) {
+      setUnitSelection({ ...INITIAL_SELECTION });
+      setCargoSelection({});
+      setTargetBuildingInstanceId('');
+      setMissionType(initialMission ?? 'explore');
+      setActiveUnitId(initialFocusUnitId || 'scout');
+    }
+  }
 
   if (preselectedCargo && preselectedCargo.nonce !== appliedCargoNonce) {
     setAppliedCargoNonce(preselectedCargo.nonce);
@@ -177,7 +195,11 @@ export default function ContinentExpeditionModal({
       activeMission = 'support';
     }
   } else if (isForeignVillage) {
-    if (activeMission !== 'war_attack' && activeMission !== 'spy_mission' && activeMission !== 'explore') {
+    if (activeMission !== 'war_attack' && activeMission !== 'send_resources') {
+      activeMission = 'war_attack';
+    }
+  } else if (isAbandonedTarget) {
+    if (activeMission !== 'war_attack' && activeMission !== 'explore') {
       activeMission = 'war_attack';
     }
   } else {
@@ -185,20 +207,22 @@ export default function ContinentExpeditionModal({
       activeMission === 'obelisk' ||
       activeMission === 'support' ||
       activeMission === 'send_resources' ||
-      activeMission === 'war_attack'
+      activeMission === 'war_attack' ||
+      activeMission === 'spy_mission' ||
+      activeMission === 'conquer_abandoned'
     ) {
-      activeMission = 'explore';
-    }
-    if (activeMission === 'spy_mission' && !isAbandonedTarget) {
-      activeMission = 'explore';
-    }
-    if (activeMission === 'conquer_abandoned' && !isAbandonedTarget) {
       activeMission = 'explore';
     }
     if (activeMission === 'colonize' && !canColonizeTile) {
       activeMission = 'explore';
     }
   }
+
+  const isSpyOnly = activeMission === 'war_attack' && isSpyOnlySquad(unitSelection);
+  const hasAttachedSpies = activeMission === 'war_attack' && !isSpyOnly && (unitSelection.spy ?? 0) > 0;
+  const hasEnoughFreeUnits = Object.entries(unitSelection).every(
+    ([uId, qty]) => qty <= (freeUnits[uId] ?? 0),
+  );
 
   const unitMythicSteels = state.unitMythicSteels ?? {};
   const availableCargoEntries = Object.entries(state.inventory ?? {})
@@ -286,7 +310,7 @@ export default function ContinentExpeditionModal({
         travelSpeedMult,
       });
       plan = missionCheck.plan;
-    } else if (activeMission === 'spy_mission') {
+    } else if (activeMission === 'war_attack' && isSpyOnly) {
       missionCheck = calculateSpyMissionPlan({
         from: spawnTile,
         to: targetTile,
@@ -328,11 +352,12 @@ export default function ContinentExpeditionModal({
     }
   }
 
-  const requiresOutpost = activeMission !== 'spy_mission' && activeMission !== 'war_attack';
+  const requiresOutpost = activeMission !== 'war_attack';
   const canSend =
     Boolean(plan) &&
+    hasEnoughFreeUnits &&
     (!requiresOutpost || hasOutpost) &&
-    !(activeMission === 'war_attack' && isAllyBlocked) &&
+    !(activeMission === 'war_attack' && !isSpyOnly && isAllyBlocked) &&
     !state.isAbandoned &&
     storedFood >= plan.foodNeeded &&
     (state.water ?? 0) >= plan.waterNeeded &&
@@ -496,7 +521,7 @@ export default function ContinentExpeditionModal({
         )}
 
         <div className="flex flex-wrap gap-1.5 text-[11px]">
-          {!targetTile.isObelisk && !isOtherOwnedTarget && (
+          {!targetTile.isObelisk && !isOtherOwnedTarget && !isForeignVillage && (
             <button
               type="button"
               onClick={() => setMissionType('explore')}
@@ -559,46 +584,33 @@ export default function ContinentExpeditionModal({
                     : 'border-slate-700 bg-slate-950 text-slate-400 hover:text-slate-200'
                 }`}
               >
-                Attack / Siege
+                Attack / Spy / Siege
               </button>
               <button
                 type="button"
-                onClick={() => setMissionType('spy_mission')}
+                onClick={() => setMissionType('send_resources')}
                 className={`rounded border px-2.5 py-1 font-semibold ${
-                  activeMission === 'spy_mission'
-                    ? 'border-cyan-500 bg-cyan-500/20 text-cyan-200'
+                  activeMission === 'send_resources'
+                    ? 'border-emerald-500 bg-emerald-500/20 text-emerald-200'
                     : 'border-slate-700 bg-slate-950 text-slate-400 hover:text-slate-200'
                 }`}
               >
-                Spy
+                Send Resources
               </button>
             </>
           )}
           {isAbandonedTarget && (
-            <>
-              <button
-                type="button"
-                onClick={() => setMissionType('conquer_abandoned')}
-                className={`rounded border px-2.5 py-1 font-semibold ${
-                  activeMission === 'conquer_abandoned'
-                    ? 'border-amber-500 bg-amber-500/20 text-amber-200'
-                    : 'border-slate-700 bg-slate-950 text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                Conquer Abandoned
-              </button>
-              <button
-                type="button"
-                onClick={() => setMissionType('spy_mission')}
-                className={`rounded border px-2.5 py-1 font-semibold ${
-                  activeMission === 'spy_mission'
-                    ? 'border-cyan-500 bg-cyan-500/20 text-cyan-200'
-                    : 'border-slate-700 bg-slate-950 text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                Spy
-              </button>
-            </>
+            <button
+              type="button"
+              onClick={() => setMissionType('war_attack')}
+              className={`rounded border px-2.5 py-1 font-semibold ${
+                activeMission === 'war_attack'
+                  ? 'border-rose-500 bg-rose-500/20 text-rose-200'
+                  : 'border-slate-700 bg-slate-950 text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              Attack / Conquer (Loyalty)
+            </button>
           )}
         </div>
 
@@ -699,11 +711,21 @@ export default function ContinentExpeditionModal({
                   disabled={(plan?.carryCapacity ?? 0) <= 0 || availableCargoEntries.length === 0}
                   onClick={() => {
                     let remainingBulk = plan?.carryCapacity ?? 0;
+                    // Reserve enough food value so packing food cargo never empties march rations.
+                    let remainingFoodReserve = Math.max(0, plan?.foodNeeded ?? 0);
+                    const totalFoodNow = Math.max(0, storedFood ?? 0);
+                    let foodAllowance = Math.max(0, totalFoodNow - remainingFoodReserve);
                     const nextCargo = {};
                     for (const [resId, maxQty] of availableCargoEntries) {
                       if (remainingBulk <= 0) break;
-                      const unitBulk = RESOURCES[resId]?.sizeClass ?? 1;
-                      const fitQty = Math.min(maxQty, Math.floor(remainingBulk / unitBulk));
+                      const resDef = RESOURCES[resId];
+                      const unitBulk = resDef?.sizeClass ?? 1;
+                      let fitQty = Math.min(maxQty, Math.floor(remainingBulk / unitBulk));
+                      if (resDef?.category === 'food') {
+                        const unitFoodVal = Math.max(0.001, resDef.foodValue ?? 1);
+                        fitQty = Math.min(fitQty, Math.floor(foodAllowance / unitFoodVal));
+                        foodAllowance -= fitQty * unitFoodVal;
+                      }
                       if (fitQty > 0) {
                         nextCargo[resId] = fitQty;
                         remainingBulk -= fitQty * unitBulk;
@@ -767,43 +789,56 @@ export default function ContinentExpeditionModal({
 
         {activeMission === 'war_attack' && (
           <div className="space-y-2 rounded border border-rose-800/60 bg-rose-950/20 p-2 text-[11px]">
-            <div>
-              <label
-                htmlFor="siege-target-building"
-                className="mb-1 block font-semibold text-amber-200"
-              >
-                Catapult / Trebuchet Target (Option T-B)
-              </label>
-              <select
-                id="siege-target-building"
-                aria-label="Catapult target building"
-                disabled={!canPickTargetBuilding}
-                value={canPickTargetBuilding ? targetBuildingInstanceId : ''}
-                onChange={(e) => setTargetBuildingInstanceId(e.target.value)}
-                className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-slate-100 disabled:opacity-60"
-              >
-                <option value="">
-                  {canPickTargetBuilding
-                    ? 'Random Active Building'
-                    : 'Random Active Building (needs ≥75% Spy Report)'}
-                </option>
-                {canPickTargetBuilding &&
-                  spyIntelForTile.buildings.map((b) => (
-                    <option key={b.instanceId} value={b.instanceId}>
-                      {b.name} ({b.x},{b.y}) · T{b.tier} · {b.condition}% · Prot {b.protectionPct}%
+            {isSpyOnly ? (
+              <div className="rounded border border-cyan-600/70 bg-cyan-950/40 px-2 py-1.5 text-cyan-100">
+                <strong>Spy-only squad</strong> — resolves covertly as a <strong>Spy Mission</strong> &amp; <strong>Spy Report</strong> (no war alert triggered).
+              </div>
+            ) : (
+              <>
+                {hasAttachedSpies && (
+                  <div className="rounded border border-cyan-700/60 bg-cyan-950/30 px-2 py-1 text-[10px] text-cyan-100">
+                    Spies attached ({unitSelection.spy}) — surviving Spies will include tiered intel in the Battle Report.
+                  </div>
+                )}
+                <div>
+                  <label
+                    htmlFor="siege-target-building"
+                    className="mb-1 block font-semibold text-amber-200"
+                  >
+                    Catapult / Trebuchet Target (Option T-B)
+                  </label>
+                  <select
+                    id="siege-target-building"
+                    aria-label="Catapult target building"
+                    disabled={!canPickTargetBuilding}
+                    value={canPickTargetBuilding ? targetBuildingInstanceId : ''}
+                    onChange={(e) => setTargetBuildingInstanceId(e.target.value)}
+                    className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-slate-100 disabled:opacity-60"
+                  >
+                    <option value="">
+                      {canPickTargetBuilding
+                        ? 'Random Active Building'
+                        : 'Random Active Building (needs ≥75% Spy Report)'}
                     </option>
-                  ))}
-              </select>
-            </div>
-            <label className="flex items-center gap-2 text-purple-200">
-              <input
-                type="checkbox"
-                checked={useKnightConquest}
-                onChange={(e) => setUseKnightConquest(e.target.checked)}
-                className="accent-purple-400"
-              />
-              <span>Use surviving Knight to lower Loyalty (20–35/wave)</span>
-            </label>
+                    {canPickTargetBuilding &&
+                      spyIntelForTile.buildings.map((b) => (
+                        <option key={b.instanceId} value={b.instanceId}>
+                          {b.name} ({b.x},{b.y}) · T{b.tier} · {b.condition}% · Prot {b.protectionPct}%
+                        </option>
+                      ))}
+                  </select>
+                </div>
+                <label className="flex items-center gap-2 text-purple-200">
+                  <input
+                    type="checkbox"
+                    checked={useKnightConquest}
+                    onChange={(e) => setUseKnightConquest(e.target.checked)}
+                    className="accent-purple-400"
+                  />
+                  <span>Use surviving Knight to lower Loyalty (20–35/wave · conquers at 0)</span>
+                </label>
+              </>
+            )}
             {spyIntelForTile && spyIntelForTile.intelTier >= 1 && (
               <div className="rounded border border-cyan-800/50 bg-slate-950/80 p-1.5 font-mono text-[10px] text-cyan-100">
                 Last Spy Intel (Tier {spyIntelForTile.intelTier}): Wall T
@@ -873,6 +908,9 @@ export default function ContinentExpeditionModal({
                 Squad Attack: <strong className={missionCheck.combatAttack >= missionCheck.banditPower ? 'text-emerald-300' : 'text-rose-400'}>{missionCheck.combatAttack}</strong> vs Bandits <strong>{missionCheck.banditPower}</strong>
               </div>
             )}
+            {!hasEnoughFreeUnits && (
+              <div className="text-rose-400">Selected squad exceeds currently available free units.</div>
+            )}
             {missionCheck && !missionCheck.allowed && missionCheck.reason && (
               <div className="text-rose-400">{missionCheck.reason}</div>
             )}
@@ -888,20 +926,24 @@ export default function ContinentExpeditionModal({
           type="button"
           disabled={!canSend}
           onClick={() => {
+            const resolvedMission = activeMission === 'war_attack' && isSpyOnly ? 'spy_mission' : activeMission;
             village.dispatchContinentExpedition({
               toX: targetTile.x,
               toY: targetTile.y,
               units: unitSelection,
-              missionType: activeMission,
+              missionType: resolvedMission,
               abandonedMainTier,
               depthId,
               cargoResources: cargoSelection,
               targetBuildingInstanceId:
-                activeMission === 'war_attack' && canPickTargetBuilding
+                resolvedMission === 'war_attack' && canPickTargetBuilding
                   ? targetBuildingInstanceId || null
                   : null,
-              useKnightConquest: activeMission === 'war_attack' ? useKnightConquest : true,
+              useKnightConquest: resolvedMission === 'war_attack' ? useKnightConquest : true,
             });
+            setUnitSelection({ ...INITIAL_SELECTION });
+            setCargoSelection({});
+            setTargetBuildingInstanceId('');
             onClose();
           }}
           className="w-full rounded bg-cyan-500 px-3 py-2 font-semibold text-slate-950 hover:bg-cyan-400 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500"
@@ -916,7 +958,7 @@ export default function ContinentExpeditionModal({
                   ? 'Send Colonization Expedition'
                   : activeMission === 'conquer_abandoned'
                     ? 'Send Conquest Assault'
-                    : activeMission === 'spy_mission'
+                    : isSpyOnly
                       ? 'Send Spy Mission'
                       : activeMission === 'war_attack'
                         ? 'Send Siege Attack'

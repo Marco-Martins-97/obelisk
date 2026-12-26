@@ -27,6 +27,24 @@ import {
 import { calculateBuildingStorageShare } from './stoneAgeMath.js';
 
 /**
+ * Returns `true` when the squad contains at least 1 Spy and zero other unit types.
+ * Pure-Spy squads resolve covertly as Spy Missions (no war alert, Spy Report).
+ *
+ * @param {Record<string, number>} [units={}]
+ * @returns {boolean}
+ */
+export function isSpyOnlySquad(units = {}) {
+  let hasSpy = false;
+  for (const [uId, rawQty] of Object.entries(units ?? {})) {
+    const qty = Math.max(0, Math.floor(Number(rawQty) || 0));
+    if (qty <= 0) continue;
+    if (uId === 'spy') hasSpy = true;
+    else return false;
+  }
+  return hasSpy;
+}
+
+/**
  * Lazily regenerates Territory Loyalty back toward `WAR_BALANCE.loyaltyMax` (100).
  *
  * @param {{ loyalty?: number, deltaVirtualMs?: number }} params
@@ -303,6 +321,7 @@ export function calculateWarAttackPlan({
   travelSpeedMult = 1,
 } = {}) {
   let totalUnits = 0;
+  let spyCount = 0;
   let combatAttack = 0;
   let ramSiegePower = 0;
   let buildingSiegePower = 0;
@@ -311,10 +330,15 @@ export function calculateWarAttackPlan({
 
   for (const [uId, rawQty] of Object.entries(units ?? {})) {
     const qty = Math.max(0, Math.floor(Number(rawQty) || 0));
-    if (qty <= 0 || uId === 'spy') continue;
+    if (qty <= 0) continue;
     const def = UNITS[uId];
     if (!def) continue;
     totalUnits += qty;
+    if (uId === 'spy') {
+      spyCount += qty;
+      slowestSpeed = Math.min(slowestSpeed, def.speedKmPerHour ?? 8);
+      continue;
+    }
     const stats = getUnitCombatStats(
       uId,
       unitTiers?.[uId] ?? def.tier ?? 1,
@@ -328,7 +352,7 @@ export function calculateWarAttackPlan({
     slowestSpeed = Math.min(slowestSpeed, def.speedKmPerHour ?? 4);
   }
 
-  if (totalUnits <= 0) {
+  if (totalUnits <= 0 || spyCount >= totalUnits) {
     return { allowed: false, reason: 'Assign at least 1 combat or siege unit.', plan: null };
   }
 
@@ -360,6 +384,7 @@ export function calculateWarAttackPlan({
       buildingSiegePower: Math.round(buildingSiegePower),
       carryCapacity: Math.round(carryCapacity),
       totalUnits,
+      spyCount,
     },
   };
 }
@@ -384,8 +409,10 @@ export function resolveWarBattle({
   useKnightConquest = true,
   defenderState = {},
   rng = () => 0.5,
+  nowMs = 0,
 } = {}) {
   const cleanAtk = {};
+  const attackingSpies = Math.max(0, Math.floor(Number(attackerUnits?.spy) || 0));
   let atkPower = 0;
   let totalRamPower = 0;
 
@@ -393,6 +420,7 @@ export function resolveWarBattle({
     const qty = Math.max(0, Math.floor(Number(rawQty) || 0));
     if (qty <= 0 || !UNITS[uId]) continue;
     cleanAtk[uId] = qty;
+    if (uId === 'spy') continue; // Spies resolve separately via recon duel, not melee clash.
     const stats = getUnitCombatStats(
       uId,
       attackerUnitTiers?.[uId] ?? UNITS[uId].tier ?? 1,
@@ -403,13 +431,14 @@ export function resolveWarBattle({
     totalRamPower += qty * (UNITS[uId].siegeWallPower ?? 0);
   }
 
-  // Defender base garrison + stationed Support armies.
+  // Defender base garrison + stationed Support armies (excluding Spies from melee clash).
   let rawDefPower = WAR_BALANCE.baseVillageDefense;
   const defHomeUnits = {};
   for (const [uId, rawQty] of Object.entries(defenderState.units ?? {})) {
     const qty = Math.max(0, Math.floor(Number(rawQty) || 0));
     if (qty <= 0 || !UNITS[uId]) continue;
     defHomeUnits[uId] = qty;
+    if (uId === 'spy') continue;
     const stats = getUnitCombatStats(
       uId,
       defenderState.unitTiers?.[uId] ?? UNITS[uId].tier ?? 1,
@@ -422,10 +451,13 @@ export function resolveWarBattle({
   const supportEntries = Array.isArray(defenderState.stationedSupport)
     ? defenderState.stationedSupport
     : [];
+  const supportSent = {};
   for (const entry of supportEntries) {
     for (const [uId, rawQty] of Object.entries(entry.units ?? {})) {
       const qty = Math.max(0, Math.floor(Number(rawQty) || 0));
       if (qty <= 0 || !UNITS[uId]) continue;
+      supportSent[uId] = (supportSent[uId] ?? 0) + qty;
+      if (uId === 'spy') continue;
       const stats = getUnitCombatStats(
         uId,
         entry.unitTiers?.[uId] ?? UNITS[uId].tier ?? 1,
@@ -463,6 +495,7 @@ export function resolveWarBattle({
   const supportLostById = {};
 
   for (const [uId, qty] of Object.entries(cleanAtk)) {
+    if (uId === 'spy') continue;
     const lost = attackerWon ? Math.min(qty, Math.round(qty * winnerLossFrac)) : qty;
     if (lost > 0) attackerLost[uId] = lost;
     const rem = qty - lost;
@@ -470,6 +503,7 @@ export function resolveWarBattle({
   }
 
   for (const [uId, qty] of Object.entries(defHomeUnits)) {
+    if (uId === 'spy') continue;
     const lost = attackerWon ? qty : Math.min(qty, Math.round(qty * winnerLossFrac));
     if (lost > 0) defenderHomeLost[uId] = lost;
     const rem = qty - lost;
@@ -481,7 +515,7 @@ export function resolveWarBattle({
     const lostMap = {};
     for (const [uId, rawQty] of Object.entries(entry.units ?? {})) {
       const qty = Math.max(0, Math.floor(Number(rawQty) || 0));
-      if (qty <= 0) continue;
+      if (qty <= 0 || uId === 'spy') continue;
       const lost = attackerWon ? qty : Math.min(qty, Math.round(qty * winnerLossFrac));
       if (lost > 0) lostMap[uId] = lost;
     }
@@ -536,6 +570,8 @@ export function resolveWarBattle({
       instanceId: targetBuilding.instanceId,
       buildingId: targetBuilding.buildingId,
       name: BUILDINGS[targetBuilding.buildingId]?.name ?? targetBuilding.buildingId,
+      tier: targetBuilding.tier ?? 1,
+      level: targetBuilding.level ?? 1,
       conditionBefore: before,
       conditionAfter: after,
       protectionPct,
@@ -544,13 +580,13 @@ export function resolveWarBattle({
 
   // Phase 3C: Option S1 Split-Storage Looting (surviving attackers haul up to carryCapacity).
   const lootStolen = {};
+  const postLootInventory = { ...(defenderState.inventory ?? {}) };
   if (attackerWon) {
     let remainingCarry = 0;
     for (const [uId, qty] of Object.entries(attackerSurvivors)) {
       remainingCarry += qty * getUnitCarryCapacity(uId, attackerUnlockedTechs);
     }
 
-    const defInv = { ...(defenderState.inventory ?? {}) };
     const takeFromPool = (pool) => {
       const entries = Object.entries(pool ?? {})
         .filter(([id, q]) => q > 0 && RESOURCES[id])
@@ -558,11 +594,12 @@ export function resolveWarBattle({
       for (const [resId, poolQty] of entries) {
         if (remainingCarry <= 0) break;
         const unitBulk = Math.max(1, RESOURCES[resId]?.sizeClass ?? 1);
-        const avail = Math.min(poolQty, defInv[resId] ?? 0);
+        const avail = Math.min(poolQty, postLootInventory[resId] ?? 0);
         const fit = Math.min(avail, Math.floor(remainingCarry / unitBulk));
         if (fit > 0) {
           lootStolen[resId] = (lootStolen[resId] ?? 0) + fit;
-          defInv[resId] = Math.max(0, (defInv[resId] ?? 0) - fit);
+          postLootInventory[resId] = Math.max(0, (postLootInventory[resId] ?? 0) - fit);
+          if (postLootInventory[resId] <= 0) delete postLootInventory[resId];
           remainingCarry -= fit * unitBulk;
         }
       }
@@ -577,13 +614,13 @@ export function resolveWarBattle({
     ) {
       const share = calculateBuildingStorageShare({
         buildingInstanceId: targetBuilding.instanceId,
-        inventory: defInv,
+        inventory: postLootInventory,
         buildings: defenderState.buildings ?? [],
       });
       takeFromPool(share.items);
     }
     if (remainingCarry > 0) {
-      takeFromPool(defInv);
+      takeFromPool(postLootInventory);
     }
   }
 
@@ -610,8 +647,108 @@ export function resolveWarBattle({
     }
   }
 
+  // Phase 3E: Embedded Spy Recon (when Spies accompany a combat/siege attack).
+  // Spies report exact post-battle REMAINING village state (survivors, looted resources, damaged wall/buildings, loyalty).
+  let spyOutcome = null;
+  if (attackingSpies > 0) {
+    const postBattleBuildings = (defenderState.buildings ?? []).map((b) =>
+      buildingDamage && b.instanceId === buildingDamage.instanceId
+        ? { ...b, condition: buildingDamage.conditionAfter }
+        : b,
+    );
+    const postBattleSupport = supportEntries
+      .map((entry) => {
+        const lostMap = supportLostById[entry.id];
+        if (!lostMap) return entry;
+        const nextSupUnits = { ...(entry.units ?? {}) };
+        for (const [uId, lost] of Object.entries(lostMap)) {
+          if (lost > 0) nextSupUnits[uId] = Math.max(0, (nextSupUnits[uId] ?? 0) - lost);
+          if (nextSupUnits[uId] <= 0) delete nextSupUnits[uId];
+        }
+        return { ...entry, units: nextSupUnits };
+      })
+      .filter((entry) => Object.values(entry.units ?? {}).some((q) => q > 0));
+
+    const spyRes = resolveSpyMission({
+      attackingSpies,
+      defenderState: {
+        ...defenderState,
+        units: defenderHomeSurvivors,
+        stationedSupport: postBattleSupport,
+        inventory: postLootInventory,
+        buildings: postBattleBuildings,
+        wall: wall ? { ...wall, condition: wallConditionAfter } : wall,
+        loyalty: loyaltyAfter,
+      },
+      nowMs,
+    });
+    if (spyRes.attackerLost > 0) attackerLost.spy = spyRes.attackerLost;
+    if (spyRes.survivingSpies > 0) attackerSurvivors.spy = spyRes.survivingSpies;
+    else delete attackerSurvivors.spy;
+
+    if (spyRes.homeSpyLost > 0) {
+      defenderHomeLost.spy = spyRes.homeSpyLost;
+      const remDefSpy = Math.max(0, (defenderHomeSurvivors.spy ?? 0) - spyRes.homeSpyLost);
+      if (remDefSpy > 0) defenderHomeSurvivors.spy = remDefSpy;
+      else delete defenderHomeSurvivors.spy;
+    }
+    for (const [entryId, lostMap] of Object.entries(spyRes.supportLostById ?? {})) {
+      if ((lostMap.spy ?? 0) > 0) {
+        supportLostById[entryId] = {
+          ...(supportLostById[entryId] ?? {}),
+          spy: (supportLostById[entryId]?.spy ?? 0) + lostMap.spy,
+        };
+      }
+    }
+    spyOutcome = {
+      success: spyRes.success,
+      intelTier: spyRes.intelTier,
+      survivalRatio: spyRes.survivalRatio,
+      attackingSpies: spyRes.attackingSpies,
+      survivingSpies: spyRes.survivingSpies,
+      attackerLost: spyRes.attackerLost,
+      defenderLost: spyRes.defenderLost,
+      intel: spyRes.intel,
+    };
+  }
+
+  // Aggregate Tribal Wars unit totals (home garrison + stationed support) & post-battle building snapshot.
+  const defenderHomeSent = { ...defHomeUnits };
+  const supportLostTotal = {};
+  for (const lostMap of Object.values(supportLostById)) {
+    for (const [uId, q] of Object.entries(lostMap ?? {})) {
+      if (q > 0) supportLostTotal[uId] = (supportLostTotal[uId] ?? 0) + q;
+    }
+  }
+  const defenderSent = { ...defenderHomeSent };
+  for (const [uId, q] of Object.entries(supportSent)) {
+    if (q > 0) defenderSent[uId] = (defenderSent[uId] ?? 0) + q;
+  }
+  const defenderLost = { ...defenderHomeLost };
+  for (const [uId, q] of Object.entries(supportLostTotal)) {
+    if (q > 0) defenderLost[uId] = (defenderLost[uId] ?? 0) + q;
+  }
+  const defenderSurvivors = { ...defenderHomeSurvivors };
+  for (const [uId, sentQty] of Object.entries(supportSent)) {
+    const rem = Math.max(0, sentQty - (supportLostTotal[uId] ?? 0));
+    if (rem > 0) defenderSurvivors[uId] = (defenderSurvivors[uId] ?? 0) + rem;
+  }
+  const attackerWipedOut = !attackerWon && Object.keys(attackerSurvivors).length === 0;
+  const defenderBuildingsSnapshot = activeBuildings.map((b) => ({
+    instanceId: b.instanceId,
+    buildingId: b.buildingId,
+    name: BUILDINGS[b.buildingId]?.name ?? b.buildingId,
+    tier: b.tier ?? 1,
+    level: b.level ?? 1,
+    condition:
+      buildingDamage && b.instanceId === buildingDamage.instanceId
+        ? buildingDamage.conditionAfter
+        : Math.round((b.condition ?? 100) * 10) / 10,
+  }));
+
   return {
     attackerWon,
+    attackerWipedOut,
     attackerPower: Math.round(atkPower),
     defenderPower: Math.round(finalDefPower),
     defenderBasePower: Math.round(rawDefPower),
@@ -620,9 +757,16 @@ export function resolveWarBattle({
     attackerSent: cleanAtk,
     attackerLost,
     attackerSurvivors,
+    defenderHomeSent,
     defenderHomeLost,
     defenderHomeSurvivors,
+    supportSent,
+    supportLostTotal,
     supportLostById,
+    defenderSent,
+    defenderLost,
+    defenderSurvivors,
+    defenderBuildingsSnapshot,
     wallConditionBefore,
     wallConditionAfter,
     buildingDamage,
@@ -632,5 +776,53 @@ export function resolveWarBattle({
     loyaltyDropped,
     conquered,
     knightConsumed,
+    spyOutcome,
+  };
+}
+
+/**
+ * Applies Tribal Wars fog-of-war visibility rules to an attacker's Battle Report:
+ * - Total wipeout with no surviving Spies hides all defender units, wall, buildings, power, and loot.
+ * - Victory without Spies shows defender units (and siege/loot results) but hides full building levels.
+ * - Only a Tier 3 (`>=75%` survival) Spy outcome includes `defenderBuildingsSnapshot`.
+ *
+ * @param {object} report - Full battle report object from `resolveWarBattle`.
+ * @returns {object} Fog-filtered attacker Battle Report.
+ */
+export function buildAttackerBattleReport(report) {
+  if (!report) return report;
+  const spySuccess = Boolean(report.spyOutcome?.success);
+  const spyTier = report.spyOutcome?.intelTier ?? 0;
+
+  if (report.attackerWipedOut && !spySuccess) {
+    return {
+      ...report,
+      intelHidden: true,
+      defenderPower: null,
+      initialWallBonus: null,
+      effectiveWallBonus: null,
+      wallConditionBefore: null,
+      wallConditionAfter: null,
+      defenderHomeSent: null,
+      defenderHomeLost: null,
+      defenderHomeSurvivors: null,
+      supportSent: null,
+      supportLostTotal: null,
+      defenderSent: null,
+      defenderLost: null,
+      defenderSurvivors: null,
+      defenderBuildingsSnapshot: null,
+      buildingDamage: null,
+      lootStolen: {},
+      loyaltyBefore: null,
+      loyaltyAfter: null,
+      loyaltyDropped: 0,
+    };
+  }
+
+  return {
+    ...report,
+    intelHidden: false,
+    defenderBuildingsSnapshot: spyTier >= 3 ? (report.defenderBuildingsSnapshot ?? null) : null,
   };
 }

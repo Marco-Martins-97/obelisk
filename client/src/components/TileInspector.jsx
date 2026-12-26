@@ -97,7 +97,12 @@ export default function TileInspector({
             {hoveredSubTile.isWater
               ? `Water: ${hoveredSubTile.waterType}`
               : hoveredSubTile.forestDensity >= 0.52
-                ? 'Forest canopy'
+                ? getTileRemainingResources(
+                    hoveredSubTile,
+                    tileDetails?.[`${hoveredSubTile.x},${hoveredSubTile.y}`],
+                  ).woodLeft > 0
+                  ? 'Forest canopy'
+                  : 'Cleared forest (depleted)'
                 : 'Open terrain'}
           </div>
           {viewMode === 'dev' && (() => {

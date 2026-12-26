@@ -5,24 +5,21 @@ import {
   BUILDINGS,
   DEFAULT_CONTINENT_SIZE,
   DEFAULT_TERRITORY_SIZE,
-  RESOURCES,
+  MAX_VILLAGE_LOGS,
   ROCK_TYPES,
   SAVE_STORAGE_VERSION,
   STARTER_UNLOCKED_TECHS,
   buildProspectionReport,
-  createPrng,
   generateContinent,
   generateTerritory,
   getAmbientTemperatureCelsius,
   getWorldTileContext,
-  hashCoords,
   pickStarterSpawnTile,
-  resolveSpyMission,
-  resolveWarBattle,
 } from '@obelisk/shared';
 import BuildingModal from './components/BuildingModal.jsx';
 import ContinentCanvas from './components/ContinentCanvas.jsx';
 import ContinentExpeditionModal from './components/ContinentExpeditionModal.jsx';
+import ContinentTileActionMenu from './components/ContinentTileActionMenu.jsx';
 import MapControls from './components/MapControls.jsx';
 import ReportsModal from './components/ReportsModal.jsx';
 import TechAchievementToasts from './components/TechAchievementToasts.jsx';
@@ -49,6 +46,13 @@ import {
   saveUserProfile,
   wipeSeedStorage,
 } from './utils/continentVillages.js';
+import { clearContinentTransit } from './utils/continentTransit.js';
+import {
+  checkExistingCapitalInStorage,
+  clearTransferCache,
+  createSettlementTransferCallbacks,
+  loadAbandonedTiers,
+} from './utils/settlementTransfers.js';
 
 /** Loads the persisted active username from `localStorage` (`'User'` default). */
 function loadActiveUsername() {
@@ -83,28 +87,6 @@ const DEFAULT_SANDBOX_CONFIG = {
 const SANDBOX_CONFIG_STORAGE_KEY = `obelisk_sandbox_config_${SAVE_STORAGE_VERSION}`;
 
 /**
- * Patches an existing territory snapshot in `localStorage` atomically and returns whether it succeeded.
- *
- * @param {string} targetKey - LocalStorage key for the target territory.
- * @param {(prev: object) => object | null} updater - Pure snapshot transform callback.
- * @returns {boolean} True when patched successfully.
- */
-function patchTerritoryStorage(targetKey, updater) {
-  if (!targetKey) return false;
-  try {
-    const raw = window.localStorage.getItem(targetKey);
-    if (!raw) return false;
-    const parsed = JSON.parse(raw);
-    const next = updater(parsed);
-    if (!next) return false;
-    window.localStorage.setItem(targetKey, JSON.stringify(next));
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/**
  * Loads saved Sandbox generator/layer preferences from `localStorage`.
  *
  * @returns {object} Sandbox configuration defaults merged with saved entries.
@@ -117,351 +99,6 @@ function loadSandboxConfig() {
   } catch {
     return DEFAULT_SANDBOX_CONFIG;
   }
-}
-
-/** Reads whether any owned territory (other than `activeCoords`) is already a promoted Capital. */
-function checkExistingCapitalInStorage(ownedTerritories, activeCoords, getStorageKey) {
-  for (const t of ownedTerritories ?? []) {
-    if (t.x === activeCoords.x && t.y === activeCoords.y) continue;
-    try {
-      const raw = window.localStorage.getItem(getStorageKey(t.x, t.y));
-      if (!raw) continue;
-      const parsed = JSON.parse(raw);
-      if (parsed?.isCapital) return true;
-    } catch {
-      // Ignore malformed saves cleanly.
-    }
-  }
-  return false;
-}
-
-/** Reads saved mainTier values for abandoned villages so Bandit power scales accurately. */
-function loadAbandonedTiers(abandonedCoords, getStorageKey) {
-  const tiers = {};
-  for (const c of abandonedCoords ?? []) {
-    try {
-      const raw = window.localStorage.getItem(getStorageKey(c.x, c.y));
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        const main = parsed?.buildings?.find((b) => b.buildingId === 'main');
-        tiers[`${c.x},${c.y}`] = main?.tier ?? 2;
-      }
-    } catch {
-      // Fallback to tier 2.
-    }
-  }
-  return tiers;
-}
-
-/**
- * Creates cross-settlement localStorage transfer callbacks for Support Garrisons and Resource Convoys.
- *
- * @param {(x: number, y: number) => string} getKeyFn - Resolves target territory storageKey by coordinates.
- * @returns {object} Callback bundle wired into `useStoneAgeVillage`.
- */
-function createSettlementTransferCallbacks(getKeyFn, warContext = null) {
-  const mode = warContext?.mode ?? 'sandbox';
-  const seed = warContext?.seed ?? '';
-  const commitOwnerProfile = warContext?.commitProfile ?? null;
-
-  const transferOwnershipOnConquest = ({ x, y, defenderUsername, attackerUsername }) => {
-    if (!seed || !attackerUsername) return;
-    // Remove tile from defender's profile if persisted.
-    if (defenderUsername && defenderUsername !== attackerUsername) {
-      const defProfile = loadUserProfile(mode, defenderUsername, seed);
-      if (defProfile.ownedCoords.some((c) => c.x === x && c.y === y)) {
-        saveUserProfile(mode, defenderUsername, seed, {
-          ...defProfile,
-          ownedCoords: defProfile.ownedCoords.filter((c) => !(c.x === x && c.y === y)),
-        });
-      }
-    }
-    // Add tile to attacker's profile via commitProfile.
-    commitOwnerProfile?.((p) => ({
-      ...p,
-      ownedCoords: p.ownedCoords.some((c) => c.x === x && c.y === y)
-        ? p.ownedCoords
-        : [...p.ownedCoords, { x, y }],
-    }));
-  };
-
-  return {
-    onRegisterIncomingAttack: ({ id, fromX, fromY, toX, toY, attackerUsername, missionType, arrivesAtMs }) => {
-      patchTerritoryStorage(getKeyFn(toX, toY), (parsed) => {
-        const list = Array.isArray(parsed.incomingAttacks) ? parsed.incomingAttacks : [];
-        if (list.some((a) => a.id === id)) return parsed;
-        return {
-          ...parsed,
-          incomingAttacks: [
-            ...list,
-            { id, fromX, fromY, attackerUsername, missionType, arrivesAtMs },
-          ],
-        };
-      });
-    },
-    onClearIncomingAttack: ({ id, toX, toY }) => {
-      patchTerritoryStorage(getKeyFn(toX, toY), (parsed) => ({
-        ...parsed,
-        incomingAttacks: (parsed.incomingAttacks ?? []).filter((a) => a.id !== id),
-      }));
-    },
-    onSpyMissionArrive: ({ taskId, fromX, fromY, toX, toY, attackerUsername, attackingSpies, nowMs }) => {
-      let result = null;
-      patchTerritoryStorage(getKeyFn(toX, toY), (parsed) => {
-        const defenderUsername = parsed.ownerUsername ?? 'Unknown';
-        const outcome = resolveSpyMission({
-          attackingSpies,
-          defenderState: parsed,
-          nowMs,
-        });
-        result = { ...outcome, defenderUsername };
-        const nextUnits = { ...(parsed.units ?? {}) };
-        if (outcome.homeSpyLost > 0) {
-          nextUnits.spy = Math.max(0, (nextUnits.spy ?? 0) - outcome.homeSpyLost);
-        }
-        const nextSupport = (parsed.stationedSupport ?? []).map((entry) => {
-          const lost = outcome.supportLostById?.[entry.id]?.spy ?? 0;
-          if (lost <= 0) return entry;
-          const u = { ...(entry.units ?? {}) };
-          u.spy = Math.max(0, (u.spy ?? 0) - lost);
-          return { ...entry, units: u };
-        });
-        const defReport = {
-          id: `rep-spy-def-${taskId}-${nowMs}`,
-          kind: 'spy',
-          createdAtMs: nowMs,
-          role: 'defender',
-          fromX,
-          fromY,
-          toX,
-          toY,
-          attackerUsername,
-          defenderUsername,
-          success: outcome.success,
-          intelTier: outcome.intelTier,
-          survivalRatio: outcome.survivalRatio,
-          attackingSpies: outcome.attackingSpies,
-          survivingSpies: outcome.survivingSpies,
-          attackerLost: outcome.attackerLost,
-          defenderLost: outcome.defenderLost,
-          intel: outcome.intel,
-        };
-        return {
-          ...parsed,
-          units: nextUnits,
-          stationedSupport: nextSupport,
-          battleReports: [defReport, ...(parsed.battleReports ?? [])].slice(0, 40),
-          logs: [
-            `Enemy Spies from @${attackerUsername} (${fromX},${fromY}) detected — caught ${outcome.attackerLost}/${outcome.attackingSpies}.`,
-            ...(parsed.logs ?? []),
-          ].slice(0, 24),
-        };
-      });
-      return result;
-    },
-    onWarAttackArrive: ({
-      taskId,
-      fromX,
-      fromY,
-      toX,
-      toY,
-      attackerUsername,
-      attackerUnits,
-      attackerUnitTiers,
-      attackerUnitGear,
-      attackerUnitMythicSteels,
-      attackerUnlockedTechs,
-      targetBuildingInstanceId,
-      useKnightConquest,
-      seed: battleSeed,
-      nowMs,
-    }) => {
-      let result = null;
-      let conqueredInfo = null;
-      patchTerritoryStorage(getKeyFn(toX, toY), (parsed) => {
-        const defenderUsername = parsed.ownerUsername ?? 'Unknown';
-        const rng = createPrng(hashCoords(battleSeed || seed || 'war', toX, toY, nowMs % 100000));
-        const outcome = resolveWarBattle({
-          attackerUnits,
-          attackerUnitTiers,
-          attackerUnitGear,
-          attackerUnitMythicSteels,
-          attackerUnlockedTechs,
-          targetBuildingInstanceId,
-          useKnightConquest,
-          defenderState: parsed,
-          rng,
-        });
-        result = { ...outcome, defenderUsername };
-
-        const nextUnits = { ...(parsed.units ?? {}) };
-        for (const [uId, lost] of Object.entries(outcome.defenderHomeLost ?? {})) {
-          if (lost > 0) nextUnits[uId] = Math.max(0, (nextUnits[uId] ?? 0) - lost);
-        }
-        const nextSupport = (parsed.stationedSupport ?? [])
-          .map((entry) => {
-            const lostMap = outcome.supportLostById?.[entry.id];
-            if (!lostMap) return entry;
-            const u = { ...(entry.units ?? {}) };
-            for (const [uId, lost] of Object.entries(lostMap)) {
-              if (lost > 0) u[uId] = Math.max(0, (u[uId] ?? 0) - lost);
-            }
-            return { ...entry, units: u };
-          })
-          .filter((entry) => Object.values(entry.units ?? {}).some((q) => q > 0));
-
-        const nextInv = { ...(parsed.inventory ?? {}) };
-        for (const [resId, stolen] of Object.entries(outcome.lootStolen ?? {})) {
-          nextInv[resId] = Math.max(0, (nextInv[resId] ?? 0) - stolen);
-          if (nextInv[resId] <= 0) delete nextInv[resId];
-        }
-
-        const nextBuildings = (parsed.buildings ?? []).map((b) =>
-          outcome.buildingDamage && b.instanceId === outcome.buildingDamage.instanceId
-            ? { ...b, condition: outcome.buildingDamage.conditionAfter }
-            : b,
-        );
-        const nextWall = parsed.wall
-          ? { ...parsed.wall, condition: outcome.wallConditionAfter }
-          : parsed.wall;
-
-        // Enforce 1-Capital rule on capture: auto-demote captured Capital if attacker already owns one.
-        let nextIsCapital = Boolean(parsed.isCapital);
-        if (outcome.conquered) {
-          const attackerProfile = loadUserProfile(mode, attackerUsername, seed);
-          const attackerHasCapital = checkExistingCapitalInStorage(
-            attackerProfile.ownedCoords,
-            { x: toX, y: toY },
-            getKeyFn,
-          );
-          if (nextIsCapital && attackerHasCapital) {
-            nextIsCapital = false;
-          }
-          conqueredInfo = { x: toX, y: toY, defenderUsername, attackerUsername };
-        }
-
-        const defReport = {
-          id: `rep-war-def-${taskId}-${nowMs}`,
-          kind: 'battle',
-          createdAtMs: nowMs,
-          role: 'defender',
-          fromX,
-          fromY,
-          toX,
-          toY,
-          attackerUsername,
-          defenderUsername,
-          ...outcome,
-        };
-
-        return {
-          ...parsed,
-          ownerUsername: outcome.conquered ? attackerUsername : parsed.ownerUsername,
-          isCapital: nextIsCapital,
-          isAbandoned: outcome.conquered ? false : parsed.isAbandoned,
-          units: nextUnits,
-          stationedSupport: nextSupport,
-          inventory: nextInv,
-          buildings: nextBuildings,
-          wall: nextWall,
-          loyalty: outcome.loyaltyAfter,
-          incomingAttacks: (parsed.incomingAttacks ?? []).filter((a) => a.id !== taskId),
-          battleReports: [defReport, ...(parsed.battleReports ?? [])].slice(0, 40),
-          logs: [
-            outcome.conquered
-              ? `Territory conquered by @${attackerUsername} (${fromX},${fromY})!`
-              : outcome.attackerWon
-                ? `Defeated by attack from @${attackerUsername} (${fromX},${fromY}).`
-                : `Repelled attack from @${attackerUsername} (${fromX},${fromY})!`,
-            ...(parsed.logs ?? []),
-          ].slice(0, 24),
-        };
-      });
-
-      if (conqueredInfo) {
-        transferOwnershipOnConquest(conqueredInfo);
-      }
-      return result;
-    },
-    onSupportArrive: ({ id, fromX, fromY, toX, toY, units, unitTiers, unitGear, unitMythicSteels }) => {
-      patchTerritoryStorage(getKeyFn(toX, toY), (parsed) => {
-        const existing = Array.isArray(parsed.stationedSupport) ? parsed.stationedSupport : [];
-        if (existing.some((s) => s.id === id)) return parsed;
-        return {
-          ...parsed,
-          stationedSupport: [
-            ...existing,
-            { id, fromX, fromY, units, unitTiers, unitGear: unitGear ?? {}, unitMythicSteels },
-          ],
-          logs: [
-            `Allied support garrison arrived from (${fromX}, ${fromY}).`,
-            ...(parsed.logs ?? []),
-          ].slice(0, 24),
-        };
-      });
-    },
-    onResourcesArrive: ({ fromX, fromY, toX, toY, cargoResources }) => {
-      patchTerritoryStorage(getKeyFn(toX, toY), (parsed) => {
-        const nextInv = { ...(parsed.inventory ?? {}) };
-        for (const [resId, qty] of Object.entries(cargoResources ?? {})) {
-          if (qty > 0) nextInv[resId] = (nextInv[resId] ?? 0) + qty;
-        }
-        const summary = Object.entries(cargoResources ?? {})
-          .map(([id, q]) => `+${q} ${RESOURCES[id]?.name ?? id}`)
-          .join(', ');
-        return {
-          ...parsed,
-          inventory: nextInv,
-          logs: [
-            `Received supply convoy from (${fromX}, ${fromY}): ${summary}.`,
-            ...(parsed.logs ?? []),
-          ].slice(0, 24),
-        };
-      });
-    },
-    onRecallSupportFromTarget: ({ supportId, fromX, fromY, toX, toY }) => {
-      patchTerritoryStorage(getKeyFn(toX, toY), (parsed) => ({
-        ...parsed,
-        stationedSupport: (parsed.stationedSupport ?? []).filter((s) => s.id !== supportId),
-        logs: [
-          `Support from (${fromX}, ${fromY}) was recalled home.`,
-          ...(parsed.logs ?? []),
-        ].slice(0, 24),
-      }));
-    },
-    onSendBackSupportToOrigin: ({ supportId, fromX, fromY, toX, toY, units, oneWayMs }) => {
-      patchTerritoryStorage(getKeyFn(fromX, fromY), (parsed) => {
-        const curClock = parsed.virtualTimeMs ?? 0;
-        const seq = parsed.nextSeq ?? 1;
-        const returnsAtMs = curClock + Math.max(0, oneWayMs ?? 0);
-        return {
-          ...parsed,
-          nextSeq: seq + 1,
-          deployedSupport: (parsed.deployedSupport ?? []).filter((s) => s.id !== supportId),
-          tasks: [
-            ...(parsed.tasks ?? []),
-            {
-              id: `supret-${seq}`,
-              kind: 'support_return',
-              supportId,
-              units: { ...(units ?? {}) },
-              toX,
-              toY,
-              startedAtMs: curClock,
-              arrivesAtMs: returnsAtMs,
-              completedAtMs: returnsAtMs,
-              returnsAtMs,
-              resolvedReturn: false,
-            },
-          ],
-          logs: [
-            `Support at (${toX}, ${toY}) was sent back and is returning home.`,
-            ...(parsed.logs ?? []),
-          ].slice(0, 24),
-        };
-      });
-    },
-  };
 }
 
 /**
@@ -485,7 +122,6 @@ function createSettlementTransferCallbacks(getKeyFn, warContext = null) {
  * @param {boolean} props.showFog
  * @param {object | null} props.hoveredSubTile
  * @param {(tile: object | null) => void} props.onHoverSubTile
- * @param {(coords: { x: number, y: number }) => void} [props.onSelectContinentTile]
  * @param {import('react').ReactNode} [props.topControls]
  * @returns {import('react').JSX.Element}
  */
@@ -506,7 +142,6 @@ function PlayableVillageWorkspace({
   showFog,
   hoveredSubTile,
   onHoverSubTile,
-  onSelectContinentTile,
   abandonedCoords = [],
   abandonedTiers = {},
   ownedTerritories = [],
@@ -535,6 +170,7 @@ function PlayableVillageWorkspace({
 }) {
   const isOnline = mode === 'online';
   const village = useStoneAgeVillage({
+    mode,
     storageKey,
     seed,
     spawnTile,
@@ -568,7 +204,12 @@ function PlayableVillageWorkspace({
   const [tileMenu, setTileMenu] = useState(null);
   const [selectedBuildTier, setSelectedBuildTier] = useState(null);
   const [hoveredBuildPreview, setHoveredBuildPreview] = useState(null);
+  const [continentRadialMenu, setContinentRadialMenu] = useState(null);
   const [continentMenuTile, setContinentMenuTile] = useState(null);
+  const [continentModalLaunch, setContinentModalLaunch] = useState({
+    missionType: null,
+    focusUnitId: null,
+  });
   const [activeMapView, setActiveMapView] = useState('territory');
   const [activeHudModal, setActiveHudModal] = useState(null);
   const [marketPreselectedItem, setMarketPreselectedItem] = useState(null);
@@ -620,6 +261,8 @@ function PlayableVillageWorkspace({
     const targetTile = continent.tiles?.[targetCoords.y * continent.size + targetCoords.x];
     if (!targetTile) return;
     setActiveHudModal(null);
+    setContinentRadialMenu(null);
+    setContinentModalLaunch({ missionType: 'send_resources', focusUnitId: null });
     setSendPreselectedCargo({ resourceId, qty, nonce: Date.now() });
     setContinentMenuTile(targetTile);
   };
@@ -710,6 +353,7 @@ function PlayableVillageWorkspace({
               ? () => {
                   setSelectedBuildingId(null);
                   setTileMenu(null);
+                  setContinentRadialMenu(null);
                   setSelectedBuildTier(null);
                   setHoveredBuildPreview(null);
                   setActiveHudModal(null);
@@ -785,9 +429,11 @@ function PlayableVillageWorkspace({
               activeTasks={village.state.tasks}
               isCapital={village.isCapital}
               selectedCoords={{ x: selectedTile.x, y: selectedTile.y }}
-              onSelectTile={onSelectContinentTile}
-              onOpenTileMenu={(payload) => setContinentMenuTile(payload.tile)}
-              onSwitchToTerritory={() => setActiveMapView('territory')}
+              onOpenTileMenu={(payload) => setContinentRadialMenu(payload)}
+              onSwitchToTerritory={() => {
+                setContinentRadialMenu(null);
+                setActiveMapView('territory');
+              }}
             />
           )}
 
@@ -891,6 +537,39 @@ function PlayableVillageWorkspace({
         }}
       />
 
+      <ContinentTileActionMenu
+        menuState={continentRadialMenu}
+        spawnTile={spawnTile}
+        ownedTerritories={ownedTerritories}
+        abandonedCoords={abandonedCoords}
+        otherVillages={otherVillages}
+        continentSize={continent.size}
+        continentFogMask={village.continentFogMask}
+        showFog={isOnline || showFog}
+        testMode={Boolean(village.state.testMode)}
+        isAbandoned={Boolean(village.state.isAbandoned)}
+        onOpenMission={({ tile, missionType, focusUnitId = null }) => {
+          setContinentRadialMenu(null);
+          setContinentModalLaunch({ missionType, focusUnitId });
+          setContinentMenuTile(tile);
+        }}
+        onOpenVillage={({ x, y }) => {
+          setContinentRadialMenu(null);
+          onSelectTerritory?.({ x, y });
+          setActiveMapView('territory');
+        }}
+        onSwitchToTerritory={() => {
+          setContinentRadialMenu(null);
+          setActiveMapView('territory');
+        }}
+        onTestCreateSettlement={(coords) => {
+          setContinentRadialMenu(null);
+          onTestCreateSettlement?.(coords);
+        }}
+        onSetDiplomacy={onSetDiplomacy}
+        onClose={() => setContinentRadialMenu(null)}
+      />
+
       <ContinentExpeditionModal
         targetTile={continentMenuTile}
         spawnTile={spawnTile}
@@ -905,8 +584,11 @@ function PlayableVillageWorkspace({
         onClearPreselectedCargo={() => setSendPreselectedCargo(null)}
         onTestCreateSettlement={onTestCreateSettlement}
         onSetDiplomacy={onSetDiplomacy}
+        initialMission={continentModalLaunch.missionType}
+        initialFocusUnitId={continentModalLaunch.focusUnitId}
         onClose={() => {
           setContinentMenuTile(null);
+          setContinentModalLaunch({ missionType: null, focusUnitId: null });
           setSendPreselectedCargo(null);
         }}
       />
@@ -1125,7 +807,7 @@ function OnlinePage() {
             condition: Math.max(60, b.condition ?? 60),
             graceDaysRemaining: BUILDING_DEGRADATION_GRACE_DAYS,
           })),
-          logs: [`Conquered and revived by your Knight!`, ...(parsed.logs ?? [])].slice(0, 24),
+          logs: [`Conquered and revived by your Knight!`, ...(parsed.logs ?? [])].slice(0, MAX_VILLAGE_LOGS),
         };
         window.localStorage.setItem(targetKey, JSON.stringify(revived));
       }
@@ -1175,6 +857,8 @@ function OnlinePage() {
 
   const handleResetSeed = () => {
     wipeSeedStorage('online', seed);
+    clearContinentTransit('online', seed);
+    clearTransferCache();
     saveActiveUsername(DEFAULT_USERNAME);
     setUsername(DEFAULT_USERNAME);
     setSelectedCoords(null);
@@ -1451,6 +1135,8 @@ function SandboxPage() {
 
   const handleResetSeed = () => {
     wipeSeedStorage('sandbox', config.seed);
+    clearContinentTransit('sandbox', config.seed);
+    clearTransferCache();
     saveActiveUsername(DEFAULT_USERNAME);
     setUsername(DEFAULT_USERNAME);
     setSelectedCoords(null);
@@ -1476,7 +1162,7 @@ function SandboxPage() {
             condition: Math.max(60, b.condition ?? 60),
             graceDaysRemaining: BUILDING_DEGRADATION_GRACE_DAYS,
           })),
-          logs: [`Conquered and revived by your Knight!`, ...(parsed.logs ?? [])].slice(0, 24),
+          logs: [`Conquered and revived by your Knight!`, ...(parsed.logs ?? [])].slice(0, MAX_VILLAGE_LOGS),
         };
         window.localStorage.setItem(targetKey, JSON.stringify(revived));
       }
@@ -1550,15 +1236,22 @@ function SandboxPage() {
         startAsCopperColony: true,
       });
       abState.isAbandoned = true;
+      abState.loyalty = 100;
+      abState.units = {
+        ...(abState.units ?? {}),
+        spearman: 6 * tier,
+        archer: 3 * tier,
+      };
       abState.buildings = abState.buildings.map((b) =>
         b.buildingId === 'main' ? { ...b, tier, condition: 65 } : { ...b, condition: 60 },
       );
       abState.wall = { tier, level: 1, status: 'active', condition: 80, graceDaysRemaining: 0 };
       abState.inventory = {
         ...abState.inventory,
-        wood_logs: 120 * tier,
-        stone_blocks: 80 * tier,
-        berries: 100 * tier,
+        wood_logs: 150 * tier,
+        stone_blocks: 100 * tier,
+        berries: 120 * tier,
+        copper_ingot: 25 * tier,
       };
       window.localStorage.setItem(targetKey, JSON.stringify(abState));
     } catch {
@@ -1771,12 +1464,6 @@ function SandboxPage() {
       showFog={config.showFog}
       hoveredSubTile={hoveredSubTile}
       onHoverSubTile={setHoveredSubTile}
-      onSelectContinentTile={(coords) => {
-        if (!coords) return;
-        // Left-click only switches between already-owned settlements; never spawns a new village.
-        if (!ownedTerritories.some((t) => t.x === coords.x && t.y === coords.y)) return;
-        setSelectedCoords(coords);
-      }}
       abandonedCoords={abandonedVillages}
       abandonedTiers={abandonedTiers}
       ownedTerritories={ownedTerritories}
