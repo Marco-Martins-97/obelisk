@@ -36,7 +36,7 @@
   1. Conquer another player's city/village.
   2. Conquer an abandoned village.
   3. Found a new settlement (requires an expensive expedition).
-- **Open Design Edge Case:** Keeping a conquered enemy Capital conflicts with the strict 1-Capital-per-player rule and introduces an alt-account Capital-farming exploit. Resolution (e.g., auto-downgrade to `5×5` on capture vs. hard cap) will be finalized when conquest is designed.
+- **Capital Capture Rule (Finalized in Stage 10):** Conquering an enemy Capital automatically downgrades it to a standard `5×5` settlement if the attacker already owns a Capital, enforcing the strict 1-Capital-per-player cap.
 
 ---
 
@@ -47,7 +47,7 @@
 | **Shared Logic (`/shared`)** | Pure ES6+ JS (no Node/DOM APIs) | Bundled into both `/client` and `/server` |
 | **Backend (`/server`)** | Node.js, Express, Socket.io | **Render** (persistent web service) |
 | **Database** | MongoDB (Mongoose) | **MongoDB Atlas** (M0 512MB) |
-| **Job Queue (Stage 10+)** | BullMQ + Redis | **Upstash** or **Render Redis** |
+| **Job Queue (Stage 11+)** | BullMQ + Redis | **Upstash** or **Render Redis** |
 | **Testing** | Vitest | Local / CI |
 
 ---
@@ -95,9 +95,9 @@ We build strictly **one stage/age at a time**—completing buildings, units, res
    - **Independent Weapon, Shield & Armor Gear Slots (Option A + A2) & `Cloth` Textile:** Added **`cloth`** (`Workshop T2+`: `1 Wool → 1 Cloth` or `10 Cotton → 1 Cloth`), wired into ships, wagons, windmills, saddles, and Steel Armor. Combat units (`spearman`, `swordsman`, `archer`, `cavalry`, `knight`) use independent `weapon`, `shield`, and `armor` slots (`Attack = Base + Weapon`, `Defense = Base + Armor [+ Shield]`, `1` primary tier material + secondary wood/leather/cloth per slot, `leather_armor` → `steel_armor` for all combat units, per-slot Barracks Refit for standing troops, and real `UnitCard` hover stats/gear labels).
    - **Ports, Wells, Animal Capture, Timber Finds & `%` Deposits:** `Well` uses `90% continentMoisture + 10% territoryMoisture`; `Port` produces `0` base fish (idle `fishing_boat` units only, combined cap `6/12/20/30`); upgrades restore `100%` condition + grace days; finite deposit caps (`12k ore / 8k stone / 5k clay / 5k forest`) display as **`% left`** in Gameplay UI and raw counts in Dev view. Combat units gather, hunt, haul water (`1×`), and capture livestock (`25%` base at `Copper Age`, Fields + Forest); Timber Camp daily finds rebalanced (`15% / 22% / 30% / 40%`; `predator: 40`, `animal: 36`, `sapling: 12`, `queen_bee: 12`; Forest Gather `biome_sapling: 1`).
    - **DN3 Hybrid Day/Night Visuals & UX Overhaul:** Baked `_night` terrain/forest sprites (`80` terrain frames) + smooth Dawn/Dusk twilight + emissive building glows, `11` bespoke per-crop field sprites + `status_paused` badge (`buildings: 143`, `items: 112` unique icons, `units: 15`, `overlays: 93`), `Woven Baskets` + Option 1A Fill-to-Bag gathering, Copper-split sequential techs + dynamic unlock summaries/toasts, 3×3 radial `TileActionMenu` + Option T1 Teams, per-user/per-tile saves & shared fog, two-step `Reset Save`, Top/Left controls toggle, Stockpile Option S1 pinned details bar, and Sandbox-only `sizeClass` Local Barter + fixed Regional Trade.
-10. **Stage 10 — Pre-Backend Gameplay Polish, War, Siege & Conquest (`/shared` & `/client`)** *(Phase 1 Complete — Phase 2 Planning)*
+10. **Stage 10 — Pre-Backend Gameplay Polish, War, Siege & Conquest (`/shared` & `/client`)** *(Complete — v0.10.0)*
     - **Phase 1 (Complete):** Option R1 slot-based flexible crafting (`shared/utils/flexibleRecipeMath.js`, partial-stack mixing, Bronze heat gate for wood/sticks, conditional `wood_ash`, per-slot `Auto`/pin dropdowns, Mill auto-switching), Option S1 strict split storage (`Warehouse` vs food-only `Granary`, T2–T5 `-45%`→`-75%` per-tier spoilage buckets, Warehouse-first FEFO, `calculateBuildingStorageShare` raid helper), Continent left-click guard + Test Mode instant Copper Age `Create Settlement`.
-    - **Phase 2 (Planning):** Tribal-Wars-style raids, scouting, Siege Yard (`Ram` / `Catapult`), Wall/Watchtower-protected building durability damage, looting via split storage share, and Territory Loyalty conquest.
+    - **Phase 2 (Complete):** `Siege Yard` (`T4–T5`, unlocked by `iron_saw`, trains `Ram` plus Ruin-unlocked `Catapult` & `Trebuchet`), `Spy` unit (`Expedition Outpost`, no horse), Option C1 3-phase combat (Ram wall suppression → Lanchester `ratio^1.5` clash → 0%-floor wall/building condition damage, split-storage looting, Knight Loyalty conquest), Option A1 wall daily decay & 5-consecutive-day `<20%` abandonment, Diplomacy (`Neutral`/`Ally`/`Enemy`), `MAIN` 2-column Maintenance & Repairs tactile cards (pinned Wall, type/status filters, batch repair), 3×3 hollow-center Continent radial menu (2-step launch, left-click village switch disabled), shared per-seed async cross-village `continentTransit` queue (with speed rescaling, legacy key resolution & target-storage-full excess return), 5-tab Tribal Wars **Reports** (`All`, `Battles`, `Spy`, `Resources`, `Support`) with wipeout/victory fog & post-battle remaining-state embedded Spy recon, categorized Village Logs (`Option L1`), arrival/work-end task calculation timing with immediate wipeout removal & post-resolution cancel guards, and AoE extractor `tileDetails`/T2–T3 Mine deep-ore sprite fixes.
 11. **Stage 11 — Backend Persistence, Auth & Real-Time Multiplayer (`/server`)** *(Planned)*
     - Express API, MongoDB sparse delta persistence, Socket.io live sync, BullMQ scheduled events, and multiplayer settlement conquest.
 

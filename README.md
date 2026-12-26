@@ -2,9 +2,9 @@
 
 > **An asynchronous, browser-based MMORTS** combining *Tribal Wars*-style world exploration and marketplace trading with *TerraFirmaCraft*-inspired geological scarcity, prospecting, and seasonal survival.
 
-**Current Version:** `v0.9.0 (Stage 9 — Complete)` *(Stone through Steel Age Vertical Slices, Organic Island Continent & 2-Layer Deep Stone, Continuous Diurnal Farming + Cotton/Cloth + Greenhouse, Independent Weapon/Shield/Armor Gear Slots, DN3 Day/Night Visuals & Per-Crop Sprites, Rats `<70%` / `5k`, Per-Tier Stables Slots, Per-User/Per-Tile Saves & Shared Fog, Copper-Split Sequential Techs, 3×3 Radial Menu + Option T1 Teams, Option E1 Overlays, Stockpile Option S1 & Top/Left Controls Layout)*  
+**Current Version:** `v0.10.0 (Stage 10 — Complete)` *(Stone through Steel Age Vertical Slices, Option R1 Flexible Crafting & Option S1 Split Warehouse/Granary Storage, Siege Yard `Ram`/`Catapult`/`Trebuchet`, `Spy` Recon & Post-Battle Remaining-State Intel, Option C1 3-Phase War & Knight Loyalty Conquest, Option A1 Wall Decay & 5-Day `<20%` Abandonment, Diplomacy, `MAIN` 2-Column Repair Cards, 3×3 Continent Radial Menu, Shared Async Cross-Village Transit w/ Excess Return, 5-Tab Tribal Wars Reports, Categorized Village Logs & Arrival/Work-End Task Timing)*  
 **Platform Note:** Built for **Desktop web browsers** (left/right-click context menus, tile hover tooltips, and scroll-wheel map zoom); some interactions do not work on phones or small touch screens yet.  
-**Tech Stack:** React 19 · React Router 8 · Vite 8 · Tailwind CSS v4 · Pure ES6+ ESM Workspaces · Vitest · ESLint *(Backend Stage 10+: Node.js, Express, MongoDB, Socket.io, BullMQ)*
+**Tech Stack:** React 19 · React Router 8 · Vite 8 · Tailwind CSS v4 · Pure ES6+ ESM Workspaces · Vitest · ESLint *(Backend Stage 11+: Node.js, Express, MongoDB, Socket.io, BullMQ)*
 
 ---
 
@@ -56,16 +56,16 @@ Obelisk/
 ├── client/                  # @obelisk/client — React 19 + React Router 8 + Vite + Tailwind v4
 │   ├── public/sprites/      # Generated 5-sheet PNG atlases (buildings, terrain, items, units, overlays)
 │   └── src/
-│       ├── components/      # TopNavbar, VillageHud, TerritoryCanvas, ContinentCanvas, TileActionMenu, BuildingModal, CopperAgeBuildingPanels, ContinentExpeditionModal, HowToPlayModal, CostInline, SpriteIcon, MapControls, TileInspector
+│       ├── components/      # TopNavbar, VillageHud, TerritoryCanvas, ContinentCanvas, TileActionMenu, ContinentTileActionMenu, BuildingModal, BuildingRepairTable, CopperAgeBuildingPanels, ContinentExpeditionModal, ReportsModal, HowToPlayModal, CostInline, SpriteIcon, MapControls, TileInspector
 │       ├── hooks/           # useStoneAgeVillage (localStorage persistence & virtual time loop)
-│       └── utils/           # spriteAtlas, spriteManifest, continentVillages, mapViewport, mapColors, tileSprites, timeFormat
+│       └── utils/           # spriteAtlas, spriteManifest, continentVillages, continentTransit, settlementTransfers, mapViewport, mapColors, tileSprites, timeFormat
 ├── scripts/                 # Zero-dependency deterministic sprite atlas generator (`generateSprites.js`)
 ├── shared/                  # @obelisk/shared — Isomorphic ES6+ (zero Node/DOM APIs)
 │   ├── config/              # gameBalance, worldConstants, worldGeology, resources, units, buildings, recipes, technologies, farming
 │   ├── generators/          # prng.js, noise.js, continentGenerator.js, territoryGenerator.js
-│   ├── utils/               # tileMasks, unitGearMath, stoneAgeMath, extractionMath, farmingAndBreedingMath, climateEvents, copperAgeMath
-│   └── tests/               # Vitest determinism, invariant, Stone Age, Stage 8 calibration, and benchmark suites
-├── server/                  # @obelisk/server — Backend workspace (Stage 10+)
+│   ├── utils/               # tileMasks, unitGearMath, flexibleRecipeMath, stoneAgeMath, extractionMath, farmingAndBreedingMath, climateEvents, copperAgeMath, warCombatMath, villageLogs
+│   └── tests/               # Vitest determinism, invariant, Stone Age, Stage 8 calibration, Stage 10 war/siege/transit, and benchmark suites
+├── server/                  # @obelisk/server — Backend workspace (Stage 11+)
 ├── docs/                    # Tracked domain specifications & player guide
 │   ├── how_to_play.md
 │   ├── architecture_spec.md
@@ -86,7 +86,7 @@ Obelisk/
 # 1. Install workspace dependencies from the repository root
 npm install
 
-# 2. Run all unit & UI component tests (132 tests across 10 suites)
+# 2. Run all unit & UI component tests (175 tests across 14 suites)
 npm test
 
 # 3. Regenerate deterministic PNG sprite sheets (when modifying scripts/generateSprites.js)
@@ -118,7 +118,8 @@ npm run build:client
 | **Stage 7** | Steel Age vertical slice: Tier 5 buildings & units, Steel tools, Black/Red/Blue Mythic Steel alloys, 3-Depth Obelisk expeditions, Tribal-Wars Support/Resource convoys, Sandbox Test Mode & HUD/spawn-tier polish (`/shared` + `/client`) | Complete (`v0.7.0`) |
 | **Stage 8** | Stage 8 economy/capacity rebalance, `gameBalance.js`, parallel crafting & 5-slot mills, Water Barrels, Forest finds, Stables, Obelisk difficulty scaling, Hybrid 3/4 sprite atlases, 4-stage resource depletion & Neutral Continent villages (`/shared` + `/client`) | Complete (`v0.8.0`) |
 | **Stage 9** | Pre-backend overhaul: Island Continent, 2-Layer Deep Stone, diurnal continuous farming + `11` crops (`Cotton` → `Cloth`), independent Weapon/Shield/Armor gear slots (1-material costs, Option A + A2), DN3 Day/Night & per-crop sprites, `status_paused`, `% left` extraction UI, per-Tier Stables slots, Rats `<70%` / `5k`, per-user/tile saves & UX polish (`/shared` + `/client`) | Complete (`v0.9.0`) |
-| **Stage 10** | Express API, MongoDB sparse deltas, Socket.io live sync, BullMQ expeditions & Multiplayer PvP Conquest (`/server`) | Planned |
+| **Stage 10** | Flexible Option R1 crafting, split Option S1 Warehouse/Granary storage, Siege Yard (`Ram`/`Catapult`/`Trebuchet`), `Spy` & post-battle remaining-state recon, Option C1 3-phase war & Loyalty conquest, Option A1 wall decay & 5-day `<20%` abandonment, Diplomacy, `MAIN` 2-col Repair cards, 3×3 Continent radial menu, async cross-village transit (w/ excess return), 5-tab Tribal Wars Reports, categorized logs & arrival/work-end task timing (`/shared` + `/client`) | Complete (`v0.10.0`) |
+| **Stage 11** | Express API, MongoDB sparse deltas, Socket.io live sync, BullMQ expeditions & Multiplayer PvP Conquest (`/server`) | Planned |
 
 See [GAME_OVERVIEW.md](./GAME_OVERVIEW.md) and [`docs/`](./docs/) for full specifications.
 

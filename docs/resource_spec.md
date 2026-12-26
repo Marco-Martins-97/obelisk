@@ -104,3 +104,11 @@ Tools are **permanent, player-persistent technologies** rather than physical sto
 
 ## Stage 10 Phase 1 Crafting & Storage Updates
 - **Flexible Auto-Select Recipes (`Option R1`):** Canonical recipes resolve inputs automatically via priority slots with partial-stack mixing: Smelting/Kiln fuel `Coal → Charcoal → Wood Logs → Sticks` (raw wood/sticks restricted to Tier `<=` Bronze; Iron/Glass/Steel/Mythic Steel accept `Coal`/`Charcoal` only), Cooking fuel `Sticks → Wood Logs → Charcoal → Coal`, Metals `Ore → Nugget` (+ `Ingot` for Bronze copper), 4-grain flour/cooking slots (`grain / rye / rice / millet`), and conditional `wood_ash` byproduct on wood-fueled batches.
+
+---
+
+## Stage 10 Phase 2 Updates (Raid Looting, Excess Returns & Manual Deposit Deductions)
+- **Split-Storage Raid Looting (`Option S1`):** Successful attacks loot from targeted `Warehouse`, `Granary`, or `Main` capacity shares first (`calculateBuildingStorageShare`) before spilling into remaining defender inventory, bounded by surviving attacker carry capacity.
+- **Resource Convoy Storage-Cap Overflow:** Deliveries via `send_resources` enforce split `Warehouse`/`Granary` capacity (`addItemsToSplitStorage`). Overflow cargo that does not fit is recorded as `returnedExcess` and automatically refunded to the sender when the convoy returns home.
+- **Manual Gatherer / Team Deposit Deductions:** Territory `Gather` / `Team` harvests (`resolveTeamActionYield`) cap yields against live `tileDetail` reserves and deduct `forest`, `stone`, `clay`, and `ores` directly from `tileDetails`. Drained forest tiles (`forestLeft === 0`) are treated as `'fields'` and displayed as `Cleared forest (depleted)` in `TileInspector`. Mines continue extracting `small_stones` while `stoneLeft > 0`.
+- **Climate & Travel Modifiers:** Manual team actions apply `climateYieldMult`, and all expedition planners (`Colonize`, `Conquer Abandoned`, `Obelisk`, `Support`, `Send Resources`) forward `travelSpeedMult`.

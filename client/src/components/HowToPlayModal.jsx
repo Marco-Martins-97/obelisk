@@ -121,8 +121,10 @@ export default function HowToPlayModal({ isOpen, onClose }) {
                     Missing rations stack <strong>Hunger I–III → Sickness → Death</strong>. Active buildings get a
                     3-day grace buffer before losing <strong>1%/day</strong> condition (<strong>2%/day</strong>{' '}
                     in Winter). Protect structures inside your <strong>City Wall</strong> (1 → 5 → 9 → 13 → 21 → 49
-                    Capital zone) or <strong>Watchtower</strong> auras (9 → 13 → 21 tiles). Average condition below
-                    20% abandons the village.
+                    Capital zone; daily decay to 0% floor) or <strong>Watchtower</strong> auras (9 → 13 → 21 tiles).
+                    Average condition below 20% for <strong>5 consecutive days</strong> abandons the village; manage
+                    repairs inside <strong>MAIN</strong> using <strong>2-column Repair Cards</strong> (pinned Wall,
+                    filters, batch select/repair).
                   </p>
                 </section>
               </>
@@ -236,12 +238,22 @@ export default function HowToPlayModal({ isOpen, onClose }) {
                   </p>
                 </section>
                 <section>
-                  <h3 className="font-semibold text-amber-200">3. Support Garrisons, Convoys &amp; Climate Events</h3>
+                  <h3 className="font-semibold text-amber-200">3. War, Siege, Spies, Diplomacy &amp; Reports</h3>
                   <p>
-                    Dispatch <strong>Support Garrisons</strong> and <strong>Send Resources</strong> convoys between your
-                    settlements on the Continent Map. Rare seasonal <strong>Climate Events</strong> (Heatwaves, Cold
-                    Snaps, Monsoons, Storms, Floods, Droughts) periodically shift temperature, moisture, travel, and
-                    decay.
+                    Unlock the <strong>Siege Yard (T4–T5)</strong> via <strong>Iron Saw</strong> to build{' '}
+                    <strong>Rams</strong>, plus Ruin-unlocked <strong>Catapults</strong> and{' '}
+                    <strong>Trebuchets</strong>. Train horse-free <strong>Spies</strong> at the{' '}
+                    <strong>Expedition Outpost</strong> for standalone recon or embedded post-battle intel (reporting{' '}
+                    <strong>remaining</strong> troops, resources, and buildings; <strong>≥75%</strong> survival unlocks
+                    catapult targeting). Send simultaneous attack waves against Neutral/Enemy villages (
+                    <strong>Allies</strong> are protected) to suppress walls, damage building condition (0% floor), loot
+                    split storage, and lower <strong>Loyalty</strong> with <strong>Knights</strong>. Cross-village{' '}
+                    <strong>Attacks</strong>, <strong>Spies</strong>, <strong>Resource Convoys</strong> (excess cargo
+                    returns when target storage is full), and <strong>Support</strong> resolve asynchronously on both
+                    saves. Check the 5-tab <strong>Reports</strong> modal (<code>All</code>, <code>Battles</code>,{' '}
+                    <code>Spy</code>, <code>Resources</code>, <code>Support</code>) for <code>Sent/Lost/Left</code>{' '}
+                    tables and fog rules (wipeouts hide all defender info). Rare seasonal <strong>Climate Events</strong>{' '}
+                    periodically shift temperature, moisture, travel, and decay.
                   </p>
                 </section>
               </>
@@ -252,11 +264,15 @@ export default function HowToPlayModal({ isOpen, onClose }) {
                 <section>
                   <h3 className="font-semibold text-amber-200">1. Navigable Tile Menus &amp; Cancelling Tasks</h3>
                   <p>
-                    Left-click buildings to manage queues or upgrade; right-click any tile to open the compact{' '}
-                    <strong>Quick Menu</strong> and jump cleanly into <strong>Build</strong> (1-click construction +
-                    tier pills), <strong>Team</strong>, or <strong>Intel</strong>. Most queued actions can be
-                    cancelled inside their first <strong>10%</strong> duration (or anytime while queued) for full
-                    refunds.
+                    Left-click Territory buildings to manage queues or upgrade; on the Continent map, left-click village
+                    switching is disabled (use the <strong>Territory Switcher</strong>). Right-click any tile on either
+                    map to open its <strong>3×3 radial menu</strong> and launch <strong>Build</strong>,{' '}
+                    <strong>Team</strong>, <strong>Expeditions</strong>, <strong>Convoys</strong>,{' '}
+                    <strong>Spies</strong>, or <strong>Siege Attacks</strong> in 2 steps. Task outcomes calculate at
+                    the end of <strong>Traveling</strong> or <strong>Working</strong> (wipeouts clear immediately and
+                    cancellation locks after resolution); loot deposits upon <strong>Returning</strong>. Most queued
+                    actions can be cancelled inside their first <strong>10%</strong> duration (or anytime while queued)
+                    for full refunds. Filter the <strong>Village Log</strong> by category.
                   </p>
                 </section>
                 <section>
@@ -267,7 +283,8 @@ export default function HowToPlayModal({ isOpen, onClose }) {
                     and <strong>Test Mode</strong> (right-click any empty buildable Continent tile to spawn a free,
                     instant Copper Age settlement; left-click switches owned towns only),{' '}
                     <strong>1×–3600×</strong> speed, <strong>Test Mode</strong> (free/instant), time jumps, resource
-                    grants, <strong>Climate Event</strong> triggers, Colony spawning, and <strong>Revive Village</strong>.
+                    grants, <strong>Climate Event</strong> triggers, Colony spawning, <strong>+ Spawn Abandoned</strong>,
+                    and <strong>Revive Village</strong>.
                   </p>
                 </section>
                 <p className="text-[11px] text-amber-300">
